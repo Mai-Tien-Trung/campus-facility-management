@@ -1,4 +1,4 @@
-package com.capstone.campus_facility_management.util;
+package com.capstone.campus_facility_management.utils;
 
 
 import io.jsonwebtoken.Claims;
@@ -26,8 +26,12 @@ public class JwtUtil {
     private String secret;
 
 
-    @Value("${app.jwt.expiration}")
-    private long expirationMs;
+    @Value("${app.jwt.access-token-expiry}")
+    private long accessTokenExpiryMs;
+
+
+    @Value("${app.jwt.refresh-token-expiry}")
+    private long refreshTokenExpiryMs;
 
 
     private SecretKey getSigningKey() {
@@ -35,13 +39,24 @@ public class JwtUtil {
     }
 
 
-    public String generateToken(UUID userId, String email, String role) {
+    public String generateAccessToken(UUID userId, String email, String role, String scope) {
         return Jwts.builder()
                 .subject(email)
                 .claim("userId", userId.toString())
                 .claim("role", role)
+                .claim("scope", scope)
                 .issuedAt(new Date())
-                .expiration(new Date(System.currentTimeMillis() + expirationMs))
+                .expiration(new Date(System.currentTimeMillis() + accessTokenExpiryMs))
+                .signWith(getSigningKey())
+                .compact();
+    }
+
+
+    public String generateRefreshToken(UUID userId) {
+        return Jwts.builder()
+                .subject(userId.toString())
+                .issuedAt(new Date())
+                .expiration(new Date(System.currentTimeMillis() + refreshTokenExpiryMs))
                 .signWith(getSigningKey())
                 .compact();
     }
@@ -63,6 +78,11 @@ public class JwtUtil {
 
     public String extractRole(String token) {
         return extractAllClaims(token).get("role", String.class);
+    }
+
+
+    public String extractScope(String token) {
+        return extractAllClaims(token).get("scope", String.class);
     }
 
 
