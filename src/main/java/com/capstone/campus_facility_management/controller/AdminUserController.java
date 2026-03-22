@@ -1,0 +1,117 @@
+package com.capstone.campus_facility_management.controller;
+
+import com.capstone.campus_facility_management.common.ApiResponse;
+import com.capstone.campus_facility_management.dto.request.CreateUserRequest;
+import com.capstone.campus_facility_management.dto.response.ImportResultResponse;
+import com.capstone.campus_facility_management.dto.response.UserResponse;
+import com.capstone.campus_facility_management.service.AdminUserService;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.apache.poi.ss.usermodel.*;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/v1/admin/users")
+@RequiredArgsConstructor
+@PreAuthorize("hasRole('ADMIN')")
+public class AdminUserController {
+
+    private final AdminUserService adminUserService;
+
+    // Lấy danh sách tất cả giảng viên
+    @GetMapping
+    public ResponseEntity<ApiResponse<List<UserResponse>>> getAllUsers() {
+        return ResponseEntity.ok(
+                ApiResponse.ok(adminUserService.getAllUsers(), "Users retrieved successfully.")
+        );
+    }
+
+    // Tạo 1 tài khoản giảng viên
+    @PostMapping
+    public ResponseEntity<ApiResponse<UserResponse>> createUser(
+            @Valid @RequestBody CreateUserRequest request) {
+        UserResponse user = adminUserService.createUser(request);
+        return ResponseEntity.status(201)
+                .body(ApiResponse.ok(user, "Account created. Notification email has been sent."));
+    }
+
+    // Import hàng loạt từ Excel
+    @PostMapping("/import")
+    public ResponseEntity<ApiResponse<ImportResultResponse>> importFromExcel(
+            @RequestParam("file") MultipartFile file) throws IOException {
+
+        if (file.isEmpty()) {
+            return ResponseEntity.badRequest()
+                    .body(ApiResponse.fail("File must not be empty."));
+        }
+
+        String filename = file.getOriginalFilename();
+        if (filename == null || !filename.endsWith(".xlsx")) {
+            return ResponseEntity.badRequest()
+                    .body(ApiResponse.fail("Only .xlsx files are supported."));
+        }
+
+        ImportResultResponse result = adminUserService.importFromExcel(file);
+        return ResponseEntity.ok(ApiResponse.ok(result,
+                "Import completed. " + result.getSuccessCount() + " accounts created, "
+                        + result.getSkippedCount() + " skipped, "
+                        + result.getFailedCount() + " failed."));
+    }
+
+    // Khoá / mở khoá tài khoản
+    @PatchMapping("/{id}/toggle-active")
+    public ResponseEntity<ApiResponse<UserResponse>> toggleActive(@PathVariable UUID id) {
+        UserResponse user = adminUserService.toggleActive(id);
+        String msg = user.isActive() ? "Account unlocked." : "Account locked.";
+        return ResponseEntity.ok(ApiResponse.ok(user, msg));
+    }
+
+    // Admin reset mật khẩu về mặc định "1"
+    @PatchMapping("/{id}/reset-password")
+    public ResponseEntity<ApiResponse<UserResponse>> resetPassword(@PathVariable UUID id) {
+        UserResponse user = adminUserService.resetPassword(id);
+        return ResponseEntity.ok(ApiResponse.ok(user,
+                "Password reset to default. Notification email has been sent."));
+    }
+    @GetMapping("/template")
+    public void downloadTemplate(HttpServletResponse response) throws IOException {
+        response.setContentType(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        response.setHeader(
+                "Content-Disposition", "attachment; filename=import_users_template.xlsx");
+
+        try (Workbook workbook = new XSSFWorkbook()) {
+            Sheet sheet = workbook.createSheet("Users");
+
+            // Style cho header
+            CellStyle headerStyle = workbook.createCellStyle();
+            Font font = workbook.createFont();
+            font.setBold(true);
+            headerStyle.setFont(font);
+
+            // Header row
+            Row header = sheet.createRow(0);
+            Cell headerCell = header.createCell(0);
+            headerCell.setCellValue("Email (@fpt.edu.vn)");
+            headerCell.setCellStyle(headerStyle);
+
+            // Dòng mẫu
+            sheet.createRow(1).createCell(0).setCellValue("gv.example1@fpt.edu.vn");
+            sheet.createRow(2).createCell(0).setCellValue("gv.example2@fpt.edu.vn");
+
+            // Auto-size cột A
+            sheet.autoSizeColumn(0);
+
+            workbook.write(response.getOutputStream());
+        }
+    }
+}
