@@ -5,8 +5,11 @@ import com.capstone.campus_facility_management.dto.request.CreateUserRequest;
 import com.capstone.campus_facility_management.dto.response.ImportResultResponse;
 import com.capstone.campus_facility_management.dto.response.UserResponse;
 import com.capstone.campus_facility_management.service.AdminUserService;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.apache.poi.ss.usermodel.*;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -78,5 +81,37 @@ public class AdminUserController {
         UserResponse user = adminUserService.resetPassword(id);
         return ResponseEntity.ok(ApiResponse.ok(user,
                 "Password reset to default. Notification email has been sent."));
+    }
+    @GetMapping("/template")
+    public void downloadTemplate(HttpServletResponse response) throws IOException {
+        response.setContentType(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        response.setHeader(
+                "Content-Disposition", "attachment; filename=import_users_template.xlsx");
+
+        try (Workbook workbook = new XSSFWorkbook()) {
+            Sheet sheet = workbook.createSheet("Users");
+
+            // Style cho header
+            CellStyle headerStyle = workbook.createCellStyle();
+            Font font = workbook.createFont();
+            font.setBold(true);
+            headerStyle.setFont(font);
+
+            // Header row
+            Row header = sheet.createRow(0);
+            Cell headerCell = header.createCell(0);
+            headerCell.setCellValue("Email (@fpt.edu.vn)");
+            headerCell.setCellStyle(headerStyle);
+
+            // Dòng mẫu
+            sheet.createRow(1).createCell(0).setCellValue("gv.example1@fpt.edu.vn");
+            sheet.createRow(2).createCell(0).setCellValue("gv.example2@fpt.edu.vn");
+
+            // Auto-size cột A
+            sheet.autoSizeColumn(0);
+
+            workbook.write(response.getOutputStream());
+        }
     }
 }
