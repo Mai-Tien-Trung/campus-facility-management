@@ -30,8 +30,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
-                                    HttpServletResponse response,
-                                    FilterChain filterChain)
+            HttpServletResponse response,
+            FilterChain filterChain)
             throws ServletException, IOException {
 
         String authHeader = request.getHeader("Authorization");
@@ -49,8 +49,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         }
 
         String email = jwtUtil.extractEmail(token);
-        String role  = jwtUtil.extractRole(token);   // e.g. "ADMIN", "USER"
-        String scope = jwtUtil.extractScope(token);  // e.g. "onboarding" or null
+        String role = jwtUtil.extractRole(token); // e.g. "ADMIN", "USER"
+        String scope = jwtUtil.extractScope(token); // e.g. "onboarding" or null
 
         // Onboarding-scoped tokens may only reach PATCH /api/v1/auth/complete-setup
         if ("onboarding".equals(scope)) {
@@ -63,18 +63,15 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         }
 
         if (email != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-            String grantedRole = "ROLE_" + role;     // e.g. ROLE_ADMIN
-            UsernamePasswordAuthenticationToken auth =
-                    new UsernamePasswordAuthenticationToken(
-                            email,
-                            null,
-                            List.of(new SimpleGrantedAuthority(grantedRole))
-                    );
+            String grantedRole = "ROLE_" + role; // e.g. ROLE_ADMIN
+            UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
+                    email,
+                    null,
+                    List.of(new SimpleGrantedAuthority(grantedRole)));
             // Store both request details and scope so controllers can read it
-            auth.setDetails(Map.of(
-                    "webDetails", new WebAuthenticationDetailsSource().buildDetails(request),
-                    "scope", scope != null ? scope : ""
-            ));
+            auth.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+            // Lưu scope vào request attribute thay thế
+            request.setAttribute("jwt_scope", scope != null ? scope : "");
             SecurityContextHolder.getContext().setAuthentication(auth);
         }
 

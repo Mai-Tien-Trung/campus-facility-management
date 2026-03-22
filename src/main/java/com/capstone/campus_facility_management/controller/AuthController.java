@@ -8,6 +8,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
@@ -65,5 +66,9 @@ public class AuthController {
         authService.resetPassword(request);
         return ResponseEntity.ok(ApiResponse.ok(
                 "Password reset successfully. Please log in again."));
+    }
+    @GetMapping("/hash-test")
+    public String hashTest() {
+        return new BCryptPasswordEncoder().encode("Admin@123");
     }
 }
