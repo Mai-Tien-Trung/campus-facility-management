@@ -63,7 +63,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         }
 
         if (email != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-            String grantedRole = "ROLE_" + role; // e.g. ROLE_ADMIN
+            String grantedRole = "ROLE_" + role.toUpperCase();
             UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
                     email,
                     null,

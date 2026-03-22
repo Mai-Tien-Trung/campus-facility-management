@@ -1,0 +1,18 @@
+package com.capstone.campus_facility_management.dto.request;
+
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import lombok.Data;
+
+@Data
+public class CreateUserRequest {
+
+    @NotBlank(message = "Email is required.")
+    @Email(message = "Invalid email format.")
+    @Pattern(
+            regexp = "^[a-zA-Z0-9._%+\\-]+@fpt\\.edu\\.vn$",
+            message = "Email must end with @fpt.edu.vn"
+    )
+    private String email;
+}
