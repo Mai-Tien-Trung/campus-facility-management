@@ -35,7 +35,7 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     private static final String DEFAULT_PASSWORD = "1";
     private static final Pattern EMAIL_PATTERN =
-            Pattern.compile("^[a-zA-Z0-9._%+\\-]+@fpt\\.edu\\.vn$");
+            Pattern.compile("^[a-zA-Z0-9._%+\\-]+@fe\\.edu\\.vn$");
 
     // -------------------------------------------------------
     // TẠO 1 TÀI KHOẢN
@@ -102,7 +102,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                 if (!EMAIL_PATTERN.matcher(email).matches()) {
                     failed.add(ImportRowResult.builder()
                             .row(rowNumber).email(email)
-                            .reason("Invalid domain. Must be @fpt.edu.vn").build());
+                            .reason("Invalid domain. Must be @fe.edu.vn").build());
                     continue;
                 }
 

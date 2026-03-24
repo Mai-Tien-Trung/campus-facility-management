@@ -88,7 +88,6 @@ public class AuthServiceImpl implements AuthService {
             throw new BadRequestException("New password must not be the same as the default password.");
         }
 
-        user.setFullName(request.getFullName());
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         user.setMustChangePassword(false);
         userRepository.save(user);

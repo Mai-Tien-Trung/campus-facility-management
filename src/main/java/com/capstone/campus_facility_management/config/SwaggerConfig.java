@@ -17,7 +17,7 @@ public class SwaggerConfig {
         return new OpenAPI()
                 .info(new Info()
                         .title("Campus Facility Management API")
-                        .description("Equipment & Venue Booking System — FPT Education (@fpt.edu.vn)")
+                        .description("Equipment & Venue Booking System — FE Education (@fe.edu.vn)")
                         .version("1.0.0"))
                 .addSecurityItem(new SecurityRequirement().addList(securitySchemeName))
                 .components(new Components()

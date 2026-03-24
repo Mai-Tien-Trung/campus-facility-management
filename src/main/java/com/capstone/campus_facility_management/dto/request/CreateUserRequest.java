@@ -11,8 +11,8 @@ public class CreateUserRequest {
     @NotBlank(message = "Email is required.")
     @Email(message = "Invalid email format.")
     @Pattern(
-            regexp = "^[a-zA-Z0-9._%+\\-]+@fpt\\.edu\\.vn$",
-            message = "Email must end with @fpt.edu.vn"
+            regexp = "^[a-zA-Z0-9._%+\\-]+@fe\\.edu\\.vn$",
+            message = "Email must end with @fe.edu.vn"
     )
     private String email;
 }

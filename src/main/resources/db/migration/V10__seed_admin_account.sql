@@ -6,7 +6,7 @@ INSERT INTO users (
 ) VALUES (
     '00000000-0000-0000-0000-000000000001',
     'System Admin',
-    'admin@fpt.edu.vn',
+    'admin@fe.edu.vn',
     'z',
     'admin',
     FALSE

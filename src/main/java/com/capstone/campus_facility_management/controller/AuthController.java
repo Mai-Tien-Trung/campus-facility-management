@@ -4,8 +4,11 @@ import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.dto.request.*;
 import com.capstone.campus_facility_management.dto.response.AuthResponse;
 import com.capstone.campus_facility_management.service.AuthService;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -22,12 +25,39 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<ApiResponse<AuthResponse>> login(
-            @Valid @RequestBody LoginRequest request) {
-        AuthResponse response = authService.login(request);
-        String message = "onboarding".equals(response.getScope())
-                ? "Please change your password and update your profile."
-                : "Login successful.";
-        return ResponseEntity.ok(ApiResponse.ok(response, message));
+            @Valid @RequestBody LoginRequest request,
+            HttpServletResponse response) {
+
+        AuthResponse auth = authService.login(request);
+
+        // Set httpOnly cookies
+        ResponseCookie accessCookie = ResponseCookie.from("accessToken", auth.getAccessToken())
+                .httpOnly(true)
+                .secure(false)        // đổi thành true khi deploy HTTPS
+                .sameSite("Strict")
+                .maxAge(3600)         // 1 giờ
+                .path("/")
+                .build();
+
+        ResponseCookie refreshCookie = ResponseCookie.from("refreshToken", auth.getRefreshToken())
+                .httpOnly(true)
+                .secure(false)
+                .sameSite("Strict")
+                .maxAge(604800)       // 7 ngày
+                .path("/")
+                .build();
+
+        response.addHeader(HttpHeaders.SET_COOKIE, accessCookie.toString());
+        response.addHeader(HttpHeaders.SET_COOKIE, refreshCookie.toString());
+
+        // Vẫn trả body nhưng KHÔNG có token (chỉ có thông tin user)
+        return ResponseEntity.ok(ApiResponse.ok(AuthResponse.builder()
+                .scope(auth.getScope())
+                .userId(auth.getUserId())
+                .email(auth.getEmail())
+                .fullName(auth.getFullName())
+                .role(auth.getRole())
+                .build(), "Login successful."));
     }
 
     @PatchMapping("/complete-setup")

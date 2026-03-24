@@ -101,12 +101,12 @@ public class AdminUserController {
             // Header row
             Row header = sheet.createRow(0);
             Cell headerCell = header.createCell(0);
-            headerCell.setCellValue("Email (@fpt.edu.vn)");
+            headerCell.setCellValue("Email (@fe.edu.vn)");
             headerCell.setCellStyle(headerStyle);
 
             // Dòng mẫu
-            sheet.createRow(1).createCell(0).setCellValue("gv.example1@fpt.edu.vn");
-            sheet.createRow(2).createCell(0).setCellValue("gv.example2@fpt.edu.vn");
+            sheet.createRow(1).createCell(0).setCellValue("gv.example1@fe.edu.vn");
+            sheet.createRow(2).createCell(0).setCellValue("gv.example2@fe.edu.vn");
 
             // Auto-size cột A
             sheet.autoSizeColumn(0);
