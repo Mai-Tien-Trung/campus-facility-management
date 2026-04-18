@@ -11,8 +11,12 @@ import java.util.UUID;
 
 public interface AdminUserService {
     UserResponse createUser(CreateUserRequest request);
+
     ImportResultResponse importFromExcel(MultipartFile file) throws IOException;
+
     List<UserResponse> getAllUsers();
+
     UserResponse toggleActive(UUID userId);
+
     UserResponse resetPassword(UUID userId);
 }

@@ -7,6 +7,7 @@ import com.capstone.campus_facility_management.service.AuthService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
@@ -22,7 +23,8 @@ import java.util.Map;
 public class AuthController {
 
     private final AuthService authService;
-
+    @Value("${app.security.cookie-secure}")
+    private boolean isCookieSecure;
     @PostMapping("/login")
     public ResponseEntity<ApiResponse<AuthResponse>> login(
             @Valid @RequestBody LoginRequest request,
@@ -33,7 +35,7 @@ public class AuthController {
         // Set httpOnly cookies
         ResponseCookie accessCookie = ResponseCookie.from("accessToken", auth.getAccessToken())
                 .httpOnly(true)
-                .secure(false)        // đổi thành true khi deploy HTTPS
+                .secure(isCookieSecure)        // đổi thành true khi deploy HTTPS
                 .sameSite("Lax")      // Lax cho phép cross-origin request trong dev
                 .maxAge(3600)         // 1 giờ
                 .path("/")
