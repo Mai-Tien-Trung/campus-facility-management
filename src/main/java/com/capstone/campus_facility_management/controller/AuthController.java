@@ -34,7 +34,7 @@ public class AuthController {
         ResponseCookie accessCookie = ResponseCookie.from("accessToken", auth.getAccessToken())
                 .httpOnly(true)
                 .secure(false)        // đổi thành true khi deploy HTTPS
-                .sameSite("Strict")
+                .sameSite("Lax")      // Lax cho phép cross-origin request trong dev
                 .maxAge(3600)         // 1 giờ
                 .path("/")
                 .build();
@@ -42,7 +42,7 @@ public class AuthController {
         ResponseCookie refreshCookie = ResponseCookie.from("refreshToken", auth.getRefreshToken())
                 .httpOnly(true)
                 .secure(false)
-                .sameSite("Strict")
+                .sameSite("Lax")      // Lax cho phép cross-origin request trong dev
                 .maxAge(604800)       // 7 ngày
                 .path("/")
                 .build();

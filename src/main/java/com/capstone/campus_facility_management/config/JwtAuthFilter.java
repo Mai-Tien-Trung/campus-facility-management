@@ -65,10 +65,9 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         String role = jwtUtil.extractRole(token); // e.g. "ADMIN", "USER"
         String scope = jwtUtil.extractScope(token); // e.g. "onboarding" or null
 
-        // Onboarding-scoped tokens may only reach PATCH /api/v1/auth/complete-setup
+        // Onboarding-scoped tokens may only reach auth paths (like complete-setup, login, logout, refresh)
         if ("onboarding".equals(scope)) {
-            boolean allowed = "PATCH".equalsIgnoreCase(request.getMethod())
-                    && "/api/v1/auth/complete-setup".equals(request.getRequestURI());
+            boolean allowed = request.getRequestURI().startsWith("/api/v1/auth/");
             if (!allowed) {
                 response.setStatus(HttpServletResponse.SC_FORBIDDEN);
                 return;
