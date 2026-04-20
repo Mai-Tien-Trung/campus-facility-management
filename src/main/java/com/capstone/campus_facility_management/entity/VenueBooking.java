@@ -2,8 +2,7 @@ package com.capstone.campus_facility_management.entity;
 
 import jakarta.persistence.*;
 import jakarta.validation.constraints.Size;
-import lombok.Getter;
-import lombok.Setter;
+import lombok.*;
 import org.hibernate.annotations.ColumnDefault;
 
 import java.time.Instant;
@@ -12,6 +11,9 @@ import java.time.Instant;
 @Setter
 @Entity
 @Table(name = "venue_bookings")
+@Builder
+@AllArgsConstructor
+@NoArgsConstructor
 public class VenueBooking {
     @Id
     @ColumnDefault("nextval('venue_bookings_id_seq'::regclass)")
@@ -43,8 +45,4 @@ public class VenueBooking {
     @Size(max = 50)
     @Column(name = "check_in_status", length = 50)
     private String checkInStatus;
-
-    @Column(name = "note", length = Integer.MAX_VALUE)
-    private String note;
-
 }

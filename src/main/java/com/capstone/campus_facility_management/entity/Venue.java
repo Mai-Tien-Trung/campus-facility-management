@@ -6,14 +6,16 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
-import lombok.Getter;
-import lombok.Setter;
+import lombok.*;
 import org.hibernate.annotations.ColumnDefault;
 
 @Getter
 @Setter
 @Entity
 @Table(name = "venues")
+@Builder
+@AllArgsConstructor
+@NoArgsConstructor
 public class Venue {
     @Id
     @ColumnDefault("nextval('venues_id_seq'::regclass)")
