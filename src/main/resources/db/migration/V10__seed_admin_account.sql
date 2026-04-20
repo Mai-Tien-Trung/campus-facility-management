@@ -7,7 +7,7 @@ INSERT INTO users (
     '00000000-0000-0000-0000-000000000001',
     'System Admin',
     'admin@fe.edu.vn',
-    'z',
+    '$2a$10$Sv0NBwNTQRKYkrqiuS1Vs.KKnU9MoSExGslzX37irE3VaydnjT.Su',
     'admin',
     FALSE
 ) ON CONFLICT (email) DO NOTHING;
