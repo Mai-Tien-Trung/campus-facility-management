@@ -20,5 +20,4 @@ public class VenueRequest {
     private String description;
     private String mediaUrl;
     private String status;
-    private String qrCodeUrl;
 }
