@@ -44,7 +44,6 @@ public class VenueController {
     // CREATE
     // -------------------------------------------------------
     @PostMapping
-    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<VenueResponse>> createVenue(
             @Valid @RequestBody VenueRequest request) {
         VenueResponse venue = venueService.createVenue(request);
@@ -56,7 +55,6 @@ public class VenueController {
     // UPDATE
     // -------------------------------------------------------
     @PutMapping("/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<VenueResponse>> updateVenue(
             @PathVariable int id,
             @Valid @RequestBody VenueRequest request) {
@@ -70,7 +68,6 @@ public class VenueController {
     // DELETE
     // -------------------------------------------------------
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<Void>> deleteVenue(@PathVariable int id) {
         venueService.deleteVenue(id);
         return ResponseEntity.ok(
