@@ -20,7 +20,7 @@ import org.springframework.web.cors.CorsConfigurationSource;
 
 @Configuration
 @EnableWebSecurity
-@EnableMethodSecurity
+//@EnableMethodSecurity
 @RequiredArgsConstructor
 public class SecurityConfig {
 
@@ -46,13 +46,15 @@ public class SecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll() // CORS preflight
-                        .requestMatchers(PUBLIC_PATHS).permitAll()
-                        .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
-                        .anyRequest().authenticated()
+                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll() // Cho phép tất cả request CORS preflight
+                        .requestMatchers(PUBLIC_PATHS).permitAll()              // Cho phép các endpoint public
+
+                        // Xoá dòng .requestMatchers("/api/v1/admin/**").hasRole("ADMIN") đi
+                        // Vì chúng ta đã dùng @PreAuthorize("hasAuthority('ADMIN')") ngay trên hàm createVenue rồi!
+
+                        .anyRequest().authenticated()                           // Các request còn lại bắt buộc phải có token
                 )
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
-
 
         return http.build();
     }

@@ -15,6 +15,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.ArrayList;
+import com.capstone.campus_facility_management.entity.VenueImage;
 
 @Service
 @RequiredArgsConstructor
@@ -35,6 +37,17 @@ public class VenueServiceImpl implements VenueService {
     @Transactional
     public VenueResponse createVenue(VenueRequest request) {
         Venue venue = venueMapper.toEntity(request);
+
+        if (request.getImageUrls() != null) {
+            List<VenueImage> images = request.getImageUrls().stream()
+                    .map(url -> {
+                        VenueImage img = new VenueImage();
+                        img.setImageUrl(url);
+                        img.setVenue(venue);
+                        return img;
+                    }).toList();
+            venue.setImages(images);
+        }
 
         // 1. Save first to let PostgreSQL generate the ID
         Venue savedVenue = venueRepository.save(venue);
@@ -69,6 +82,23 @@ public class VenueServiceImpl implements VenueService {
         Venue venue = venueRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Venue not found with id: " + id));
         venueMapper.updateEntity(venue, request);
+
+        if (venue.getImages() != null) {
+            venue.getImages().clear();
+        } else {
+            venue.setImages(new ArrayList<>());
+        }
+
+        if (request.getImageUrls() != null) {
+            List<VenueImage> newImages = request.getImageUrls().stream()
+                    .map(url -> {
+                        VenueImage img = new VenueImage();
+                        img.setImageUrl(url);
+                        img.setVenue(venue);
+                        return img;
+                    }).toList();
+            venue.getImages().addAll(newImages);
+        }
         Venue updated = venueRepository.save(venue);
         log.info("Updated venue with id: {}", id);
         return venueMapper.toResponse(updated);

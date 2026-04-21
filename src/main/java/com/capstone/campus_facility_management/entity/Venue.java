@@ -5,6 +5,8 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.*;
 import org.hibernate.annotations.ColumnDefault;
+import com.capstone.campus_facility_management.statusEnum.VenueStatus;
+import java.util.List;
 
 @Getter
 @Setter
@@ -35,13 +37,12 @@ public class Venue {
     @Column(name = "description", length = Integer.MAX_VALUE)
     private String description;
 
-    @Size(max = 255)
-    @Column(name = "media_url")
-    private String mediaUrl;
+    @OneToMany(mappedBy = "venue", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<VenueImage> images;
 
-    @Size(max = 50)
+    @Enumerated(EnumType.STRING)
     @Column(name = "status", length = 50)
-    private String status;
+    private VenueStatus status;
 
     @Size(max = 255)
     @Column(name = "qr_code_url")

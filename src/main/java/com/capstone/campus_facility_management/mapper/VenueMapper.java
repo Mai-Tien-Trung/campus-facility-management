@@ -19,7 +19,7 @@ public class VenueMapper {
                 .capacity(venue.getCapacity())
                 .location(venue.getLocation())
                 .description(venue.getDescription())
-                .mediaUrl(venue.getMediaUrl())
+                .imageUrls(venue.getImages() != null ? venue.getImages().stream().map(com.capstone.campus_facility_management.entity.VenueImage::getImageUrl).toList() : null)
                 .status(venue.getStatus())
                 .qrCodeUrl(venue.getQrCodeUrl())
                 .build();
@@ -35,7 +35,7 @@ public class VenueMapper {
                 .capacity(request.getCapacity())
                 .location(request.getLocation())
                 .description(request.getDescription())
-                .mediaUrl(request.getMediaUrl())
+
                 .status(request.getStatus())
                 .build();
     }
@@ -49,7 +49,7 @@ public class VenueMapper {
         venue.setCapacity(request.getCapacity());
         venue.setLocation(request.getLocation());
         venue.setDescription(request.getDescription());
-        venue.setMediaUrl(request.getMediaUrl());
+
         venue.setStatus(request.getStatus());
     }
 }

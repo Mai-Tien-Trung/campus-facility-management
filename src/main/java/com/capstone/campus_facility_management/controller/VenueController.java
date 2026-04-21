@@ -22,6 +22,7 @@ public class VenueController {
     // GET ALL
     // -------------------------------------------------------
     @GetMapping
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<VenueResponse[]>> getAllVenues() {
         VenueResponse[] venues = venueService.getAllVenues();
         return ResponseEntity.ok(
@@ -33,6 +34,7 @@ public class VenueController {
     // GET BY ID
     // -------------------------------------------------------
     @GetMapping("/{id}")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<VenueResponse>> getVenueById(@PathVariable int id) {
         VenueResponse venue = venueService.getVenueById(id);
         return ResponseEntity.ok(
@@ -44,6 +46,7 @@ public class VenueController {
     // CREATE
     // -------------------------------------------------------
     @PostMapping
+    @PreAuthorize("hasAuthority('ADMIN')")
     public ResponseEntity<ApiResponse<VenueResponse>> createVenue(
             @Valid @RequestBody VenueRequest request) {
         VenueResponse venue = venueService.createVenue(request);
@@ -54,7 +57,8 @@ public class VenueController {
     // -------------------------------------------------------
     // UPDATE
     // -------------------------------------------------------
-    @PutMapping("/{id}")
+    @PatchMapping("/{id}")
+    @PreAuthorize("hasAuthority('ADMIN')")
     public ResponseEntity<ApiResponse<VenueResponse>> updateVenue(
             @PathVariable int id,
             @Valid @RequestBody VenueRequest request) {
@@ -68,6 +72,7 @@ public class VenueController {
     // DELETE
     // -------------------------------------------------------
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAuthority('ADMIN')")
     public ResponseEntity<ApiResponse<Void>> deleteVenue(@PathVariable int id) {
         venueService.deleteVenue(id);
         return ResponseEntity.ok(

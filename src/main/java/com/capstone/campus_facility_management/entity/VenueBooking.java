@@ -18,6 +18,7 @@ public class VenueBooking {
     @Id
     @ColumnDefault("nextval('venue_bookings_id_seq'::regclass)")
     @Column(name = "id", nullable = false)
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Integer id;
 
     @ManyToOne(fetch = FetchType.LAZY)
