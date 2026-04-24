@@ -17,14 +17,17 @@ import com.capstone.campus_facility_management.repository.EquipmentCategoryRepos
 import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
 import com.capstone.campus_facility_management.service.EquipmentService;
+import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -49,9 +52,33 @@ public class EquipmentServiceImpl implements EquipmentService {
             ManagementType managementType,
             Pageable pageable) {
 
-        return equipmentRepository
-                .findWithFilters(categoryId, brandId, keyword, managementType, pageable)
-                .map(this::toResponse);
+        Specification<Equipment> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+
+            // Chỉ lấy equipment chưa bị soft delete
+            predicates.add(cb.isNull(root.get("deletedAt")));
+
+            if (categoryId != null) {
+                predicates.add(cb.equal(root.get("category").get("id"), categoryId));
+            }
+            if (brandId != null) {
+                predicates.add(cb.equal(root.get("brand").get("id"), brandId));
+            }
+            // keyword: null check ở Java → PostgreSQL không nhận null trong LIKE
+            if (keyword != null && !keyword.isBlank()) {
+                predicates.add(cb.like(
+                        cb.lower(root.get("name")),
+                        "%" + keyword.toLowerCase() + "%"
+                ));
+            }
+            if (managementType != null) {
+                predicates.add(cb.equal(root.get("managementType"), managementType));
+            }
+
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+
+        return equipmentRepository.findAll(spec, pageable).map(this::toResponse);
     }
 
     // ─────────────────────────────────────────────────────────
