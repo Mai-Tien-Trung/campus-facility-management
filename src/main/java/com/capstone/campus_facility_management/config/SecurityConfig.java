@@ -36,6 +36,12 @@ public class SecurityConfig {
             "/v3/api-docs/**"
     };
 
+    // GET /api/v1/equipments/** là public:
+    // FE cần gọi để hiển thị dropdown Category/Brand khi chưa đăng nhập
+    private static final String[] PUBLIC_GET_PATHS = {
+            "/api/v1/equipments/**"
+    };
+
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
@@ -46,6 +52,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll() // CORS preflight
                         .requestMatchers(PUBLIC_PATHS).permitAll()
+                        .requestMatchers(HttpMethod.GET, PUBLIC_GET_PATHS).permitAll() // GET equipment public
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated()
                 )
