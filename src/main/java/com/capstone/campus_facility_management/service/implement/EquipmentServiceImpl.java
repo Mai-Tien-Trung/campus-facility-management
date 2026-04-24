@@ -1,0 +1,214 @@
+package com.capstone.campus_facility_management.service.implement;
+
+import com.capstone.campus_facility_management.common.enums.ManagementType;
+import com.capstone.campus_facility_management.common.enums.SkuStatus;
+import com.capstone.campus_facility_management.dto.request.CreateEquipmentRequest;
+import com.capstone.campus_facility_management.dto.request.UpdateEquipmentRequest;
+import com.capstone.campus_facility_management.dto.response.BrandResponse;
+import com.capstone.campus_facility_management.dto.response.CategoryResponse;
+import com.capstone.campus_facility_management.dto.response.EquipmentResponse;
+import com.capstone.campus_facility_management.entity.Equipment;
+import com.capstone.campus_facility_management.entity.EquipmentBrand;
+import com.capstone.campus_facility_management.entity.EquipmentCategory;
+import com.capstone.campus_facility_management.exception.ConflictException;
+import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
+import com.capstone.campus_facility_management.repository.EquipmentBrandRepository;
+import com.capstone.campus_facility_management.repository.EquipmentCategoryRepository;
+import com.capstone.campus_facility_management.repository.EquipmentRepository;
+import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
+import com.capstone.campus_facility_management.service.EquipmentService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class EquipmentServiceImpl implements EquipmentService {
+
+    private final EquipmentRepository equipmentRepository;
+    private final EquipmentCategoryRepository categoryRepository;
+    private final EquipmentBrandRepository brandRepository;
+    private final EquipmentSkuRepository skuRepository;
+
+    // ─────────────────────────────────────────────────────────
+    // API #11 — GET ALL (filter + page + sort)
+    // ─────────────────────────────────────────────────────────
+    @Override
+    public Page<EquipmentResponse> getAllEquipments(
+            UUID categoryId,
+            UUID brandId,
+            String keyword,
+            ManagementType managementType,
+            Pageable pageable) {
+
+        return equipmentRepository
+                .findWithFilters(categoryId, brandId, keyword, managementType, pageable)
+                .map(this::toResponse);
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // API #12 — GET BY ID
+    // ─────────────────────────────────────────────────────────
+    @Override
+    public EquipmentResponse getEquipmentById(UUID id) {
+        return toResponse(findOrThrow(id));
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // API #13 — CREATE
+    // ─────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public EquipmentResponse createEquipment(CreateEquipmentRequest request) {
+        EquipmentCategory category = resolveCategory(request.getCategoryId());
+        EquipmentBrand brand = resolveBrand(request.getBrandId());
+
+        Equipment equipment = Equipment.builder()
+                .name(request.getName().trim())
+                .description(request.getDescription())
+                .imageUrl(request.getImageUrl())
+                .category(category)
+                .brand(brand)
+                .managementType(request.getManagementType())
+                .totalQuantity(0)
+                .availableQuantity(0)
+                .build();
+
+        equipmentRepository.save(equipment);
+        log.info("Created equipment [{}]: {}", equipment.getId(), equipment.getName());
+        return toResponse(equipment);
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // API #14 — UPDATE
+    // ─────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public EquipmentResponse updateEquipment(UUID id, UpdateEquipmentRequest request) {
+        Equipment equipment = findOrThrow(id);
+
+        // Guard: chỉ cho đổi managementType khi chưa có SKU nào trong kho
+        if (request.getManagementType() != null
+                && !request.getManagementType().equals(equipment.getManagementType())) {
+            if (skuRepository.existsByEquipmentId(id)) {
+                throw new ConflictException(
+                        "Cannot change management type: equipment already has SKUs in stock.");
+            }
+            equipment.setManagementType(request.getManagementType());
+        }
+
+        // Partial update: chỉ ghi đè field nào client gửi (null = giữ nguyên)
+        if (request.getName() != null) {
+            equipment.setName(request.getName().trim());
+        }
+        if (request.getDescription() != null) {
+            equipment.setDescription(request.getDescription());
+        }
+        if (request.getImageUrl() != null) {
+            equipment.setImageUrl(request.getImageUrl());
+        }
+        if (request.getCategoryId() != null) {
+            equipment.setCategory(resolveCategory(request.getCategoryId()));
+        }
+        if (request.getBrandId() != null) {
+            equipment.setBrand(resolveBrand(request.getBrandId()));
+        }
+
+        equipmentRepository.save(equipment);
+        log.info("Updated equipment [{}]: {}", id, equipment.getName());
+        return toResponse(equipment);
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // API #15 — SOFT DELETE
+    // ─────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public void deleteEquipment(UUID id) {
+        Equipment equipment = findOrThrow(id);
+
+        // Guard: từ chối nếu còn SKU đang borrowed hoặc reserved
+        boolean hasActiveLoan = skuRepository.existsByEquipmentIdAndStatusIn(
+                id, List.of(SkuStatus.BORROWED, SkuStatus.RESERVED));
+
+        if (hasActiveLoan) {
+            throw new ConflictException(
+                    "Cannot delete equipment: there are SKUs currently borrowed or reserved.");
+        }
+
+        equipment.setDeletedAt(OffsetDateTime.now());
+        equipmentRepository.save(equipment);
+        log.info("Soft-deleted equipment [{}]: {}", id, equipment.getName());
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // HELPERS
+    // ─────────────────────────────────────────────────────────
+
+    /** Tìm equipment theo ID, throw 404 nếu không tồn tại hoặc đã bị soft delete */
+    private Equipment findOrThrow(UUID id) {
+        return equipmentRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Equipment not found with id: " + id));
+    }
+
+    /** Resolve category từ UUID — null input → trả null (category không bắt buộc) */
+    private EquipmentCategory resolveCategory(UUID categoryId) {
+        if (categoryId == null) return null;
+        return categoryRepository.findById(categoryId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Category not found with id: " + categoryId));
+    }
+
+    /** Resolve brand từ UUID — null input → trả null (brand không bắt buộc) */
+    private EquipmentBrand resolveBrand(UUID brandId) {
+        if (brandId == null) return null;
+        return brandRepository.findById(brandId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Brand not found with id: " + brandId));
+    }
+
+    /** Map Equipment entity → EquipmentResponse DTO */
+    private EquipmentResponse toResponse(Equipment e) {
+        return EquipmentResponse.builder()
+                .id(e.getId())
+                .name(e.getName())
+                .description(e.getDescription())
+                .imageUrl(e.getImageUrl())
+                .category(e.getCategory() != null ? toCategoryResponse(e.getCategory()) : null)
+                .brand(e.getBrand() != null ? toBrandResponse(e.getBrand()) : null)
+                .managementType(e.getManagementType())
+                .totalQuantity(e.getTotalQuantity())
+                .availableQuantity(e.getAvailableQuantity())
+                .createdAt(e.getCreatedAt())
+                .updatedAt(e.getUpdatedAt())
+                .build();
+    }
+
+    private CategoryResponse toCategoryResponse(EquipmentCategory c) {
+        return CategoryResponse.builder()
+                .id(c.getId())
+                .name(c.getName())
+                .description(c.getDescription())
+                .createdAt(c.getCreatedAt())
+                .updatedAt(c.getUpdatedAt())
+                .build();
+    }
+
+    private BrandResponse toBrandResponse(EquipmentBrand b) {
+        return BrandResponse.builder()
+                .id(b.getId())
+                .name(b.getName())
+                .createdAt(b.getCreatedAt())
+                .updatedAt(b.getUpdatedAt())
+                .build();
+    }
+}

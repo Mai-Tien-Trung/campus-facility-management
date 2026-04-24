@@ -1,0 +1,37 @@
+package com.capstone.campus_facility_management.dto.response;
+
+import com.capstone.campus_facility_management.common.enums.ManagementType;
+import lombok.Data;
+import lombok.experimental.SuperBuilder;
+
+import java.time.OffsetDateTime;
+import java.util.UUID;
+
+/**
+ * Response dành cho Public API (#11, #12).
+ * Không bao gồm deletedAt — người dùng thường không cần biết thiết bị đã bị xóa.
+ * Không bao gồm danh sách SKU — xem API #19 riêng.
+ */
+@Data
+@SuperBuilder
+public class EquipmentResponse {
+
+    private UUID id;
+    private String name;
+    private String description;
+
+    /** null nếu chưa upload ảnh — không bao giờ trả chuỗi rỗng */
+    private String imageUrl;
+
+    /** null nếu equipment chưa được gán category */
+    private CategoryResponse category;
+
+    /** null nếu equipment chưa được gán brand */
+    private BrandResponse brand;
+
+    private ManagementType managementType;
+    private int totalQuantity;
+    private int availableQuantity;
+    private OffsetDateTime createdAt;
+    private OffsetDateTime updatedAt;
+}
