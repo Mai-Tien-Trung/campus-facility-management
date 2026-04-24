@@ -55,8 +55,8 @@ public class EquipmentServiceImpl implements EquipmentService {
         Specification<Equipment> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
 
-            // Chỉ lấy equipment chưa bị soft delete
-            predicates.add(cb.isNull(root.get("deletedAt")));
+            // @SQLRestriction("deleted_at IS NULL") trên entity đã tự lo filter soft delete.
+            // Không thêm predicate deletedAt ở đây để tránh duplicate WHERE clause.
 
             if (categoryId != null) {
                 predicates.add(cb.equal(root.get("category").get("id"), categoryId));
