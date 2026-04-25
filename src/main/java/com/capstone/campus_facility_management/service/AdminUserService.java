@@ -19,4 +19,14 @@ public interface AdminUserService {
     UserResponse toggleActive(UUID userId);
 
     UserResponse resetPassword(UUID userId);
+
+    /**
+     * Upload / thay thế avatar của user.
+     * Ảnh cũ sẽ bị xoá khỏi Cloudinary tự động.
+     *
+     * @param userId UUID của user
+     * @param file   file ảnh (image/*, tối đa 5 MB)
+     * @return UserResponse với avatarUrl mới
+     */
+    UserResponse uploadAvatar(UUID userId, MultipartFile file);
 }

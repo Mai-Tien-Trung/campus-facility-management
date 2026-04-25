@@ -9,6 +9,7 @@ import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.AdminUserService;
+import com.capstone.campus_facility_management.service.CloudinaryService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.*;
@@ -17,6 +18,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -31,6 +33,7 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final CloudinaryService cloudinaryService;
     // private final EmailService emailService; // uncomment sau khi có EmailService
 
     private static final String DEFAULT_PASSWORD = "1";
@@ -188,6 +191,31 @@ public class AdminUserServiceImpl implements AdminUserService {
     }
 
     // -------------------------------------------------------
+    // UPLOAD AVATAR
+    // -------------------------------------------------------
+    @Override
+    @Transactional
+    public UserResponse uploadAvatar(UUID userId, MultipartFile file) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+
+        // Xoá avatar cũ khỏi Cloudinary nếu có
+        String oldUrl = user.getAvatarUrl();
+        if (oldUrl != null && !oldUrl.isBlank()) {
+            String oldPublicId = cloudinaryService.extractPublicId(oldUrl);
+            cloudinaryService.deleteFile(oldPublicId);
+        }
+
+        // Upload avatar mới vào folder "avatars"
+        String newUrl = cloudinaryService.uploadFile(file, "avatars");
+        user.setAvatarUrl(newUrl);
+        userRepository.save(user);
+
+        log.info("Updated avatar for user [{}]: {}", user.getEmail(), newUrl);
+        return toResponse(user);
+    }
+
+    // -------------------------------------------------------
     // HELPER
     // -------------------------------------------------------
     private UserResponse toResponse(User user) {
@@ -195,6 +223,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                 .id(user.getId().toString())
                 .email(user.getEmail())
                 .fullName(user.getFullName())
+                .avatarUrl(user.getAvatarUrl())
                 .role(user.getRole())
                 .isActive(user.isActive())
                 .mustChangePassword(user.isMustChangePassword())

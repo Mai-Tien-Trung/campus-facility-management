@@ -10,6 +10,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -82,6 +83,16 @@ public class AdminUserController {
         return ResponseEntity.ok(ApiResponse.ok(user,
                 "Password reset to default. Notification email has been sent."));
     }
+
+    // Upload / thay thế avatar của user
+    @PatchMapping(value = "/{id}/avatar", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<UserResponse>> uploadAvatar(
+            @PathVariable UUID id,
+            @RequestParam("file") MultipartFile file) {
+        UserResponse user = adminUserService.uploadAvatar(id, file);
+        return ResponseEntity.ok(ApiResponse.ok(user, "Avatar updated successfully."));
+    }
+
     @GetMapping("/template")
     public void downloadTemplate(HttpServletResponse response) throws IOException {
         response.setContentType(

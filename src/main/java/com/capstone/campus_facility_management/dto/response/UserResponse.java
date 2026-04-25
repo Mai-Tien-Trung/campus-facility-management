@@ -13,6 +13,7 @@ public class UserResponse {
     private String id;
     private String email;
     private String fullName;
+    private String avatarUrl;
     private String role;
     private boolean isActive;
     private boolean mustChangePassword;

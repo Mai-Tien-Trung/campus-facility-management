@@ -12,9 +12,11 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.UUID;
 
@@ -114,5 +116,22 @@ public class EquipmentController {
     public ResponseEntity<ApiResponse<Void>> deleteEquipment(@PathVariable UUID id) {
         equipmentService.deleteEquipment(id);
         return ResponseEntity.ok(ApiResponse.ok(null, "Equipment deleted successfully."));
+    }
+
+    // ── UPLOAD ẢNH THIẾT BỊ ───────────────────────────────────
+    /**
+     * Upload / thay thế ảnh của thiết bị.
+     * - Content-Type: multipart/form-data
+     * - Form field: "file" (image/*, tối đa 5 MB)
+     * - Ảnh cũ sẽ bị xoá khỏi Cloudinary tự động.
+     * Yêu cầu role ADMIN.
+     */
+    @PatchMapping(value = "/{id}/image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<EquipmentResponse>> uploadEquipmentImage(
+            @PathVariable UUID id,
+            @RequestParam("file") MultipartFile file) {
+        EquipmentResponse response = equipmentService.uploadEquipmentImage(id, file);
+        return ResponseEntity.ok(ApiResponse.ok(response, "Equipment image uploaded successfully."));
     }
 }

@@ -16,6 +16,7 @@ import com.capstone.campus_facility_management.repository.EquipmentBrandReposito
 import com.capstone.campus_facility_management.repository.EquipmentCategoryRepository;
 import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
+import com.capstone.campus_facility_management.service.CloudinaryService;
 import com.capstone.campus_facility_management.service.EquipmentService;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
@@ -25,6 +26,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -40,6 +42,7 @@ public class EquipmentServiceImpl implements EquipmentService {
     private final EquipmentCategoryRepository categoryRepository;
     private final EquipmentBrandRepository brandRepository;
     private final EquipmentSkuRepository skuRepository;
+    private final CloudinaryService cloudinaryService;
 
     // ─────────────────────────────────────────────────────────
     // API #11 — GET ALL (filter + page + sort)
@@ -174,6 +177,30 @@ public class EquipmentServiceImpl implements EquipmentService {
         equipment.setDeletedAt(OffsetDateTime.now());
         equipmentRepository.save(equipment);
         log.info("Soft-deleted equipment [{}]: {}", id, equipment.getName());
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // UPLOAD ẢNH THIẾT BỊ
+    // ─────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public EquipmentResponse uploadEquipmentImage(UUID id, MultipartFile file) {
+        Equipment equipment = findOrThrow(id);
+
+        // Xoá ảnh cũ khỏi Cloudinary nếu có
+        String oldUrl = equipment.getImageUrl();
+        if (oldUrl != null && !oldUrl.isBlank()) {
+            String oldPublicId = cloudinaryService.extractPublicId(oldUrl);
+            cloudinaryService.deleteFile(oldPublicId);
+        }
+
+        // Upload ảnh mới vào folder "equipments"
+        String newUrl = cloudinaryService.uploadFile(file, "equipments");
+        equipment.setImageUrl(newUrl);
+        equipmentRepository.save(equipment);
+
+        log.info("Updated image for equipment [{}]: {}", id, newUrl);
+        return toResponse(equipment);
     }
 
     // ─────────────────────────────────────────────────────────
