@@ -19,7 +19,7 @@ public class ApiResponse<T> {
     private List<String> errors;
 
     public static <T> ApiResponse<T> ok(T data, String message) {
-        return ApiResponse                                                                                                                                                       .<T>builder()
+        return ApiResponse.<T>builder()
                 .success(true).data(data).message(message).build();
     }
 
