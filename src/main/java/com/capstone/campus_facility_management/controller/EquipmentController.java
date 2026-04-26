@@ -2,9 +2,14 @@ package com.capstone.campus_facility_management.controller;
 
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
+import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import com.capstone.campus_facility_management.dto.request.CreateEquipmentRequest;
+import com.capstone.campus_facility_management.dto.request.ImportStockRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateEquipmentRequest;
 import com.capstone.campus_facility_management.dto.response.EquipmentResponse;
+import com.capstone.campus_facility_management.dto.response.EquipmentSkuResponse;
+import com.capstone.campus_facility_management.dto.response.ImportStockResponse;
+import com.capstone.campus_facility_management.dto.response.InventoryStatsResponse;
 import com.capstone.campus_facility_management.service.EquipmentService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -18,6 +23,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -133,5 +139,48 @@ public class EquipmentController {
             @RequestParam("file") MultipartFile file) {
         EquipmentResponse response = equipmentService.uploadEquipmentImage(id, file);
         return ResponseEntity.ok(ApiResponse.ok(response, "Equipment image uploaded successfully."));
+    }
+
+    // ── API #17: GET /api/v1/equipments/stats ─────────────────
+    /**
+     * Thống kê tổng quan kho:
+     * - totalTypes, totalInStock, totalAvailable = SUM(quantity) — cả BY_SERIAL và BY_QUANTITY
+     * - totalReserved/Borrowed/... = COUNT(SKU) — chỉ BY_SERIAL
+     */
+    @GetMapping("/stats")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<InventoryStatsResponse>> getStats() {
+        return ResponseEntity.ok(ApiResponse.ok(equipmentService.getStats(), "Stats retrieved successfully."));
+    }
+
+    // ── API #18: POST /api/v1/equipments/{id}/import ──────────
+    /**
+     * Nhập thêm kho:
+     * - BY_SERIAL: tự sinh mã SKU (sequence tính từ MAX hiện có)
+     * - BY_QUANTITY: chỉ tăng số lượng, trả createdSkus = []
+     * Dùng Pessimistic Lock bên service để tránh race condition.
+     */
+    @PostMapping("/{id}/import")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<ImportStockResponse>> importStock(
+            @PathVariable UUID id,
+            @Valid @RequestBody ImportStockRequest request) {
+        ImportStockResponse response = equipmentService.importStock(id, request);
+        return ResponseEntity.ok(ApiResponse.ok(response, "Stock imported successfully."));
+    }
+
+    // ── API #19: GET /api/v1/equipments/{id}/items ────────────
+    /**
+     * Danh sách SKU của 1 thiết bị.
+     * - status (optional): lọc theo trạng thái SKU; null = trả tất cả
+     * - BY_QUANTITY: trả [] (không throw lỗi)
+     */
+    @GetMapping("/{id}/items")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<List<EquipmentSkuResponse>>> getSkusByEquipment(
+            @PathVariable UUID id,
+            @RequestParam(required = false) SkuStatus status) {
+        List<EquipmentSkuResponse> skus = equipmentService.getSkusByEquipment(id, status);
+        return ResponseEntity.ok(ApiResponse.ok(skus, "SKUs retrieved successfully."));
     }
 }

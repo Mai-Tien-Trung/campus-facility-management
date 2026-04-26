@@ -3,10 +3,15 @@ package com.capstone.campus_facility_management.service.implement;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import com.capstone.campus_facility_management.dto.request.CreateEquipmentRequest;
+import com.capstone.campus_facility_management.dto.request.ImportStockRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateEquipmentRequest;
 import com.capstone.campus_facility_management.dto.response.BrandResponse;
 import com.capstone.campus_facility_management.dto.response.CategoryResponse;
 import com.capstone.campus_facility_management.dto.response.EquipmentResponse;
+import com.capstone.campus_facility_management.dto.response.EquipmentSkuResponse;
+import com.capstone.campus_facility_management.dto.response.ImportStockResponse;
+import com.capstone.campus_facility_management.dto.response.InventoryStatsResponse;
+import com.capstone.campus_facility_management.entity.EquipmentSku;
 import com.capstone.campus_facility_management.entity.Equipment;
 import com.capstone.campus_facility_management.entity.EquipmentBrand;
 import com.capstone.campus_facility_management.entity.EquipmentCategory;
@@ -264,5 +269,113 @@ public class EquipmentServiceImpl implements EquipmentService {
                 .createdAt(b.getCreatedAt())
                 .updatedAt(b.getUpdatedAt())
                 .build();
+    }
+
+    private EquipmentSkuResponse toSkuResponse(EquipmentSku s) {
+        return EquipmentSkuResponse.builder()
+                .id(s.getId())
+                .skuCode(s.getSkuCode())
+                .status(s.getStatus())
+                .notes(s.getNotes())
+                .updatedAt(s.getUpdatedAt())
+                .build();
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // API #17 — GET /equipments/stats
+    // ─────────────────────────────────────────────────────────
+    @Override
+    public InventoryStatsResponse getStats() {
+        int totalTypes = (int) equipmentRepository.count();
+        long totalInStock   = skuRepository.sumTotalQuantity();
+        long totalAvailable = skuRepository.sumAvailableQuantity();
+
+        return InventoryStatsResponse.builder()
+                .totalTypes(totalTypes)
+                .totalInStock(totalInStock)
+                .totalAvailable(totalAvailable)
+                .totalReserved(skuRepository.countByStatus(SkuStatus.RESERVED))
+                .totalBorrowed(skuRepository.countByStatus(SkuStatus.BORROWED))
+                .totalMaintenance(skuRepository.countByStatus(SkuStatus.MAINTENANCE))
+                .totalDamaged(skuRepository.countByStatus(SkuStatus.DAMAGED))
+                .totalLost(skuRepository.countByStatus(SkuStatus.LOST))
+                .build();
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // API #18 — POST /equipments/{id}/import
+    // ─────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public ImportStockResponse importStock(UUID id, ImportStockRequest request) {
+        // Pessimistic lock để tránh race condition khi 2 request nhập kho đồng thời
+        Equipment equipment = equipmentRepository.findByIdWithLock(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Equipment not found with id: " + id));
+
+        int qty = request.getQuantity();
+        equipment.setTotalQuantity(equipment.getTotalQuantity() + qty);
+        equipment.setAvailableQuantity(equipment.getAvailableQuantity() + qty);
+        equipmentRepository.save(equipment);
+
+        List<EquipmentSku> createdSkus = new ArrayList<>();
+
+        if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
+            // Lấy sequence lớn nhất hiện có — an toàn hơn COUNT(*) khi có hard delete
+            int maxSeq = skuRepository.findMaxSequenceByEquipmentId(id);
+
+            for (int i = 1; i <= qty; i++) {
+                int sequence = maxSeq + i;
+                String skuCode = generateSkuCode(equipment, sequence);
+
+                EquipmentSku sku = EquipmentSku.builder()
+                        .equipment(equipment)
+                        .skuCode(skuCode)
+                        .status(SkuStatus.AVAILABLE)
+                        .build();
+                createdSkus.add(skuRepository.save(sku));
+            }
+        }
+
+        log.info("Imported {} units into equipment [{}] ({})",
+                qty, equipment.getName(), equipment.getManagementType());
+
+        return ImportStockResponse.builder()
+                .equipmentId(id)
+                .importedQuantity(qty)
+                .createdSkus(createdSkus.stream().map(this::toSkuResponse).toList())
+                .build();
+    }
+
+    /**
+     * Sinh mã SKU: PREFIX-SUFFIX-SEQUENCE
+     * PREFIX   = 3 ký tự chữ cái đầu tên equipment (viết hoa, loại bỏ ký tự không phải chữ)
+     * SUFFIX   = 4 ký tự cuối UUID equipment (viết hoa)
+     * SEQUENCE = số thứ tự 3 chữ số (001, 002, ...)
+     */
+    private String generateSkuCode(Equipment equipment, int sequence) {
+        String letters = equipment.getName().replaceAll("[^a-zA-Z]", "").toUpperCase();
+        String prefix  = letters.substring(0, Math.min(3, letters.length()));
+        if (prefix.isEmpty()) prefix = "EQP";
+
+        String uuidStr = equipment.getId().toString().replace("-", "");
+        String suffix  = uuidStr.substring(uuidStr.length() - 4).toUpperCase();
+
+        return String.format("%s-%s-%03d", prefix, suffix, sequence);
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // API #19 — GET /equipments/{id}/items
+    // ─────────────────────────────────────────────────────────
+    @Override
+    public List<EquipmentSkuResponse> getSkusByEquipment(UUID id, SkuStatus status) {
+        // Validate equipment tồn tại và chưa bị soft delete
+        if (!equipmentRepository.existsById(id)) {
+            throw new ResourceNotFoundException("Equipment not found with id: " + id);
+        }
+        // BY_QUANTITY không có SKU → trả [] (không throw lỗi, hành vi đã document)
+        return skuRepository.findByEquipmentIdAndStatus(id, status)
+                .stream()
+                .map(this::toSkuResponse)
+                .toList();
     }
 }

@@ -104,4 +104,54 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
      * Tìm SKU theo mã SKU code — dùng khi in nhãn hoặc tra cứu.
      */
     Optional<EquipmentSku> findBySkuCode(String skuCode);
+
+    /**
+     * Lấy sequence number lớn nhất hiện có của equipment này.
+     * Parse từ phần cuối của sku_code (format: PREFIX-SUFFIX-SEQUENCE).
+     *
+     * AN TOÀN HƠN COUNT(*): nếu sau này có SKU bị hard delete,
+     * COUNT sẽ trả số nhỏ hơn → sinh trùng mã.
+     * MAX luôn trả đúng giá trị cao nhất đã từng dùng.
+     *
+     * Giả định: sku_code luôn có format X-Y-NNN (phần cuối là số nguyên 3 chữ số).
+     * Assumption: project không bao giờ thay đổi format sku_code sau khi đã sinh.
+     */
+    @Query("""
+            SELECT COALESCE(MAX(CAST(SUBSTRING(s.skuCode, LENGTH(s.skuCode) - 2) AS int)), 0)
+            FROM EquipmentSku s
+            WHERE s.equipment.id = :equipmentId
+            """)
+    int findMaxSequenceByEquipmentId(@Param("equipmentId") UUID equipmentId);
+
+    /**
+     * Đếm số SKU theo từng status — dùng cho Inventory Stats API (#17).
+     * Join equipment để đảm bảo không đếm SKU thuộc equipment đã soft delete.
+     */
+    @Query("""
+            SELECT COUNT(s) FROM EquipmentSku s
+            JOIN s.equipment e
+            WHERE e.deletedAt IS NULL
+              AND s.status = :status
+            """)
+    long countByStatus(@Param("status") SkuStatus status);
+
+    /**
+     * Tổng SUM(available_quantity) tất cả equipment còn active — dùng cho Stats API.
+     */
+    @Query("""
+            SELECT COALESCE(SUM(e.availableQuantity), 0)
+            FROM Equipment e
+            WHERE e.deletedAt IS NULL
+            """)
+    long sumAvailableQuantity();
+
+    /**
+     * Tổng SUM(total_quantity) tất cả equipment còn active — dùng cho Stats API.
+     */
+    @Query("""
+            SELECT COALESCE(SUM(e.totalQuantity), 0)
+            FROM Equipment e
+            WHERE e.deletedAt IS NULL
+            """)
+    long sumTotalQuantity();
 }

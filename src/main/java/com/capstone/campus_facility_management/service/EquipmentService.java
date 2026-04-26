@@ -1,13 +1,19 @@
 package com.capstone.campus_facility_management.service;
 
 import com.capstone.campus_facility_management.dto.request.CreateEquipmentRequest;
+import com.capstone.campus_facility_management.dto.request.ImportStockRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateEquipmentRequest;
 import com.capstone.campus_facility_management.dto.response.EquipmentResponse;
+import com.capstone.campus_facility_management.dto.response.EquipmentSkuResponse;
+import com.capstone.campus_facility_management.dto.response.ImportStockResponse;
+import com.capstone.campus_facility_management.dto.response.InventoryStatsResponse;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
+import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.List;
 import java.util.UUID;
 
 public interface EquipmentService {
@@ -55,4 +61,26 @@ public interface EquipmentService {
      * @return EquipmentResponse với imageUrl mới
      */
     EquipmentResponse uploadEquipmentImage(UUID id, MultipartFile file);
+
+    /**
+     * API #17 — Thống kê tổng quan kho.
+     * totalAvailable/totalInStock = SUM(quantity) — áp dụng cả BY_SERIAL và BY_QUANTITY.
+     * totalReserved/Borrowed/... = COUNT(SKU) — chỉ BY_SERIAL.
+     */
+    InventoryStatsResponse getStats();
+
+    /**
+     * API #18 — Nhập thêm kho.
+     * BY_SERIAL: tự sinh mã SKU, sequence tính từ MAX hiện có (an toàn khi có delete).
+     * BY_QUANTITY: chỉ tăng số lượng, không tạo SKU.
+     * Dùng Pessimistic Lock để tránh race condition.
+     */
+    ImportStockResponse importStock(UUID id, ImportStockRequest request);
+
+    /**
+     * API #19 — Danh sách SKU của 1 thiết bị.
+     * status = null → trả tất cả.
+     * BY_QUANTITY → trả [] (không throw lỗi).
+     */
+    List<EquipmentSkuResponse> getSkusByEquipment(UUID id, SkuStatus status);
 }
