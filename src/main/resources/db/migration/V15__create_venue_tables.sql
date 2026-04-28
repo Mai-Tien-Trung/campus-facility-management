@@ -1,4 +1,4 @@
-CREATE TABLE venues (
+CREATE TABLE IF NOT EXISTS venues (
     id SERIAL PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
     capacity INTEGER,
@@ -10,7 +10,7 @@ CREATE TABLE venues (
 
 
 
-CREATE TABLE venue_bookings (
+CREATE TABLE IF NOT EXISTS venue_bookings (
     id SERIAL PRIMARY KEY,
     venue_id INTEGER REFERENCES venues(id) ON DELETE CASCADE,
     user_id UUID REFERENCES users(id) ON DELETE CASCADE,
