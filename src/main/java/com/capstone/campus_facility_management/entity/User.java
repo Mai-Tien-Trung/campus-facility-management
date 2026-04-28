@@ -23,7 +23,7 @@ public class User extends BaseEntity {
     private String passwordHash;
 
     @Column(nullable = false, length = 10)
-    private String role; // "user" or "admin"
+    private String role;
 
     @Column
     private String avatarUrl;
