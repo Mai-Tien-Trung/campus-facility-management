@@ -1,0 +1,18 @@
+package com.capstone.campus_facility_management.dto.response;
+
+import com.capstone.campus_facility_management.common.enums.SkuStatus;
+import lombok.Builder;
+import lombok.Data;
+
+import java.time.OffsetDateTime;
+import java.util.UUID;
+
+@Data
+@Builder
+public class EquipmentSkuResponse {
+    private UUID id;
+    private String skuCode;
+    private SkuStatus status;
+    private String notes;
+    private OffsetDateTime updatedAt;
+}

@@ -38,6 +38,12 @@ public class SecurityConfig {
             "/v3/api-docs/**"
     };
 
+    // GET /api/v1/equipments/** là public:
+    // FE cần gọi để hiển thị dropdown Category/Brand khi chưa đăng nhập
+    private static final String[] PUBLIC_GET_PATHS = {
+            "/api/v1/equipments/**"
+    };
+
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
@@ -46,13 +52,11 @@ public class SecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll() // Cho phép tất cả request CORS preflight
-                        .requestMatchers(PUBLIC_PATHS).permitAll()              // Cho phép các endpoint public
-
-                        // Xoá dòng .requestMatchers("/api/v1/admin/**").hasRole("ADMIN") đi
-                        // Vì chúng ta đã dùng @PreAuthorize("hasAuthority('ADMIN')") ngay trên hàm createVenue rồi!
-
-                        .anyRequest().authenticated()                           // Các request còn lại bắt buộc phải có token
+                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll() // CORS preflight
+                        .requestMatchers(PUBLIC_PATHS).permitAll()
+                        .requestMatchers(HttpMethod.GET, PUBLIC_GET_PATHS).permitAll() // GET equipment public
+                        .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
+                        .anyRequest().authenticated()
                 )
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
 

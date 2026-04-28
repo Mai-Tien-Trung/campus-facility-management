@@ -1,0 +1,381 @@
+package com.capstone.campus_facility_management.service.implement;
+
+import com.capstone.campus_facility_management.common.enums.ManagementType;
+import com.capstone.campus_facility_management.common.enums.SkuStatus;
+import com.capstone.campus_facility_management.dto.request.CreateEquipmentRequest;
+import com.capstone.campus_facility_management.dto.request.ImportStockRequest;
+import com.capstone.campus_facility_management.dto.request.UpdateEquipmentRequest;
+import com.capstone.campus_facility_management.dto.response.BrandResponse;
+import com.capstone.campus_facility_management.dto.response.CategoryResponse;
+import com.capstone.campus_facility_management.dto.response.EquipmentResponse;
+import com.capstone.campus_facility_management.dto.response.EquipmentSkuResponse;
+import com.capstone.campus_facility_management.dto.response.ImportStockResponse;
+import com.capstone.campus_facility_management.dto.response.InventoryStatsResponse;
+import com.capstone.campus_facility_management.entity.EquipmentSku;
+import com.capstone.campus_facility_management.entity.Equipment;
+import com.capstone.campus_facility_management.entity.EquipmentBrand;
+import com.capstone.campus_facility_management.entity.EquipmentCategory;
+import com.capstone.campus_facility_management.exception.ConflictException;
+import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
+import com.capstone.campus_facility_management.repository.EquipmentBrandRepository;
+import com.capstone.campus_facility_management.repository.EquipmentCategoryRepository;
+import com.capstone.campus_facility_management.repository.EquipmentRepository;
+import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
+import com.capstone.campus_facility_management.service.CloudinaryService;
+import com.capstone.campus_facility_management.service.EquipmentService;
+import jakarta.persistence.criteria.Predicate;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class EquipmentServiceImpl implements EquipmentService {
+
+    private final EquipmentRepository equipmentRepository;
+    private final EquipmentCategoryRepository categoryRepository;
+    private final EquipmentBrandRepository brandRepository;
+    private final EquipmentSkuRepository skuRepository;
+    private final CloudinaryService cloudinaryService;
+
+    // ─────────────────────────────────────────────────────────
+    // API #11 — GET ALL (filter + page + sort)
+    // ─────────────────────────────────────────────────────────
+    @Override
+    public Page<EquipmentResponse> getAllEquipments(
+            UUID categoryId,
+            UUID brandId,
+            String keyword,
+            ManagementType managementType,
+            Pageable pageable) {
+
+        Specification<Equipment> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+
+            // @SQLRestriction("deleted_at IS NULL") trên entity đã tự lo filter soft delete.
+            // Không thêm predicate deletedAt ở đây để tránh duplicate WHERE clause.
+
+            if (categoryId != null) {
+                predicates.add(cb.equal(root.get("category").get("id"), categoryId));
+            }
+            if (brandId != null) {
+                predicates.add(cb.equal(root.get("brand").get("id"), brandId));
+            }
+            // keyword: null check ở Java → PostgreSQL không nhận null trong LIKE
+            if (keyword != null && !keyword.isBlank()) {
+                predicates.add(cb.like(
+                        cb.lower(root.get("name")),
+                        "%" + keyword.toLowerCase() + "%"
+                ));
+            }
+            if (managementType != null) {
+                predicates.add(cb.equal(root.get("managementType"), managementType));
+            }
+
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+
+        return equipmentRepository.findAll(spec, pageable).map(this::toResponse);
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // API #12 — GET BY ID
+    // ─────────────────────────────────────────────────────────
+    @Override
+    public EquipmentResponse getEquipmentById(UUID id) {
+        return toResponse(findOrThrow(id));
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // API #13 — CREATE
+    // ─────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public EquipmentResponse createEquipment(CreateEquipmentRequest request) {
+        EquipmentCategory category = resolveCategory(request.getCategoryId());
+        EquipmentBrand brand = resolveBrand(request.getBrandId());
+
+        Equipment equipment = Equipment.builder()
+                .name(request.getName().trim())
+                .description(request.getDescription())
+                .imageUrl(request.getImageUrl())
+                .category(category)
+                .brand(brand)
+                .managementType(request.getManagementType())
+                .totalQuantity(0)
+                .availableQuantity(0)
+                .build();
+
+        equipmentRepository.save(equipment);
+        log.info("Created equipment [{}]: {}", equipment.getId(), equipment.getName());
+        return toResponse(equipment);
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // API #14 — UPDATE
+    // ─────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public EquipmentResponse updateEquipment(UUID id, UpdateEquipmentRequest request) {
+        Equipment equipment = findOrThrow(id);
+
+        // Guard: chỉ cho đổi managementType khi chưa có SKU nào trong kho
+        if (request.getManagementType() != null
+                && !request.getManagementType().equals(equipment.getManagementType())) {
+            if (skuRepository.existsByEquipmentId(id)) {
+                throw new ConflictException(
+                        "Cannot change management type: equipment already has SKUs in stock.");
+            }
+            equipment.setManagementType(request.getManagementType());
+        }
+
+        // Partial update: chỉ ghi đè field nào client gửi (null = giữ nguyên)
+        if (request.getName() != null) {
+            equipment.setName(request.getName().trim());
+        }
+        if (request.getDescription() != null) {
+            equipment.setDescription(request.getDescription());
+        }
+        if (request.getImageUrl() != null) {
+            equipment.setImageUrl(request.getImageUrl());
+        }
+        if (request.getCategoryId() != null) {
+            equipment.setCategory(resolveCategory(request.getCategoryId()));
+        }
+        if (request.getBrandId() != null) {
+            equipment.setBrand(resolveBrand(request.getBrandId()));
+        }
+
+        equipmentRepository.save(equipment);
+        log.info("Updated equipment [{}]: {}", id, equipment.getName());
+        return toResponse(equipment);
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // API #15 — SOFT DELETE
+    // ─────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public void deleteEquipment(UUID id) {
+        Equipment equipment = findOrThrow(id);
+
+        // Guard: từ chối nếu còn SKU đang borrowed hoặc reserved
+        boolean hasActiveLoan = skuRepository.existsByEquipmentIdAndStatusIn(
+                id, List.of(SkuStatus.BORROWED, SkuStatus.RESERVED));
+
+        if (hasActiveLoan) {
+            throw new ConflictException(
+                    "Cannot delete equipment: there are SKUs currently borrowed or reserved.");
+        }
+
+        equipment.setDeletedAt(OffsetDateTime.now());
+        equipmentRepository.save(equipment);
+        log.info("Soft-deleted equipment [{}]: {}", id, equipment.getName());
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // UPLOAD ẢNH THIẾT BỊ
+    // ─────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public EquipmentResponse uploadEquipmentImage(UUID id, MultipartFile file) {
+        Equipment equipment = findOrThrow(id);
+
+        // Xoá ảnh cũ khỏi Cloudinary nếu có
+        String oldUrl = equipment.getImageUrl();
+        if (oldUrl != null && !oldUrl.isBlank()) {
+            String oldPublicId = cloudinaryService.extractPublicId(oldUrl);
+            cloudinaryService.deleteFile(oldPublicId);
+        }
+
+        // Upload ảnh mới vào folder "equipments"
+        String newUrl = cloudinaryService.uploadFile(file, "equipments");
+        equipment.setImageUrl(newUrl);
+        equipmentRepository.save(equipment);
+
+        log.info("Updated image for equipment [{}]: {}", id, newUrl);
+        return toResponse(equipment);
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // HELPERS
+    // ─────────────────────────────────────────────────────────
+
+    /** Tìm equipment theo ID, throw 404 nếu không tồn tại hoặc đã bị soft delete */
+    private Equipment findOrThrow(UUID id) {
+        return equipmentRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Equipment not found with id: " + id));
+    }
+
+    /** Resolve category từ UUID — null input → trả null (category không bắt buộc) */
+    private EquipmentCategory resolveCategory(UUID categoryId) {
+        if (categoryId == null) return null;
+        return categoryRepository.findById(categoryId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Category not found with id: " + categoryId));
+    }
+
+    /** Resolve brand từ UUID — null input → trả null (brand không bắt buộc) */
+    private EquipmentBrand resolveBrand(UUID brandId) {
+        if (brandId == null) return null;
+        return brandRepository.findById(brandId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Brand not found with id: " + brandId));
+    }
+
+    /** Map Equipment entity → EquipmentResponse DTO */
+    private EquipmentResponse toResponse(Equipment e) {
+        return EquipmentResponse.builder()
+                .id(e.getId())
+                .name(e.getName())
+                .description(e.getDescription())
+                .imageUrl(e.getImageUrl())
+                .category(e.getCategory() != null ? toCategoryResponse(e.getCategory()) : null)
+                .brand(e.getBrand() != null ? toBrandResponse(e.getBrand()) : null)
+                .managementType(e.getManagementType())
+                .totalQuantity(e.getTotalQuantity())
+                .availableQuantity(e.getAvailableQuantity())
+                .createdAt(e.getCreatedAt())
+                .updatedAt(e.getUpdatedAt())
+                .build();
+    }
+
+    private CategoryResponse toCategoryResponse(EquipmentCategory c) {
+        return CategoryResponse.builder()
+                .id(c.getId())
+                .name(c.getName())
+                .description(c.getDescription())
+                .createdAt(c.getCreatedAt())
+                .updatedAt(c.getUpdatedAt())
+                .build();
+    }
+
+    private BrandResponse toBrandResponse(EquipmentBrand b) {
+        return BrandResponse.builder()
+                .id(b.getId())
+                .name(b.getName())
+                .createdAt(b.getCreatedAt())
+                .updatedAt(b.getUpdatedAt())
+                .build();
+    }
+
+    private EquipmentSkuResponse toSkuResponse(EquipmentSku s) {
+        return EquipmentSkuResponse.builder()
+                .id(s.getId())
+                .skuCode(s.getSkuCode())
+                .status(s.getStatus())
+                .notes(s.getNotes())
+                .updatedAt(s.getUpdatedAt())
+                .build();
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // API #17 — GET /equipments/stats
+    // ─────────────────────────────────────────────────────────
+    @Override
+    public InventoryStatsResponse getStats() {
+        int totalTypes = (int) equipmentRepository.count();
+        long totalInStock   = skuRepository.sumTotalQuantity();
+        long totalAvailable = skuRepository.sumAvailableQuantity();
+
+        return InventoryStatsResponse.builder()
+                .totalTypes(totalTypes)
+                .totalInStock(totalInStock)
+                .totalAvailable(totalAvailable)
+                .totalReserved(skuRepository.countByStatus(SkuStatus.RESERVED))
+                .totalBorrowed(skuRepository.countByStatus(SkuStatus.BORROWED))
+                .totalMaintenance(skuRepository.countByStatus(SkuStatus.MAINTENANCE))
+                .totalDamaged(skuRepository.countByStatus(SkuStatus.DAMAGED))
+                .totalLost(skuRepository.countByStatus(SkuStatus.LOST))
+                .build();
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // API #18 — POST /equipments/{id}/import
+    // ─────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public ImportStockResponse importStock(UUID id, ImportStockRequest request) {
+        // Pessimistic lock để tránh race condition khi 2 request nhập kho đồng thời
+        Equipment equipment = equipmentRepository.findByIdWithLock(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Equipment not found with id: " + id));
+
+        int qty = request.getQuantity();
+        equipment.setTotalQuantity(equipment.getTotalQuantity() + qty);
+        equipment.setAvailableQuantity(equipment.getAvailableQuantity() + qty);
+        equipmentRepository.save(equipment);
+
+        List<EquipmentSku> createdSkus = new ArrayList<>();
+
+        if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
+            // Lấy sequence lớn nhất hiện có — an toàn hơn COUNT(*) khi có hard delete
+            int maxSeq = skuRepository.findMaxSequenceByEquipmentId(id);
+
+            for (int i = 1; i <= qty; i++) {
+                int sequence = maxSeq + i;
+                String skuCode = generateSkuCode(equipment, sequence);
+
+                EquipmentSku sku = EquipmentSku.builder()
+                        .equipment(equipment)
+                        .skuCode(skuCode)
+                        .status(SkuStatus.AVAILABLE)
+                        .build();
+                createdSkus.add(skuRepository.save(sku));
+            }
+        }
+
+        log.info("Imported {} units into equipment [{}] ({})",
+                qty, equipment.getName(), equipment.getManagementType());
+
+        return ImportStockResponse.builder()
+                .equipmentId(id)
+                .importedQuantity(qty)
+                .createdSkus(createdSkus.stream().map(this::toSkuResponse).toList())
+                .build();
+    }
+
+    /**
+     * Sinh mã SKU: PREFIX-SUFFIX-SEQUENCE
+     * PREFIX   = 3 ký tự chữ cái đầu tên equipment (viết hoa, loại bỏ ký tự không phải chữ)
+     * SUFFIX   = 4 ký tự cuối UUID equipment (viết hoa)
+     * SEQUENCE = số thứ tự 3 chữ số (001, 002, ...)
+     */
+    private String generateSkuCode(Equipment equipment, int sequence) {
+        String letters = equipment.getName().replaceAll("[^a-zA-Z]", "").toUpperCase();
+        String prefix  = letters.substring(0, Math.min(3, letters.length()));
+        if (prefix.isEmpty()) prefix = "EQP";
+
+        String uuidStr = equipment.getId().toString().replace("-", "");
+        String suffix  = uuidStr.substring(uuidStr.length() - 4).toUpperCase();
+
+        return String.format("%s-%s-%03d", prefix, suffix, sequence);
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // API #19 — GET /equipments/{id}/items
+    // ─────────────────────────────────────────────────────────
+    @Override
+    public List<EquipmentSkuResponse> getSkusByEquipment(UUID id, SkuStatus status) {
+        // Validate equipment tồn tại và chưa bị soft delete
+        if (!equipmentRepository.existsById(id)) {
+            throw new ResourceNotFoundException("Equipment not found with id: " + id);
+        }
+        // BY_QUANTITY không có SKU → trả [] (không throw lỗi, hành vi đã document)
+        return skuRepository.findByEquipmentIdAndStatus(id, status)
+                .stream()
+                .map(this::toSkuResponse)
+                .toList();
+    }
+}

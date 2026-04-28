@@ -1,0 +1,36 @@
+package com.capstone.campus_facility_management.repository;
+
+import com.capstone.campus_facility_management.entity.Equipment;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+
+import java.util.Optional;
+import java.util.UUID;
+
+@Repository
+public interface EquipmentRepository extends JpaRepository<Equipment, UUID>,
+        JpaSpecificationExecutor<Equipment> {
+
+    /**
+     * Pessimistic Write Lock — dùng khi cần thay đổi available_quantity.
+     * Tránh race condition khi 2 request đồng thời thao tác cùng 1 thiết bị.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT e FROM Equipment e WHERE e.id = :id AND e.deletedAt IS NULL")
+    Optional<Equipment> findByIdWithLock(@Param("id") UUID id);
+
+    /**
+     * Guard khi xóa Category: từ chối nếu còn equipment đang dùng category này.
+     */
+    boolean existsByCategoryIdAndDeletedAtIsNull(UUID categoryId);
+
+    /**
+     * Guard khi xóa Brand: từ chối nếu còn equipment đang dùng brand này.
+     */
+    boolean existsByBrandIdAndDeletedAtIsNull(UUID brandId);
+}
