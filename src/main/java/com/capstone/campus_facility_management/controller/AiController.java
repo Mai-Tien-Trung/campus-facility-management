@@ -25,6 +25,6 @@ public class AiController {
                 .analysis(analysisResult)
                 .build();
                 
-        return ResponseEntity.ok(ApiResponse.success(response));
+        return ResponseEntity.ok(ApiResponse.ok(response, "Analysis generated successfully."));
     }
 }
