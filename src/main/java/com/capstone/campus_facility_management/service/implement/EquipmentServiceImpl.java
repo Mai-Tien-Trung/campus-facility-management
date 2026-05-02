@@ -4,7 +4,9 @@ import com.capstone.campus_facility_management.common.enums.ManagementType;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import com.capstone.campus_facility_management.dto.request.CreateEquipmentRequest;
 import com.capstone.campus_facility_management.dto.request.ImportStockRequest;
+import com.capstone.campus_facility_management.dto.request.PrintLabelsRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateEquipmentRequest;
+import com.capstone.campus_facility_management.dto.request.UpdateSkuStatusRequest;
 import com.capstone.campus_facility_management.dto.response.BrandResponse;
 import com.capstone.campus_facility_management.dto.response.CategoryResponse;
 import com.capstone.campus_facility_management.dto.response.EquipmentResponse;
@@ -375,6 +377,107 @@ public class EquipmentServiceImpl implements EquipmentService {
         // BY_QUANTITY không có SKU → trả [] (không throw lỗi, hành vi đã document)
         return skuRepository.findByEquipmentIdAndStatus(id, status)
                 .stream()
+                .map(this::toSkuResponse)
+                .toList();
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // API #20 — PUT /equipments/items/{itemId}/status
+    // ─────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public EquipmentSkuResponse updateSkuStatus(UUID itemId, UpdateSkuStatusRequest request) {
+        EquipmentSku sku = skuRepository.findByIdWithActiveEquipment(itemId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "SKU not found or equipment deleted: " + itemId));
+
+        SkuStatus from = sku.getStatus();
+        SkuStatus to   = request.getStatus();
+
+        // Validate matrix: từ chối nếu đang BORROWED hoặc RESERVED
+        validateSkuTransition(from, to, sku.getSkuCode());
+
+        // Tính tác động lên available_quantity của equipment cha
+        int availableDelta = computeAvailableDelta(from, to);
+        if (availableDelta != 0) {
+            Equipment equipment = equipmentRepository.findByIdWithLock(sku.getEquipment().getId())
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Equipment not found: " + sku.getEquipment().getId()));
+            equipment.setAvailableQuantity(equipment.getAvailableQuantity() + availableDelta);
+            equipmentRepository.save(equipment);
+        }
+
+        // Cập nhật trạng thái SKU
+        sku.setStatus(to);
+        if (request.getNotes() != null) sku.setNotes(request.getNotes());
+        skuRepository.save(sku);
+
+        log.info("SKU [{}]: {} → {} (available delta={})", sku.getSkuCode(), from, to, availableDelta);
+        return toSkuResponse(sku);
+    }
+
+    /**
+     * Matrix transition hợp lệ (Warehouse phụ trách):
+     *   available  → maintenance | damaged | lost
+     *   maintenance → available | damaged | lost
+     *   damaged    → available
+     *   lost       → available
+     *
+     * Từ chối (400): tất cả transition liên quan đến BORROWED hoặc RESERVED.
+     */
+    private void validateSkuTransition(SkuStatus from, SkuStatus to, String skuCode) {
+        if (from == to) {
+            throw new IllegalArgumentException(
+                    "SKU " + skuCode + " đã ở trạng thái " + from);
+        }
+
+        // Từ chối nếu đách hoặc nguồn liên quan Borrow team
+        if (from == SkuStatus.BORROWED || from == SkuStatus.RESERVED) {
+            throw new IllegalArgumentException(
+                    "SKU " + skuCode + " đang " + from + " — Admin kho không được phép thay đổi trạng thái này.");
+        }
+        if (to == SkuStatus.BORROWED || to == SkuStatus.RESERVED) {
+            throw new IllegalArgumentException(
+                    "Không thể chuyển SKU sang " + to + " trực tiếp — chỉ hệ thống mượn đồ được phép.");
+        }
+
+        // Từ chối transition không có trong matrix
+        boolean valid = switch (from) {
+            case AVAILABLE    -> to == SkuStatus.MAINTENANCE || to == SkuStatus.DAMAGED || to == SkuStatus.LOST;
+            case MAINTENANCE  -> to == SkuStatus.AVAILABLE   || to == SkuStatus.DAMAGED || to == SkuStatus.LOST;
+            case DAMAGED      -> to == SkuStatus.AVAILABLE;
+            case LOST         -> to == SkuStatus.AVAILABLE;
+            default           -> false;
+        };
+
+        if (!valid) {
+            throw new IllegalArgumentException(
+                    "Chuyển trạng thái " + from + " → " + to + " không hợp lệ.");
+        }
+    }
+
+    /**
+     * Tính tác động lên available_quantity:
+     *   +1: *  → AVAILABLE (hàng trở lại khả dụng)
+     *   -1: AVAILABLE → * (hàng rời khỏi AVAILABLE)
+     *    0: không thay đổi (ví dụ MAINTENANCE → DAMAGED)
+     */
+    private int computeAvailableDelta(SkuStatus from, SkuStatus to) {
+        if (to == SkuStatus.AVAILABLE)   return +1;
+        if (from == SkuStatus.AVAILABLE) return -1;
+        return 0;
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // API #21 — POST /equipments/items/print-labels
+    // ─────────────────────────────────────────────────────────
+    @Override
+    @Transactional(readOnly = true)
+    public List<EquipmentSkuResponse> printLabels(PrintLabelsRequest request) {
+        return request.getSkuIds().stream()
+                .map(skuId -> skuRepository.findByIdWithActiveEquipment(skuId)
+                        .orElseThrow(() -> new ResourceNotFoundException(
+                                "SKU not found or equipment deleted: " + skuId)))
                 .map(this::toSkuResponse)
                 .toList();
     }

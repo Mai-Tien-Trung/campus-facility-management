@@ -5,7 +5,9 @@ import com.capstone.campus_facility_management.common.enums.ManagementType;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import com.capstone.campus_facility_management.dto.request.CreateEquipmentRequest;
 import com.capstone.campus_facility_management.dto.request.ImportStockRequest;
+import com.capstone.campus_facility_management.dto.request.PrintLabelsRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateEquipmentRequest;
+import com.capstone.campus_facility_management.dto.request.UpdateSkuStatusRequest;
 import com.capstone.campus_facility_management.dto.response.EquipmentResponse;
 import com.capstone.campus_facility_management.dto.response.EquipmentSkuResponse;
 import com.capstone.campus_facility_management.dto.response.ImportStockResponse;
@@ -182,5 +184,34 @@ public class EquipmentController {
             @RequestParam(required = false) SkuStatus status) {
         List<EquipmentSkuResponse> skus = equipmentService.getSkusByEquipment(id, status);
         return ResponseEntity.ok(ApiResponse.ok(skus, "SKUs retrieved successfully."));
+    }
+
+    // ── API #20: PUT /api/v1/equipments/items/{itemId}/status ──────────
+    /**
+     * Cập nhật trạng thái mã SKU theo matrix hợp lệ.
+     * Từ chối 400 nếu SKU đang BORROWED hoặc RESERVED (thuộc thẩm quyền team mượn đồ).
+     * Yêu cầu role ADMIN.
+     */
+    @PutMapping("/items/{itemId}/status")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<EquipmentSkuResponse>> updateSkuStatus(
+            @PathVariable UUID itemId,
+            @Valid @RequestBody UpdateSkuStatusRequest request) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(equipmentService.updateSkuStatus(itemId, request), "SKU status updated successfully."));
+    }
+
+    // ── API #21: POST /api/v1/equipments/items/print-labels ──────
+    /**
+     * Xuất danh sách SKU để in nhãn.
+     * Trả về 404 nếu bất kỳ skuId nào không tồn tại.
+     * Yêu cầu role ADMIN.
+     */
+    @PostMapping("/items/print-labels")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<List<EquipmentSkuResponse>>> printLabels(
+            @Valid @RequestBody PrintLabelsRequest request) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(equipmentService.printLabels(request), "Labels data retrieved successfully."));
     }
 }

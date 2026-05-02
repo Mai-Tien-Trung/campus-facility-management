@@ -2,7 +2,9 @@ package com.capstone.campus_facility_management.service;
 
 import com.capstone.campus_facility_management.dto.request.CreateEquipmentRequest;
 import com.capstone.campus_facility_management.dto.request.ImportStockRequest;
+import com.capstone.campus_facility_management.dto.request.PrintLabelsRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateEquipmentRequest;
+import com.capstone.campus_facility_management.dto.request.UpdateSkuStatusRequest;
 import com.capstone.campus_facility_management.dto.response.EquipmentResponse;
 import com.capstone.campus_facility_management.dto.response.EquipmentSkuResponse;
 import com.capstone.campus_facility_management.dto.response.ImportStockResponse;
@@ -83,4 +85,18 @@ public interface EquipmentService {
      * BY_QUANTITY → trả [] (không throw lỗi).
      */
     List<EquipmentSkuResponse> getSkusByEquipment(UUID id, SkuStatus status);
+
+    /**
+     * API #20 — Cập nhật trạng thái 1 mã SKU.
+     * Chỉ cho phép các transition trong matrix "Warehouse phụ trách".
+     * Từ chối 400 nếu SKU đang BORROWED hoặc RESERVED.
+     * Dùng Pessimistic Lock để tránh race condition.
+     */
+    EquipmentSkuResponse updateSkuStatus(UUID itemId, UpdateSkuStatusRequest request);
+
+    /**
+     * API #21 — Xuất danh sách SKU để in nhãn.
+     * Query theo list skuIds, trả về danh sách SKU tương ứng.
+     */
+    List<EquipmentSkuResponse> printLabels(PrintLabelsRequest request);
 }
