@@ -1,8 +1,9 @@
 package com.capstone.campus_facility_management.dto.request;
 
+import com.capstone.campus_facility_management.common.enums.VenueStatus;
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.entity.Venue;
-import com.capstone.campus_facility_management.statusEnum.VenueStatus;
+
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;

@@ -2,9 +2,13 @@ package com.capstone.campus_facility_management.repository;
 
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import com.capstone.campus_facility_management.entity.EquipmentSku;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.QueryHint;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
@@ -99,6 +103,18 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
               AND e.deletedAt IS NULL
             """)
     Optional<EquipmentSku> findByIdWithActiveEquipment(@Param("skuId") UUID skuId);
+
+    /**
+     * Borrow Flow — lấy nhiều SKU theo danh sách ID, dùng Pessimistic Write Lock
+     * để ngăn race condition khi 2 request đồng thời chọn cùng một SKU.
+     *
+     * Timeout 3000 ms: nếu lock không acquire được trong 3 giây thì fail fast
+     * thay vì chờ vô tận → tránh thread pile-up dưới tải cao.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @QueryHints({@QueryHint(name = "jakarta.persistence.lock.timeout", value = "3000")})
+    @Query("SELECT s FROM EquipmentSku s WHERE s.id IN :ids")
+    List<EquipmentSku> findByIdIn(@Param("ids") List<UUID> ids);
 
     /**
      * Tìm SKU theo mã SKU code — dùng khi in nhãn hoặc tra cứu.

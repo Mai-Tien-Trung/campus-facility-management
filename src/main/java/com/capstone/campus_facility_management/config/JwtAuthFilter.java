@@ -16,7 +16,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.Map;
+import java.util.UUID;
 
 /**
  * JWT authentication filter — runs once per request.
@@ -26,6 +26,10 @@ import java.util.Map;
 @Component
 @RequiredArgsConstructor
 public class JwtAuthFilter extends OncePerRequestFilter {
+
+    /** Request attribute holding {@link UUID} of the authenticated user (from JWT claim). */
+    public static final String JWT_USER_ID_ATTRIBUTE = "jwt_user_id";
+
 @Autowired
     private  JwtUtil jwtUtil;
 
@@ -73,6 +77,13 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 response.setStatus(HttpServletResponse.SC_FORBIDDEN);
                 return;
             }
+        }
+
+        try {
+            UUID userId = jwtUtil.extractUserId(token);
+            request.setAttribute(JWT_USER_ID_ATTRIBUTE, userId);
+        } catch (Exception ignored) {
+            // Access tokens without userId claim — controllers that need id must reject
         }
 
         if (email != null && SecurityContextHolder.getContext().getAuthentication() == null) {
