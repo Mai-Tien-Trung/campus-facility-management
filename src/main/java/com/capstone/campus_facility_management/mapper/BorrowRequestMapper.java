@@ -1,0 +1,65 @@
+package com.capstone.campus_facility_management.mapper;
+
+import com.capstone.campus_facility_management.dto.response.BorrowResponse;
+import com.capstone.campus_facility_management.entity.BorrowDetailSku;
+import com.capstone.campus_facility_management.entity.BorrowRequest;
+import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+
+@Component
+public class BorrowRequestMapper {
+
+    /** BorrowRequest entity → BorrowResponse DTO (nested details & SKUs). */
+    public BorrowResponse toResponse(BorrowRequest entity) {
+        if (entity == null) {
+            return null;
+        }
+        List<BorrowResponse.BorrowDetailResponse> detailRows = entity.getDetails() == null
+                ? List.of()
+                : entity.getDetails().stream().map(this::toDetailResponse).toList();
+        return BorrowResponse.builder()
+                .id(entity.getId())
+                .requesterId(entity.getRequesterId())
+                .status(entity.getStatus())
+                .eventPurpose(entity.getEventPurpose())
+                .expectedBorrowDate(entity.getExpectedBorrowDate())
+                .expectedReturnDate(entity.getExpectedReturnDate())
+                .actualReturnDate(entity.getActualReturnDate())
+                .rejectReason(entity.getRejectReason())
+                .adminNote(entity.getAdminNote())
+                .createdAt(entity.getCreatedAt())
+                .updatedAt(entity.getUpdatedAt())
+                .details(detailRows)
+                .build();
+    }
+
+    public BorrowResponse.BorrowDetailResponse toDetailResponse(BorrowRequestDetail detail) {
+        if (detail == null) {
+            return null;
+        }
+        List<BorrowResponse.BorrowAssignedSkuResponse> skuRows = detail.getAssignedSkus() == null
+                ? List.of()
+                : detail.getAssignedSkus().stream().map(this::toAssignedSkuResponse).toList();
+        return BorrowResponse.BorrowDetailResponse.builder()
+                .id(detail.getId())
+                .equipmentId(detail.getEquipment() != null ? detail.getEquipment().getId() : null)
+                .equipmentName(detail.getEquipment() != null ? detail.getEquipment().getName() : null)
+                .requestedQuantity(detail.getRequestedQuantity())
+                .assignedSkus(skuRows)
+                .build();
+    }
+
+    public BorrowResponse.BorrowAssignedSkuResponse toAssignedSkuResponse(BorrowDetailSku detailSku) {
+        if (detailSku == null) {
+            return null;
+        }
+        return BorrowResponse.BorrowAssignedSkuResponse.builder()
+                .id(detailSku.getId())
+                .equipmentSkuId(detailSku.getEquipmentSku() != null ? detailSku.getEquipmentSku().getId() : null)
+                .skuCode(detailSku.getEquipmentSku() != null ? detailSku.getEquipmentSku().getSkuCode() : null)
+                .returnCondition(detailSku.getReturnCondition())
+                .build();
+    }
+}

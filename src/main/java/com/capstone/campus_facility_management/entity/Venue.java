@@ -5,7 +5,9 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.*;
 import org.hibernate.annotations.ColumnDefault;
-import com.capstone.campus_facility_management.statusEnum.VenueStatus;
+
+import com.capstone.campus_facility_management.common.enums.VenueStatus;
+
 import java.util.List;
 
 @Getter
