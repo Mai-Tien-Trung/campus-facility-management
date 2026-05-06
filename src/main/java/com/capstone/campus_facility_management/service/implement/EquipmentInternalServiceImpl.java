@@ -10,6 +10,8 @@ import com.capstone.campus_facility_management.exception.ResourceNotFoundExcepti
 import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
 import com.capstone.campus_facility_management.service.EquipmentInternalService;
+import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
+import com.capstone.campus_facility_management.common.enums.SkuLogSource;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
@@ -26,6 +28,7 @@ public class EquipmentInternalServiceImpl implements EquipmentInternalService {
 
     private final EquipmentRepository equipmentRepository;
     private final EquipmentSkuRepository skuRepository;
+    private final EquipmentSkuLogService skuLogService;
 
     // ─────────────────────────────────────────────────────────────────────────
     // hasEnoughStock — kiểm tra kho trước khi cho User tạo đơn
@@ -70,6 +73,15 @@ public class EquipmentInternalServiceImpl implements EquipmentInternalService {
             skusToLock.forEach(sku -> {
                 sku.setStatus(SkuStatus.RESERVED);
                 skuRepository.save(sku);
+
+                skuLogService.logStatusChange(
+                        sku.getId(),
+                        SkuStatus.AVAILABLE,
+                        SkuStatus.RESERVED,
+                        null,
+                        SkuLogSource.BORROW_LOCK,
+                        "Hệ thống khóa đồ cho đơn mượn"
+                );
             });
             log.info("Locked {} SKUs AVAILABLE→RESERVED for equipment [{}]", quantity, equipmentId);
         }
@@ -102,6 +114,18 @@ public class EquipmentInternalServiceImpl implements EquipmentInternalService {
             skusToReturn.forEach(sku -> {
                 sku.setStatus(SkuStatus.AVAILABLE);
                 skuRepository.save(sku);
+
+                SkuLogSource source = (fromStatus == SkuStatus.RESERVED) ? SkuLogSource.BORROW_CANCEL : SkuLogSource.BORROW_RETURN;
+                String note = (fromStatus == SkuStatus.RESERVED) ? "Hủy/từ chối đơn mượn" : "Người dùng trả lại nguyên vẹn";
+
+                skuLogService.logStatusChange(
+                        sku.getId(),
+                        fromStatus,
+                        SkuStatus.AVAILABLE,
+                        null,
+                        source,
+                        note
+                );
             });
             log.info("Returned {} SKUs {}→AVAILABLE for equipment [{}]", quantity, fromStatus, equipmentId);
         }
@@ -144,6 +168,15 @@ public class EquipmentInternalServiceImpl implements EquipmentInternalService {
         // BORROWED → DAMAGED, available_quantity KHÔNG tăng
         sku.setStatus(SkuStatus.DAMAGED);
         skuRepository.save(sku);
+
+        skuLogService.logStatusChange(
+                sku.getId(),
+                SkuStatus.BORROWED,
+                SkuStatus.DAMAGED,
+                null,
+                SkuLogSource.BORROW_DAMAGED,
+                "Người dùng trả lại đồ bị hỏng"
+        );
         log.info("SKU {} BORROWED→DAMAGED (damaged on return)", sku.getSkuCode());
     }
 

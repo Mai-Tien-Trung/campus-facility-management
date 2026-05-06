@@ -14,6 +14,8 @@ import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.EquipmentAuditService;
+import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
+import com.capstone.campus_facility_management.common.enums.SkuLogSource;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -35,6 +37,7 @@ public class EquipmentAuditServiceImpl implements EquipmentAuditService {
     private final EquipmentRepository equipmentRepository;
     private final EquipmentSkuRepository skuRepository;
     private final UserRepository userRepository;
+    private final EquipmentSkuLogService skuLogService;
 
     // ────────────────────────────────────────────────────────────────────────
     // API #22 — Toàn bộ lịch sử phiếu kiểm kê
@@ -167,6 +170,16 @@ public class EquipmentAuditServiceImpl implements EquipmentAuditService {
             // Chuyển trạng thái AVAILABLE → LOST
             sku.setStatus(SkuStatus.LOST);
             skuRepository.save(sku);
+
+            skuLogService.logStatusChange(
+                    sku.getId(),
+                    SkuStatus.AVAILABLE,
+                    SkuStatus.LOST,
+                    getCurrentUserId(),
+                    SkuLogSource.AUDIT_LOST,
+                    "Kiểm kê phát hiện mất"
+            );
+
             log.info("SKU {} chuyển AVAILABLE → LOST (audit)", sku.getSkuCode());
         }
     }

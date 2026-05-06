@@ -23,14 +23,19 @@ import com.capstone.campus_facility_management.repository.EquipmentBrandReposito
 import com.capstone.campus_facility_management.repository.EquipmentCategoryRepository;
 import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
+import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.CloudinaryService;
 import com.capstone.campus_facility_management.service.EquipmentService;
+import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
+import com.capstone.campus_facility_management.common.enums.SkuLogSource;
+import com.capstone.campus_facility_management.entity.User;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -50,6 +55,8 @@ public class EquipmentServiceImpl implements EquipmentService {
     private final EquipmentBrandRepository brandRepository;
     private final EquipmentSkuRepository skuRepository;
     private final CloudinaryService cloudinaryService;
+    private final EquipmentSkuLogService skuLogService;
+    private final UserRepository userRepository;
 
     // ─────────────────────────────────────────────────────────
     // API #11 — GET ALL (filter + page + sort)
@@ -335,6 +342,15 @@ public class EquipmentServiceImpl implements EquipmentService {
                         .status(SkuStatus.AVAILABLE)
                         .build();
                 createdSkus.add(skuRepository.save(sku));
+
+                skuLogService.logStatusChange(
+                        sku.getId(),
+                        null,
+                        SkuStatus.AVAILABLE,
+                        getCurrentUserId(),
+                        SkuLogSource.STOCK_IMPORT,
+                        "Nhập kho lô " + qty + " chiếc"
+                );
             }
         }
 
@@ -412,6 +428,15 @@ public class EquipmentServiceImpl implements EquipmentService {
         if (request.getNotes() != null) sku.setNotes(request.getNotes());
         skuRepository.save(sku);
 
+        skuLogService.logStatusChange(
+                sku.getId(),
+                from,
+                to,
+                getCurrentUserId(),
+                SkuLogSource.ADMIN_STATUS_UPDATE,
+                request.getNotes()
+        );
+
         log.info("SKU [{}]: {} → {} (available delta={})", sku.getSkuCode(), from, to, availableDelta);
         return toSkuResponse(sku);
     }
@@ -480,5 +505,20 @@ public class EquipmentServiceImpl implements EquipmentService {
                                 "SKU not found or equipment deleted: " + skuId)))
                 .map(this::toSkuResponse)
                 .toList();
+    }
+
+    /**
+     * Lấy UUID của Admin đang đăng nhập từ SecurityContext.
+     */
+    private UUID getCurrentUserId() {
+        try {
+            String email = SecurityContextHolder.getContext().getAuthentication().getName();
+            return userRepository.findByEmail(email)
+                    .map(User::getId)
+                    .orElse(null);
+        } catch (Exception e) {
+            log.warn("Không thể lấy thông tin người dùng từ SecurityContext: {}", e.getMessage());
+            return null;
+        }
     }
 }
