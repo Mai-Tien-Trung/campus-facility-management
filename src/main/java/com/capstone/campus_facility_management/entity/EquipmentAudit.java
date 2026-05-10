@@ -55,6 +55,14 @@ public class EquipmentAudit {
     @Column(name = "created_by")
     private UUID createdBy;
 
+    /**
+     * FK → audit_sessions.id — NULL nếu tạo qua kiểm kê đột xuất (POST /audits).
+     * NOT NULL nếu tạo từ phiếu định kỳ (POST /audit-sessions/{id}/complete).
+     * Cho phép truy vết: record này thuộc phiếu kiểm kê nào.
+     */
+    @Column(name = "session_id")
+    private UUID sessionId;
+
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;
