@@ -71,11 +71,21 @@ public class EquipmentAuditServiceImpl implements EquipmentAuditService {
     }
 
     // ────────────────────────────────────────────────────────────────────────
-    // API #24 — Tạo phiếu điều chỉnh số lượng
+    // API #24 — Tạo phiếu điều chỉnh số lượng (kiểm kê đột xuất)
     // ────────────────────────────────────────────────────────────────────────
     @Override
     @Transactional
     public AuditResponse createAudit(CreateAuditRequest request) {
+        // Delegate xuống overload với sessionId = null (kiểm kê đột xuất không có phiếu)
+        return createAudit(request, null);
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // Overload — dùng bởi AuditSessionService khi hoàn thành phiếu định kỳ
+    // ────────────────────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public AuditResponse createAudit(CreateAuditRequest request, UUID sessionId) {
         // 1. Lấy equipment với Pessimistic Lock để tránh race condition
         Equipment equipment = equipmentRepository.findByIdWithLock(request.getEquipmentId())
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -85,8 +95,8 @@ public class EquipmentAuditServiceImpl implements EquipmentAuditService {
         int newQty = request.getNewQty();
         int delta = newQty - previousQty;
 
-        log.info("Audit: equipment={}, previousQty={}, newQty={}, delta={}",
-                equipment.getId(), previousQty, newQty, delta);
+        log.info("Audit: equipment={}, previousQty={}, newQty={}, delta={}, sessionId={}",
+                equipment.getId(), previousQty, newQty, delta, sessionId);
 
         // 2. Xử lý theo managementType và delta
         if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
@@ -113,17 +123,18 @@ public class EquipmentAuditServiceImpl implements EquipmentAuditService {
         // 5. Lấy thông tin Admin đang đăng nhập từ SecurityContext
         UUID createdById = getCurrentUserId();
 
-        // 6. Tạo phiếu audit
+        // 6. Tạo phiếu audit — gắn sessionId nếu gọi từ phiếu kiểm kê định kỳ
         EquipmentAudit audit = EquipmentAudit.builder()
                 .equipment(equipment)
                 .previousQty(previousQty)
                 .newQty(newQty)
                 .reason(request.getReason())
                 .createdBy(createdById)
+                .sessionId(sessionId)   // null nếu kiểm kê đột xuất, UUID nếu từ phiếu định kỳ
                 .build();
 
         EquipmentAudit saved = auditRepository.save(audit);
-        log.info("Audit tạo thành công: auditId={}", saved.getId());
+        log.info("Audit tạo thành công: auditId={}, sessionId={}", saved.getId(), sessionId);
 
         return toResponse(saved);
     }
