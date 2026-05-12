@@ -7,7 +7,9 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface EquipmentAuditRepository extends JpaRepository<EquipmentAudit, UUID> {
@@ -26,4 +28,12 @@ public interface EquipmentAuditRepository extends JpaRepository<EquipmentAudit, 
      */
     @Query("SELECT a FROM EquipmentAudit a WHERE a.equipment.id = :equipmentId ORDER BY a.createdAt DESC")
     List<EquipmentAudit> findByEquipmentIdOrderByCreatedAtDesc(@Param("equipmentId") UUID equipmentId);
+
+    /**
+     * Thời điểm kiểm kê gần nhất của 1 thiết bị — dùng để populate {@code lastAuditedAt}
+     * trong {@code EquipmentResponse}.
+     * Trả {@code Optional.empty()} nếu thiết bị chưa từng kiểm kê.
+     */
+    @Query("SELECT MAX(a.createdAt) FROM EquipmentAudit a WHERE a.equipment.id = :equipmentId")
+    Optional<OffsetDateTime> findLastAuditedAtByEquipmentId(@Param("equipmentId") UUID equipmentId);
 }

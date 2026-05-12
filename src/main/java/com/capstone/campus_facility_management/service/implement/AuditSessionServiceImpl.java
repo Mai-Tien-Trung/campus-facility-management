@@ -1,0 +1,467 @@
+package com.capstone.campus_facility_management.service.implement;
+
+import com.capstone.campus_facility_management.common.enums.*;
+import com.capstone.campus_facility_management.dto.request.CreateAuditRequest;
+import com.capstone.campus_facility_management.dto.request.CreateAuditSessionRequest;
+import com.capstone.campus_facility_management.dto.request.ScanSkuRequest;
+import com.capstone.campus_facility_management.dto.request.UpdateItemQuantityRequest;
+import com.capstone.campus_facility_management.dto.response.AuditSessionDetailResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionItemResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionResponse;
+import com.capstone.campus_facility_management.entity.*;
+import com.capstone.campus_facility_management.exception.BadRequestException;
+import com.capstone.campus_facility_management.exception.ConflictException;
+import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
+import com.capstone.campus_facility_management.repository.*;
+import com.capstone.campus_facility_management.repository.projection.SessionStatsProjection;
+import com.capstone.campus_facility_management.service.AuditSessionService;
+import com.capstone.campus_facility_management.service.EquipmentAuditService;
+import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.OffsetDateTime;
+import java.util.*;
+import java.util.stream.Collectors;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class AuditSessionServiceImpl implements AuditSessionService {
+
+    private final AuditSessionRepository sessionRepository;
+    private final AuditSessionItemRepository itemRepository;
+    private final EquipmentRepository equipmentRepository;
+    private final EquipmentSkuRepository skuRepository;
+    private final EquipmentAuditRepository auditRepository;
+    private final UserRepository userRepository;
+    private final EquipmentSkuLogService skuLogService;
+    private final EquipmentAuditService equipmentAuditService;
+
+    // ────────────────────────────────────────────────────────────────────────
+    // A1 — Tạo phiếu + Pre-populate items
+    // ────────────────────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public AuditSessionResponse createSession(CreateAuditSessionRequest request) {
+        UUID createdBy = getCurrentUserId();
+
+        // 1. Tạo phiếu
+        AuditSession session = AuditSession.builder()
+                .name(request.getName())
+                .notes(request.getNotes())
+                .scope(request.getScope())
+                .createdBy(createdBy)
+                .build();
+        session = sessionRepository.save(session);
+
+        // 2. Query equipment theo scope
+        List<Equipment> equipments = queryEquipmentByScope(request.getScope());
+
+        // Guard: không có thiết bị nào phù hợp scope
+        if (equipments.isEmpty()) {
+            throw new BadRequestException(
+                    "Không có thiết bị nào trong kho phù hợp với scope: " + request.getScope());
+        }
+
+        // 3. Pre-populate items
+        List<AuditSessionItem> items = new ArrayList<>();
+        for (Equipment equipment : equipments) {
+            if (equipment.getManagementType() == ManagementType.BY_QUANTITY) {
+                items.add(buildByQuantityItem(session.getId(), equipment));
+            } else {
+                items.addAll(buildBySerialItems(session.getId(), equipment));
+            }
+        }
+        itemRepository.saveAll(items);
+
+        log.info("Tạo phiếu kiểm kê: sessionId={}, scope={}, totalItems={}",
+                session.getId(), request.getScope(), items.size());
+
+        return toSessionResponse(session);
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // A2 — Danh sách phiếu kiểm kê
+    // ────────────────────────────────────────────────────────────────────────
+    @Override
+    @Transactional(readOnly = true)
+    public Page<AuditSessionResponse> getAllSessions(Pageable pageable) {
+        // Strip sort — ordering cố định trong @Query
+        PageRequest unsorted = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize());
+        return sessionRepository.findAllOrderByCreatedAtDesc(unsorted)
+                .map(this::toSessionResponse);
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // A3 — Chi tiết phiếu
+    // ────────────────────────────────────────────────────────────────────────
+    @Override
+    @Transactional(readOnly = true)
+    public AuditSessionDetailResponse getSessionDetail(UUID sessionId) {
+        AuditSession session = getSessionOrThrow(sessionId);
+        List<AuditSessionItem> allItems = itemRepository.findAllBySessionId(sessionId);
+
+        // Fix 4: Build nameCache trước — 1 query lấy tên tất cả equipment,
+        // thay vì query DB mỗi item trong vòng lặp (N queries).
+        Set<UUID> equipmentIds = allItems.stream()
+                .map(AuditSessionItem::getEquipmentId)
+                .collect(Collectors.toSet());
+        Map<UUID, String> nameCache = equipmentRepository.findAllById(equipmentIds).stream()
+                .collect(Collectors.toMap(Equipment::getId, Equipment::getName));
+
+        // Phân nhóm: BY_SERIAL (skuId != null) | BY_QUANTITY (skuId == null)
+        Map<Boolean, List<AuditSessionItem>> grouped = allItems.stream()
+                .collect(Collectors.partitioningBy(i -> i.getSkuId() != null));
+
+        List<AuditSessionItemResponse> bySerialItems = grouped.get(true).stream()
+                .map(i -> toItemResponse(i, false, nameCache))
+                .toList();
+
+        List<AuditSessionItemResponse> byQuantityItems = grouped.get(false).stream()
+                .map(i -> toItemResponse(i, false, nameCache))
+                .toList();
+
+        return AuditSessionDetailResponse.builder()
+                .session(toSessionResponse(session))
+                .bySerialItems(bySerialItems)
+                .byQuantityItems(byQuantityItems)
+                .build();
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // A4 — Quét barcode SKU
+    // ────────────────────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public AuditSessionItemResponse scanSku(UUID sessionId, ScanSkuRequest request) {
+        AuditSession session = getSessionOrThrow(sessionId);
+        assertInProgress(session);
+
+        AuditSessionItem item = itemRepository
+                .findBySessionIdAndSkuCode(sessionId, request.getSkuCode())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "SKU '" + request.getSkuCode() + "' không thuộc phiếu kiểm kê này."));
+
+        // SKU đang BORROWED/RESERVED — hệ thống đã auto-confirm, không cần quét
+        if (item.isAutoConfirmed()) {
+            log.info("Scan SKU {} — isAutoConfirmed, bỏ qua", request.getSkuCode());
+            return toItemResponse(item, true); // alreadyConfirmed = true
+        }
+
+        item.setIsFound(true);
+        itemRepository.save(item);
+
+        log.info("Scan SKU {} — is_found = true", request.getSkuCode());
+        return toItemResponse(item, false);
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // A5 — Cập nhật số lượng BY_QUANTITY
+    // ────────────────────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public AuditSessionItemResponse updateItemQuantity(UUID sessionId, UUID itemId,
+                                                       UpdateItemQuantityRequest request) {
+        AuditSession session = getSessionOrThrow(sessionId);
+        assertInProgress(session);
+
+        AuditSessionItem item = itemRepository.findById(itemId)
+                .orElseThrow(() -> new ResourceNotFoundException("Item không tồn tại: " + itemId));
+
+        if (!item.getSessionId().equals(sessionId)) {
+            throw new BadRequestException("Item không thuộc phiếu kiểm kê này.");
+        }
+        if (item.getSkuId() != null) {
+            throw new BadRequestException("Item này là BY_SERIAL — dùng API scan để cập nhật.");
+        }
+
+        // null = xóa số đã nhập (bỏ qua khi complete)
+        item.setCountedQuantity(request.getCountedQuantity());
+        itemRepository.save(item);
+
+        log.info("Update quantity: itemId={}, countedQuantity={}", itemId, request.getCountedQuantity());
+        return toItemResponse(item, false);
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // A6 — Complete phiếu → cập nhật kho
+    // ────────────────────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public AuditSessionResponse completeSession(UUID sessionId) {
+        AuditSession session = getSessionOrThrow(sessionId);
+        assertInProgress(session);
+
+        UUID adminId = getCurrentUserId();
+
+        // ── BY_QUANTITY ──────────────────────────────────────────────────────
+        List<AuditSessionItem> byQuantityItems = itemRepository.findByQuantityItemsWithCount(sessionId);
+        for (AuditSessionItem item : byQuantityItems) {
+            // Fix 5: guard null trước khi tính delta — null = admin bỏ qua, giữ nguyên
+            if (item.getCountedQuantity() == null) continue;
+            int delta = item.getCountedQuantity() - item.getSystemQuantity();
+            if (delta == 0) continue; // không có gì thay đổi
+
+            // Reuse logic cũ qua overloaded method — sessionId được gắn vào audit record
+            CreateAuditRequest auditRequest = new CreateAuditRequest();
+            auditRequest.setEquipmentId(item.getEquipmentId());
+            auditRequest.setNewQty(item.getCountedQuantity());
+            auditRequest.setReason("Kiểm kê định kỳ — phiếu: " + session.getName());
+
+            equipmentAuditService.createAudit(auditRequest, sessionId);
+            log.info("BY_QUANTITY audit: equipmentId={}, delta={}", item.getEquipmentId(), delta);
+        }
+
+        // ── BY_SERIAL ────────────────────────────────────────────────────────
+        List<UUID> serialEquipmentIds = itemRepository.findDistinctEquipmentIdsBySerialInSession(sessionId);
+        for (UUID equipmentId : serialEquipmentIds) {
+            handleBySerialComplete(sessionId, equipmentId, session.getName(), adminId);
+        }
+
+        // Đóng phiếu
+        session.setStatus(AuditSessionStatus.COMPLETED);
+        session.setCompletedAt(OffsetDateTime.now());
+        sessionRepository.save(session);
+
+        log.info("Phiếu kiểm kê hoàn thành: sessionId={}", sessionId);
+        return toSessionResponse(session);
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // Private helpers
+    // ────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Xử lý hoàn thành kiểm kê BY_SERIAL cho 1 thiết bị.
+     * Khác với kiểm kê đột xuất: cho phép mark LOST cả SKU ở MAINTENANCE/DAMAGED
+     * (không chỉ AVAILABLE) vì audit session pre-populate tất cả status != LOST.
+     */
+    private void handleBySerialComplete(UUID sessionId, UUID equipmentId,
+                                        String sessionName, UUID adminId) {
+        List<AuditSessionItem> allSerialItems = itemRepository
+                .findBySerialItemsBySessionAndEquipment(sessionId, equipmentId);
+
+        // F8: is_found IS NULL cũng coi như mất — chưa quét = không tìm thấy
+        List<AuditSessionItem> lostItems = allSerialItems.stream()
+                .filter(i -> !i.isAutoConfirmed())
+                .filter(i -> i.getIsFound() == null || !i.getIsFound())
+                .toList();
+
+        if (lostItems.isEmpty()) return; // tất cả SKU đều tìm thấy
+
+        Equipment equipment = equipmentRepository.findByIdWithLock(equipmentId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy thiết bị: " + equipmentId));
+
+        int previousQty = equipment.getTotalQuantity();
+        int availableDelta = 0;
+        // Fix 3: đếm số SKU đã xử lý thực tế, thiếu
+        // lỗi nếu dùng lostItems.size() vì vòng lặp có thể skip 1 số item (sku null / đã LOST)
+        int actualLostCount = 0;
+
+        for (AuditSessionItem lostItem : lostItems) {
+            EquipmentSku sku = skuRepository.findByIdWithActiveEquipment(lostItem.getSkuId())
+                    .orElse(null);
+            if (sku == null || sku.getStatus() == SkuStatus.LOST) continue;
+
+            actualLostCount++; // chỉ đếm SKU thực sự bị xử lý
+            SkuStatus fromStatus = sku.getStatus();
+
+            // Chỉ AVAILABLE → LOST mới giảm available_quantity
+            if (fromStatus == SkuStatus.AVAILABLE) {
+                availableDelta--;
+            }
+
+            sku.setStatus(SkuStatus.LOST);
+            skuRepository.save(sku);
+
+            skuLogService.logStatusChange(
+                    sku,
+                    fromStatus,
+                    SkuStatus.LOST,
+                    adminId,
+                    SkuLogSource.AUDIT_LOST,
+                    "Kiểm kê định kỳ — phiếu: " + sessionName
+            );
+
+            log.info("SKU {} {} → LOST (audit session)", sku.getSkuCode(), fromStatus);
+        }
+
+        if (actualLostCount == 0) return; // tất cả đã là LOST từ trước, không cần tạo audit record
+
+        // Dùng actualLostCount (số SKU thực sự xử lý), không phải lostItems.size()
+        int newTotalQty = previousQty - actualLostCount;
+        int newAvailableQty = Math.max(0, equipment.getAvailableQuantity() + availableDelta);
+        equipment.setTotalQuantity(newTotalQty);
+        equipment.setAvailableQuantity(newAvailableQty);
+        equipmentRepository.save(equipment);
+
+        // Tạo audit record với sessionId
+        EquipmentAudit audit = EquipmentAudit.builder()
+                .equipment(equipment)
+                .previousQty(previousQty)
+                .newQty(newTotalQty)
+                .reason("Kiểm kê định kỳ — phiếu: " + sessionName
+                        + " (" + actualLostCount + " SKU không tìm thấy)")
+                .createdBy(adminId)
+                .sessionId(sessionId)
+                .build();
+        auditRepository.save(audit);
+
+        log.info("BY_SERIAL audit: equipmentId={}, actualLostCount={}, newQty={}",
+                equipmentId, actualLostCount, newTotalQty);
+    }
+
+    /**
+     * Query equipment theo AuditScope — Fix 1: dùng query thẳng trong repository,
+     * không load toàn bộ rồi filter trong Java.
+     */
+    private List<Equipment> queryEquipmentByScope(AuditScope scope) {
+        return switch (scope) {
+            case ALL        -> equipmentRepository.findByDeletedAtIsNull();
+            case BY_SERIAL  -> equipmentRepository.findByDeletedAtIsNullAndManagementType(ManagementType.BY_SERIAL);
+            case BY_QUANTITY -> equipmentRepository.findByDeletedAtIsNullAndManagementType(ManagementType.BY_QUANTITY);
+        };
+    }
+
+    /**
+     * Tạo 1 AuditSessionItem cho thiết bị BY_QUANTITY.
+     */
+    private AuditSessionItem buildByQuantityItem(UUID sessionId, Equipment equipment) {
+        return AuditSessionItem.builder()
+                .sessionId(sessionId)
+                .equipmentId(equipment.getId())
+                .systemQuantity(equipment.getTotalQuantity())
+                .build();
+    }
+
+    /**
+     * Tạo AuditSessionItem cho từng SKU của thiết bị BY_SERIAL (status != LOST).
+     * BORROWED/RESERVED → is_found = true, isAutoConfirmed = true.
+     * AVAILABLE/MAINTENANCE/DAMAGED → is_found = null, isAutoConfirmed = false.
+     */
+    private List<AuditSessionItem> buildBySerialItems(UUID sessionId, Equipment equipment) {
+        // Fix 1: query thẳng status != LOST, không load toàn bộ rồi filter trong Java
+        List<EquipmentSku> skus = skuRepository
+                .findByEquipmentIdAndStatusNot(equipment.getId(), SkuStatus.LOST);
+
+        return skus.stream().map(sku -> {
+            boolean autoConfirmed = sku.getStatus() == SkuStatus.BORROWED
+                    || sku.getStatus() == SkuStatus.RESERVED;
+            return AuditSessionItem.builder()
+                    .sessionId(sessionId)
+                    .equipmentId(equipment.getId())
+                    .skuId(sku.getId())
+                    .skuCode(sku.getSkuCode())
+                    .isFound(autoConfirmed ? true : null)
+                    .isAutoConfirmed(autoConfirmed)
+                    .build();
+        }).toList();
+    }
+
+    /**
+     * Guard: chỉ cho phép thao tác khi phiếu IN_PROGRESS.
+     */
+    private void assertInProgress(AuditSession session) {
+        if (session.getStatus() == AuditSessionStatus.COMPLETED) {
+            throw new ConflictException("Phiếu kiểm kê đã hoàn thành, không thể chỉnh sửa.");
+        }
+    }
+
+    private AuditSession getSessionOrThrow(UUID sessionId) {
+        return sessionRepository.findById(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy phiếu kiểm kê: " + sessionId));
+    }
+
+    /**
+     * Lấy UUID Admin đang đăng nhập từ SecurityContext.
+     */
+    private UUID getCurrentUserId() {
+        try {
+            String email = SecurityContextHolder.getContext().getAuthentication().getName();
+            return userRepository.findByEmail(email)
+                    .map(User::getId)
+                    .orElse(null);
+        } catch (Exception e) {
+            log.warn("Không thể lấy thông tin người dùng: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // Mapping helpers
+    // ────────────────────────────────────────────────────────────────────────
+
+    private AuditSessionResponse toSessionResponse(AuditSession session) {
+        String createdByName = null;
+        if (session.getCreatedBy() != null) {
+            createdByName = userRepository.findById(session.getCreatedBy())
+                    .map(u -> u.getFullName() != null ? u.getFullName() : u.getEmail())
+                    .orElse("Unknown");
+        }
+
+        // Fix 3: 1 query duy nhất thay vì 4 COUNT riêng lẻ
+        var stats = itemRepository.countStatsBySessionId(session.getId());
+
+        return AuditSessionResponse.builder()
+                .id(session.getId())
+                .name(session.getName())
+                .notes(session.getNotes())
+                .scope(session.getScope())
+                .status(session.getStatus())
+                .createdByName(createdByName)
+                .createdAt(session.getCreatedAt())
+                .completedAt(session.getCompletedAt())
+                .totalItems(stats.getTotalItems())
+                .foundItems(stats.getFoundItems())
+                .pendingItems(stats.getPendingItems())
+                .autoConfirmedItems(stats.getAutoConfirmedItems())
+                .build();
+    }
+
+    /**
+     * Fix 4: Mapping với nameCache — dùng cho A3 (nhiều items, 1 query trước đó).
+     */
+    private AuditSessionItemResponse toItemResponse(AuditSessionItem item, boolean alreadyConfirmed,
+                                                    Map<UUID, String> nameCache) {
+        String equipmentName = nameCache.getOrDefault(item.getEquipmentId(), "Unknown");
+
+        Integer delta = null;
+        if (item.getSkuId() == null && item.getCountedQuantity() != null
+                && item.getSystemQuantity() != null) {
+            delta = item.getCountedQuantity() - item.getSystemQuantity();
+        }
+
+        return AuditSessionItemResponse.builder()
+                .id(item.getId())
+                .equipmentId(item.getEquipmentId())
+                .equipmentName(equipmentName)
+                .skuId(item.getSkuId())
+                .skuCode(item.getSkuCode())
+                .isFound(item.getIsFound())
+                .isAutoConfirmed(item.isAutoConfirmed())
+                .alreadyConfirmed(alreadyConfirmed)
+                .systemQuantity(item.getSystemQuantity())
+                .countedQuantity(item.getCountedQuantity())
+                .delta(delta)
+                .updatedAt(item.getUpdatedAt())
+                .build();
+    }
+
+    /**
+     * Overload — dùng cho A4/A5 khi chỉ có 1 item, tránh truyền cache không cần thiết.
+     */
+    private AuditSessionItemResponse toItemResponse(AuditSessionItem item, boolean alreadyConfirmed) {
+        String equipmentName = equipmentRepository.findById(item.getEquipmentId())
+                .map(Equipment::getName).orElse("Unknown");
+        return toItemResponse(item, alreadyConfirmed, Map.of(item.getEquipmentId(), equipmentName));
+    }
+}

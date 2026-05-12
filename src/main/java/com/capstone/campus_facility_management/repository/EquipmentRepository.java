@@ -1,5 +1,6 @@
 package com.capstone.campus_facility_management.repository;
 
+import com.capstone.campus_facility_management.common.enums.ManagementType;
 import com.capstone.campus_facility_management.entity.Equipment;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -9,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -33,4 +35,12 @@ public interface EquipmentRepository extends JpaRepository<Equipment, UUID>,
      * Guard khi xóa Brand: từ chối nếu còn equipment đang dùng brand này.
      */
     boolean existsByBrandIdAndDeletedAtIsNull(UUID brandId);
+
+    // ── Audit Session — scope queries ────────────────────────────────────────
+
+    /** Toàn bộ equipment chưa soft-delete (scope = ALL) */
+    List<Equipment> findByDeletedAtIsNull();
+
+    /** Chỉ equipment theo ManagementType chưa soft-delete (scope = BY_SERIAL / BY_QUANTITY) */
+    List<Equipment> findByDeletedAtIsNullAndManagementType(ManagementType managementType);
 }
