@@ -183,7 +183,7 @@ public class EquipmentAuditServiceImpl implements EquipmentAuditService {
             skuRepository.save(sku);
 
             skuLogService.logStatusChange(
-                    sku.getId(),
+                    sku,
                     SkuStatus.AVAILABLE,
                     SkuStatus.LOST,
                     getCurrentUserId(),

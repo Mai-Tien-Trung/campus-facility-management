@@ -3,6 +3,7 @@ package com.capstone.campus_facility_management.service.implement;
 import com.capstone.campus_facility_management.common.enums.SkuLogSource;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import com.capstone.campus_facility_management.dto.response.SkuLogResponse;
+import com.capstone.campus_facility_management.entity.EquipmentSku;
 import com.capstone.campus_facility_management.entity.EquipmentSkuLog;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.BorrowDetailSkuRepository;
@@ -13,9 +14,7 @@ import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.jpa.repository.Query;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.EnumSet;
@@ -44,19 +43,28 @@ public class EquipmentSkuLogServiceImpl implements EquipmentSkuLogService {
     );
 
     // ─────────────────────────────────────────────────────────────────────────
-    // logStatusChange — ghi log độc lập (REQUIRES_NEW)
+    // logStatusChange — ghi log trong cùng transaction cha (REQUIRED)
     // ─────────────────────────────────────────────────────────────────────────
+    /**
+     * Chạy trong transaction cha (REQUIRED — default).
+     *
+     * REQUIRES_NEW bị loại bỏ vì gây FK violation:
+     *   tx B (REQUIRES_NEW) commit trước tx A → equipment_sku_logs.sku_id trỏ vào
+     *   một SKU chưa tồn tại trong equipment_skus (tx A chưa commit) → PostgreSQL
+     *   reject foreign key constraint ngay tại bước commit của tx B.
+     *
+     * Với REQUIRED: log được ghi cùng transaction với SKU → cùng commit một lần,
+     * FK constraint luôn thỏa mãn. Nếu tx cha rollback, log cũng rollback — đúng
+     * semantic vì log chỉ có giá trị khi SKU thực sự được tạo/thay đổi thành công.
+     */
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void logStatusChange(UUID skuId,
+    @Transactional
+    public void logStatusChange(EquipmentSku sku,
                                 SkuStatus from,
                                 SkuStatus to,
                                 UUID changedBy,
                                 SkuLogSource source,
                                 String notes) {
-        var sku = skuRepository.findById(skuId)
-                .orElseThrow(() -> new ResourceNotFoundException("SKU not found: " + skuId));
-
         EquipmentSkuLog entry = EquipmentSkuLog.builder()
                 .sku(sku)
                 .fromStatus(from)

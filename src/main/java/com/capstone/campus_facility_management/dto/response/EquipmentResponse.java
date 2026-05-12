@@ -34,4 +34,10 @@ public class EquipmentResponse {
     private int availableQuantity;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
+
+    /**
+     * Thời điểm kiểm kê gần nhất — {@code MAX(created_at)} từ {@code equipment_audits}.
+     * {@code null} nếu thiết bị chưa từng được kiểm kê (đột xuất hoặc định kỳ).
+     */
+    private OffsetDateTime lastAuditedAt;
 }

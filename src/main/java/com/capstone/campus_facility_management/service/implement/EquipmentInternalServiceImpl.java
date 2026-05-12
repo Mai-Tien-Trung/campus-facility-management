@@ -75,7 +75,7 @@ public class EquipmentInternalServiceImpl implements EquipmentInternalService {
                 skuRepository.save(sku);
 
                 skuLogService.logStatusChange(
-                        sku.getId(),
+                        sku,
                         SkuStatus.AVAILABLE,
                         SkuStatus.RESERVED,
                         null,
@@ -119,7 +119,7 @@ public class EquipmentInternalServiceImpl implements EquipmentInternalService {
                 String note = (fromStatus == SkuStatus.RESERVED) ? "Hủy/từ chối đơn mượn" : "Người dùng trả lại nguyên vẹn";
 
                 skuLogService.logStatusChange(
-                        sku.getId(),
+                        sku,
                         fromStatus,
                         SkuStatus.AVAILABLE,
                         null,
@@ -170,7 +170,7 @@ public class EquipmentInternalServiceImpl implements EquipmentInternalService {
         skuRepository.save(sku);
 
         skuLogService.logStatusChange(
-                sku.getId(),
+                sku,
                 SkuStatus.BORROWED,
                 SkuStatus.DAMAGED,
                 null,

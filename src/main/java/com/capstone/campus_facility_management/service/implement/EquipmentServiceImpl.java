@@ -19,6 +19,7 @@ import com.capstone.campus_facility_management.entity.EquipmentBrand;
 import com.capstone.campus_facility_management.entity.EquipmentCategory;
 import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
+import com.capstone.campus_facility_management.repository.EquipmentAuditRepository;
 import com.capstone.campus_facility_management.repository.EquipmentBrandRepository;
 import com.capstone.campus_facility_management.repository.EquipmentCategoryRepository;
 import com.capstone.campus_facility_management.repository.EquipmentRepository;
@@ -54,6 +55,7 @@ public class EquipmentServiceImpl implements EquipmentService {
     private final EquipmentCategoryRepository categoryRepository;
     private final EquipmentBrandRepository brandRepository;
     private final EquipmentSkuRepository skuRepository;
+    private final EquipmentAuditRepository auditRepository;
     private final CloudinaryService cloudinaryService;
     private final EquipmentSkuLogService skuLogService;
     private final UserRepository userRepository;
@@ -72,7 +74,8 @@ public class EquipmentServiceImpl implements EquipmentService {
         Specification<Equipment> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
 
-            // @SQLRestriction("deleted_at IS NULL") trên entity đã tự lo filter soft delete.
+            // @SQLRestriction("deleted_at IS NULL") trên entity đã tự lo filter soft
+            // delete.
             // Không thêm predicate deletedAt ở đây để tránh duplicate WHERE clause.
 
             if (categoryId != null) {
@@ -85,8 +88,7 @@ public class EquipmentServiceImpl implements EquipmentService {
             if (keyword != null && !keyword.isBlank()) {
                 predicates.add(cb.like(
                         cb.lower(root.get("name")),
-                        "%" + keyword.toLowerCase() + "%"
-                ));
+                        "%" + keyword.toLowerCase() + "%"));
             }
             if (managementType != null) {
                 predicates.add(cb.equal(root.get("managementType"), managementType));
@@ -228,9 +230,12 @@ public class EquipmentServiceImpl implements EquipmentService {
                         "Equipment not found with id: " + id));
     }
 
-    /** Resolve category từ UUID — null input → trả null (category không bắt buộc) */
+    /**
+     * Resolve category từ UUID — null input → trả null (category không bắt buộc)
+     */
     private EquipmentCategory resolveCategory(UUID categoryId) {
-        if (categoryId == null) return null;
+        if (categoryId == null)
+            return null;
         return categoryRepository.findById(categoryId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Category not found with id: " + categoryId));
@@ -238,7 +243,8 @@ public class EquipmentServiceImpl implements EquipmentService {
 
     /** Resolve brand từ UUID — null input → trả null (brand không bắt buộc) */
     private EquipmentBrand resolveBrand(UUID brandId) {
-        if (brandId == null) return null;
+        if (brandId == null)
+            return null;
         return brandRepository.findById(brandId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Brand not found with id: " + brandId));
@@ -246,6 +252,12 @@ public class EquipmentServiceImpl implements EquipmentService {
 
     /** Map Equipment entity → EquipmentResponse DTO */
     private EquipmentResponse toResponse(Equipment e) {
+        // lastAuditedAt: MAX(created_at) trong equipment_audits cho equipment này.
+        // null nếu chưa từng kiểm kê.
+        var lastAuditedAt = auditRepository
+                .findLastAuditedAtByEquipmentId(e.getId())
+                .orElse(null);
+
         return EquipmentResponse.builder()
                 .id(e.getId())
                 .name(e.getName())
@@ -258,6 +270,7 @@ public class EquipmentServiceImpl implements EquipmentService {
                 .availableQuantity(e.getAvailableQuantity())
                 .createdAt(e.getCreatedAt())
                 .updatedAt(e.getUpdatedAt())
+                .lastAuditedAt(lastAuditedAt)
                 .build();
     }
 
@@ -296,7 +309,7 @@ public class EquipmentServiceImpl implements EquipmentService {
     @Override
     public InventoryStatsResponse getStats() {
         int totalTypes = (int) equipmentRepository.count();
-        long totalInStock   = skuRepository.sumTotalQuantity();
+        long totalInStock = skuRepository.sumTotalQuantity();
         long totalAvailable = skuRepository.sumAvailableQuantity();
 
         return InventoryStatsResponse.builder()
@@ -341,16 +354,19 @@ public class EquipmentServiceImpl implements EquipmentService {
                         .skuCode(skuCode)
                         .status(SkuStatus.AVAILABLE)
                         .build();
-                createdSkus.add(skuRepository.save(sku));
+                skuRepository.save(sku);
+                // Truyền entity trực tiếp — REQUIRES_NEW không cần findById nữa.
+                // (flush() trước đây không giải quyết được vì READ COMMITTED của PostgreSQL
+                // chỉ đọc data đã COMMIT, không phải đã flush.)
+                createdSkus.add(sku);
 
                 skuLogService.logStatusChange(
-                        sku.getId(),
+                        sku,
                         null,
                         SkuStatus.AVAILABLE,
                         getCurrentUserId(),
                         SkuLogSource.STOCK_IMPORT,
-                        "Nhập kho lô " + qty + " chiếc"
-                );
+                        "Nhập kho lô " + qty + " chiếc");
             }
         }
 
@@ -366,17 +382,19 @@ public class EquipmentServiceImpl implements EquipmentService {
 
     /**
      * Sinh mã SKU: PREFIX-SUFFIX-SEQUENCE
-     * PREFIX   = 3 ký tự chữ cái đầu tên equipment (viết hoa, loại bỏ ký tự không phải chữ)
-     * SUFFIX   = 4 ký tự cuối UUID equipment (viết hoa)
+     * PREFIX = 3 ký tự chữ cái đầu tên equipment (viết hoa, loại bỏ ký tự không
+     * phải chữ)
+     * SUFFIX = 4 ký tự cuối UUID equipment (viết hoa)
      * SEQUENCE = số thứ tự 3 chữ số (001, 002, ...)
      */
     private String generateSkuCode(Equipment equipment, int sequence) {
         String letters = equipment.getName().replaceAll("[^a-zA-Z]", "").toUpperCase();
-        String prefix  = letters.substring(0, Math.min(3, letters.length()));
-        if (prefix.isEmpty()) prefix = "EQP";
+        String prefix = letters.substring(0, Math.min(3, letters.length()));
+        if (prefix.isEmpty())
+            prefix = "EQP";
 
         String uuidStr = equipment.getId().toString().replace("-", "");
-        String suffix  = uuidStr.substring(uuidStr.length() - 4).toUpperCase();
+        String suffix = uuidStr.substring(uuidStr.length() - 4).toUpperCase();
 
         return String.format("%s-%s-%03d", prefix, suffix, sequence);
     }
@@ -408,7 +426,7 @@ public class EquipmentServiceImpl implements EquipmentService {
                         "SKU not found or equipment deleted: " + itemId));
 
         SkuStatus from = sku.getStatus();
-        SkuStatus to   = request.getStatus();
+        SkuStatus to = request.getStatus();
 
         // Validate matrix: từ chối nếu đang BORROWED hoặc RESERVED
         validateSkuTransition(from, to, sku.getSkuCode());
@@ -425,17 +443,17 @@ public class EquipmentServiceImpl implements EquipmentService {
 
         // Cập nhật trạng thái SKU
         sku.setStatus(to);
-        if (request.getNotes() != null) sku.setNotes(request.getNotes());
+        if (request.getNotes() != null)
+            sku.setNotes(request.getNotes());
         skuRepository.save(sku);
 
         skuLogService.logStatusChange(
-                sku.getId(),
+                sku,
                 from,
                 to,
                 getCurrentUserId(),
                 SkuLogSource.ADMIN_STATUS_UPDATE,
-                request.getNotes()
-        );
+                request.getNotes());
 
         log.info("SKU [{}]: {} → {} (available delta={})", sku.getSkuCode(), from, to, availableDelta);
         return toSkuResponse(sku);
@@ -443,10 +461,10 @@ public class EquipmentServiceImpl implements EquipmentService {
 
     /**
      * Matrix transition hợp lệ (Warehouse phụ trách):
-     *   available  → maintenance | damaged | lost
-     *   maintenance → available | damaged | lost
-     *   damaged    → available
-     *   lost       → available
+     * available → maintenance | damaged | lost
+     * maintenance → available | damaged | lost
+     * damaged → available
+     * lost → available
      *
      * Từ chối (400): tất cả transition liên quan đến BORROWED hoặc RESERVED.
      */
@@ -468,11 +486,11 @@ public class EquipmentServiceImpl implements EquipmentService {
 
         // Từ chối transition không có trong matrix
         boolean valid = switch (from) {
-            case AVAILABLE    -> to == SkuStatus.MAINTENANCE || to == SkuStatus.DAMAGED || to == SkuStatus.LOST;
-            case MAINTENANCE  -> to == SkuStatus.AVAILABLE   || to == SkuStatus.DAMAGED || to == SkuStatus.LOST;
-            case DAMAGED      -> to == SkuStatus.AVAILABLE;
-            case LOST         -> to == SkuStatus.AVAILABLE;
-            default           -> false;
+            case AVAILABLE -> to == SkuStatus.MAINTENANCE || to == SkuStatus.DAMAGED || to == SkuStatus.LOST;
+            case MAINTENANCE -> to == SkuStatus.AVAILABLE || to == SkuStatus.DAMAGED || to == SkuStatus.LOST;
+            case DAMAGED -> to == SkuStatus.AVAILABLE;
+            case LOST -> to == SkuStatus.AVAILABLE;
+            default -> false;
         };
 
         if (!valid) {
@@ -483,13 +501,15 @@ public class EquipmentServiceImpl implements EquipmentService {
 
     /**
      * Tính tác động lên available_quantity:
-     *   +1: *  → AVAILABLE (hàng trở lại khả dụng)
-     *   -1: AVAILABLE → * (hàng rời khỏi AVAILABLE)
-     *    0: không thay đổi (ví dụ MAINTENANCE → DAMAGED)
+     * +1: * → AVAILABLE (hàng trở lại khả dụng)
+     * -1: AVAILABLE → * (hàng rời khỏi AVAILABLE)
+     * 0: không thay đổi (ví dụ MAINTENANCE → DAMAGED)
      */
     private int computeAvailableDelta(SkuStatus from, SkuStatus to) {
-        if (to == SkuStatus.AVAILABLE)   return +1;
-        if (from == SkuStatus.AVAILABLE) return -1;
+        if (to == SkuStatus.AVAILABLE)
+            return +1;
+        if (from == SkuStatus.AVAILABLE)
+            return -1;
         return 0;
     }
 

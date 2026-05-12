@@ -3,6 +3,8 @@ package com.capstone.campus_facility_management.service;
 import com.capstone.campus_facility_management.common.enums.SkuLogSource;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import com.capstone.campus_facility_management.dto.response.SkuLogResponse;
+import com.capstone.campus_facility_management.entity.EquipmentSku;
+import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 
 import java.util.List;
 import java.util.UUID;
@@ -11,16 +13,19 @@ public interface EquipmentSkuLogService {
 
     /**
      * Ghi 1 entry vào equipment_sku_logs.
-     * Dùng REQUIRES_NEW — commit độc lập, không bị rollback theo transaction cha.
+     * Chạy trong transaction cha (REQUIRED) — commit cùng lúc với SKU,
+     * đảm bảo FK constraint equipment_sku_logs.sku_id luôn thỏa mãn.
      *
-     * @param skuId     UUID của SKU thay đổi
+     * Nhận thẳng entity EquipmentSku thay vì UUID — tránh query DB thừa.
+     *
+     * @param sku       Entity SKU từ tx cha — đã có id, skuCode sẵn
      * @param from      Trạng thái trước — null khi mới tạo (STOCK_IMPORT)
      * @param to        Trạng thái sau
      * @param changedBy UUID Admin thực hiện — null với BORROW_* (hệ thống tự động)
      * @param source    Nguồn gốc thay đổi
      * @param notes     Ghi chú tùy chọn
      */
-    void logStatusChange(UUID skuId,
+    void logStatusChange(EquipmentSku sku,
                          SkuStatus from,
                          SkuStatus to,
                          UUID changedBy,

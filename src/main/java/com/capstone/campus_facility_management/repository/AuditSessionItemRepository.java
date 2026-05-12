@@ -1,6 +1,7 @@
 package com.capstone.campus_facility_management.repository;
 
 import com.capstone.campus_facility_management.entity.AuditSessionItem;
+import com.capstone.campus_facility_management.repository.projection.SessionStatsProjection;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -67,17 +68,19 @@ public interface AuditSessionItemRepository extends JpaRepository<AuditSessionIt
      * pendingItems   = COUNT(*) WHERE (is_found IS NULL OR is_found = false) AND is_auto_confirmed = false
      * autoConfirmed  = COUNT(*) WHERE is_auto_confirmed = true
      */
-    long countBySessionId(UUID sessionId);
-
-    long countBySessionIdAndIsFoundTrue(UUID sessionId);
-
+    /**
+     * Thống kê items của 1 phiếu trong 1 query duy nhất — Fix 3 (tránh N×4 queries).
+     * Thay cho 4 phương thức count riêng lẻ.
+     */
     @Query("""
-            SELECT COUNT(i) FROM AuditSessionItem i
+            SELECT
+                COUNT(i)                                                          AS totalItems,
+                SUM(CASE WHEN i.isFound = true THEN 1 ELSE 0 END)                AS foundItems,
+                SUM(CASE WHEN (i.isFound IS NULL OR i.isFound = false)
+                          AND i.isAutoConfirmed = false THEN 1 ELSE 0 END)       AS pendingItems,
+                SUM(CASE WHEN i.isAutoConfirmed = true THEN 1 ELSE 0 END)        AS autoConfirmedItems
+            FROM AuditSessionItem i
             WHERE i.sessionId = :sessionId
-              AND (i.isFound IS NULL OR i.isFound = false)
-              AND i.isAutoConfirmed = false
             """)
-    long countPendingItems(@Param("sessionId") UUID sessionId);
-
-    long countBySessionIdAndIsAutoConfirmedTrue(UUID sessionId);
+    SessionStatsProjection countStatsBySessionId(@Param("sessionId") UUID sessionId);
 }
