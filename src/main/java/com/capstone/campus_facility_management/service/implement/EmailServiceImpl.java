@@ -1,0 +1,101 @@
+package com.capstone.campus_facility_management.service.implement;
+
+import com.capstone.campus_facility_management.service.EmailService;
+import com.sendgrid.Method;
+import com.sendgrid.Request;
+import com.sendgrid.Response;
+import com.sendgrid.SendGrid;
+import com.sendgrid.helpers.mail.Mail;
+import com.sendgrid.helpers.mail.objects.Content;
+import com.sendgrid.helpers.mail.objects.Email;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Async;
+import org.springframework.stereotype.Service;
+import org.thymeleaf.TemplateEngine;
+import org.thymeleaf.context.Context;
+
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class EmailServiceImpl implements EmailService {
+
+    private final SendGrid sendGrid;
+    private final TemplateEngine templateEngine;
+
+    @Value("${sendgrid.from-email}")
+    private String fromEmail;
+
+    @Value("${sendgrid.from-name}")
+    private String fromName;
+
+    // -------------------------------------------------------
+    // GỬI EMAIL TẠO TÀI KHOẢN
+    // -------------------------------------------------------
+    @Override
+    @Async
+    public void sendAccountCreated(String toEmail, String loginUrl) {
+        try {
+            Context ctx = new Context();
+            ctx.setVariable("recipientEmail", toEmail);
+            ctx.setVariable("loginUrl", loginUrl);
+            ctx.setVariable("defaultPassword", "1");
+
+            String htmlBody = templateEngine.process("email-account-created", ctx);
+            send(toEmail, "[Campus FM] Tài khoản của bạn đã được tạo", htmlBody);
+
+            log.info("[Email] sendAccountCreated → {} [OK]", toEmail);
+        } catch (Exception e) {
+            // Không throw — chỉ log để không ảnh hưởng luồng chính
+            log.error("[Email] sendAccountCreated → {} [FAILED]: {}", toEmail, e.getMessage());
+        }
+    }
+
+    // -------------------------------------------------------
+    // GỬI EMAIL RESET MẬT KHẨU BỞI ADMIN
+    // -------------------------------------------------------
+    @Override
+    @Async
+    public void sendPasswordResetByAdmin(String toEmail, String loginUrl) {
+        try {
+            Context ctx = new Context();
+            ctx.setVariable("recipientEmail", toEmail);
+            ctx.setVariable("loginUrl", loginUrl);
+            ctx.setVariable("defaultPassword", "1");
+
+            String htmlBody = templateEngine.process("email-password-reset", ctx);
+            send(toEmail, "[Campus FM] Mật khẩu của bạn đã được đặt lại", htmlBody);
+
+            log.info("[Email] sendPasswordResetByAdmin → {} [OK]", toEmail);
+        } catch (Exception e) {
+            log.error("[Email] sendPasswordResetByAdmin → {} [FAILED]: {}", toEmail, e.getMessage());
+        }
+    }
+
+    // -------------------------------------------------------
+    // HELPER — gọi SendGrid API
+    // -------------------------------------------------------
+    private void send(String toEmail, String subject, String htmlBody) throws Exception {
+        Mail mail = new Mail(
+                new Email(fromEmail, fromName),
+                subject,
+                new Email(toEmail),
+                new Content("text/html", htmlBody)
+        );
+
+        Request request = new Request();
+        request.setMethod(Method.POST);
+        request.setEndpoint("mail/send");
+        request.setBody(mail.build());
+
+        Response response = sendGrid.api(request);
+
+        if (response.getStatusCode() >= 400) {
+            throw new RuntimeException(
+                    "SendGrid responded with status " + response.getStatusCode()
+                    + ": " + response.getBody()
+            );
+        }
+    }
+}

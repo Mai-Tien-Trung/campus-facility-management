@@ -10,10 +10,12 @@ import com.capstone.campus_facility_management.exception.ResourceNotFoundExcepti
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.AdminUserService;
 import com.capstone.campus_facility_management.service.CloudinaryService;
+import com.capstone.campus_facility_management.service.EmailService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,11 +36,14 @@ public class AdminUserServiceImpl implements AdminUserService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final CloudinaryService cloudinaryService;
-    // private final EmailService emailService; // uncomment sau khi có EmailService
+    private final EmailService emailService;
+
+    @Value("${app.frontend.url}")
+    private String frontendUrl;
 
     private static final String DEFAULT_PASSWORD = "1";
     private static final Pattern EMAIL_PATTERN =
-            Pattern.compile("^[a-zA-Z0-9._%+\\-]+@fe\\.edu\\.vn$");
+            Pattern.compile("^[a-zA-Z0-9._%+\\-]+@(fe|fpt)\\.edu\\.vn$");
 
     // -------------------------------------------------------
     // TẠO 1 TÀI KHOẢN
@@ -62,7 +67,7 @@ public class AdminUserServiceImpl implements AdminUserService {
 
         userRepository.save(user);
 
-        // emailService.sendAccountCreated(email, "http://localhost:3000/login");
+        emailService.sendAccountCreated(email, frontendUrl + "/login");
 
         log.info("Created user account: {}", email);
         return toResponse(user);
@@ -127,12 +132,15 @@ public class AdminUserServiceImpl implements AdminUserService {
                         .build();
                 userRepository.save(user);
 
-                // emailService.sendAccountCreated(email, "http://localhost:3000/login");
+                emailService.sendAccountCreated(email, frontendUrl + "/login");
 
                 successCount++;
                 log.info("Imported user: {}", email);
             }
         }
+
+        log.info("[Import] Gửi email xác thực cho {} / {} tài khoản thành công (async)",
+                successCount, rowNumber);
 
         return ImportResultResponse.builder()
                 .totalRows(rowNumber)
@@ -184,7 +192,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         user.setMustChangePassword(true);
         userRepository.save(user);
 
-        // emailService.sendPasswordResetByAdmin(user.getEmail());
+        emailService.sendPasswordResetByAdmin(user.getEmail(), frontendUrl + "/login");
 
         log.info("Reset password for user: {}", user.getEmail());
         return toResponse(user);
