@@ -4,6 +4,7 @@ import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import com.capstone.campus_facility_management.dto.request.BorrowCreateRequest;
+import com.capstone.campus_facility_management.dto.request.BorrowUpdateRequest;
 import com.capstone.campus_facility_management.dto.response.BorrowResponse;
 import com.capstone.campus_facility_management.entity.BorrowDetailSku;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
@@ -21,6 +22,8 @@ import com.capstone.campus_facility_management.service.IBorrowRequestService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -93,6 +96,93 @@ public class BorrowRequestServiceImpl implements IBorrowRequestService {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
+    // Lấy danh sách đơn mượn của user hiện tại
+    // ─────────────────────────────────────────────────────────────────────────
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<BorrowResponse> getMyBorrowRequests(UUID requesterId, BorrowStatus status, Pageable pageable) {
+        return borrowRequestRepository
+                .findByRequesterIdAndStatus(requesterId, status, pageable)
+                .map(borrowRequestMapper::toResponse);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public BorrowResponse getBorrowRequestById(UUID id, UUID requesterId) {
+        BorrowRequest request = borrowRequestRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Borrow request not found: " + id));
+
+        if (!request.getRequesterId().equals(requesterId)) {
+            throw new ResourceNotFoundException("Borrow request not found: " + id);
+        }
+
+        return borrowRequestMapper.toResponse(request);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Cập nhật đơn mượn (chỉ khi PENDING)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    @Override
+    @Transactional
+    public BorrowResponse updateBorrowRequest(UUID id, BorrowUpdateRequest request, UUID requesterId) {
+
+        BorrowRequest borrowRequest = findOwnedPendingRequest(id, requesterId);
+
+        if (!request.getExpectedBorrowDate().isBefore(request.getExpectedReturnDate())) {
+            throw new BadRequestException("Expected borrow date must be before expected return date.");
+        }
+
+        // Giải phóng toàn bộ inventory của đơn cũ trước khi xử lý lại
+        releaseInventory(borrowRequest);
+        borrowRequest.getDetails().clear();
+
+        // Cập nhật thông tin chính
+        borrowRequest.setEventPurpose(request.getEventPurpose());
+        borrowRequest.setExpectedBorrowDate(request.getExpectedBorrowDate());
+        borrowRequest.setExpectedReturnDate(request.getExpectedReturnDate());
+
+        // Xử lý lại từng dòng thiết bị mới
+        for (BorrowCreateRequest.BorrowCreateRequestLine item : request.getItems()) {
+            Equipment equipment = equipmentRepository.findById(item.getEquipmentId())
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Equipment not found with id: " + item.getEquipmentId()));
+
+            BorrowRequestDetail detail = BorrowRequestDetail.builder()
+                    .borrowRequest(borrowRequest)
+                    .equipment(equipment)
+                    .requestedQuantity(item.getQuantity())
+                    .build();
+
+            if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
+                processSerialItem(item, equipment, detail);
+            } else {
+                processQuantityItem(item, equipment);
+            }
+            borrowRequest.getDetails().add(detail);
+        }
+
+        BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
+        log.info("Borrow request updated: id={}, requester={}", saved.getId(), requesterId);
+        return borrowRequestMapper.toResponse(saved);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Huỷ đơn mượn (chỉ khi PENDING)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    @Override
+    @Transactional
+    public void cancelBorrowRequest(UUID id, UUID requesterId) {
+        BorrowRequest borrowRequest = findOwnedPendingRequest(id, requesterId);
+        releaseInventory(borrowRequest);
+        borrowRequest.setStatus(BorrowStatus.CANCELLED);
+        borrowRequestRepository.save(borrowRequest);
+        log.info("Borrow request cancelled: id={}, requester={}", id, requesterId);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
     // Private helpers — BY_SERIAL / BY_QUANTITY
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -152,5 +242,46 @@ public class BorrowRequestServiceImpl implements IBorrowRequestService {
         }
 
         equipment.setAvailableQuantity(equipment.getAvailableQuantity() - item.getQuantity());
+    }
+
+    /**
+     * Tìm đơn mượn theo id, kiểm tra chủ sở hữu và trạng thái PENDING.
+     * Dùng chung cho update và cancel.
+     */
+    private BorrowRequest findOwnedPendingRequest(UUID id, UUID requesterId) {
+        BorrowRequest request = borrowRequestRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Borrow request not found: " + id));
+
+        if (!request.getRequesterId().equals(requesterId)) {
+            throw new ResourceNotFoundException("Borrow request not found: " + id);
+        }
+
+        if (request.getStatus() != BorrowStatus.PENDING) {
+            throw new BadRequestException(
+                    "Only PENDING requests can be modified. Current status: " + request.getStatus());
+        }
+        return request;
+    }
+
+    /**
+     * Giải phóng toàn bộ inventory của một đơn mượn:
+     * - BY_SERIAL: chuyển SKU từ RESERVED → AVAILABLE
+     * - BY_QUANTITY: cộng lại available_quantity cho thiết bị
+     */
+    private void releaseInventory(BorrowRequest borrowRequest) {
+        for (BorrowRequestDetail detail : borrowRequest.getDetails()) {
+            Equipment equipment = detail.getEquipment();
+            if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
+                for (BorrowDetailSku detailSku : detail.getAssignedSkus()) {
+                    EquipmentSku sku = detailSku.getEquipmentSku();
+                    if (sku != null && sku.getStatus() == SkuStatus.RESERVED) {
+                        sku.setStatus(SkuStatus.AVAILABLE);
+                    }
+                }
+            } else {
+                equipment.setAvailableQuantity(
+                        equipment.getAvailableQuantity() + detail.getRequestedQuantity());
+            }
+        }
     }
 }
