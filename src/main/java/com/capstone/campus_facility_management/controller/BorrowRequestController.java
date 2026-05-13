@@ -45,30 +45,9 @@ public class BorrowRequestController {
                 .body(ApiResponse.ok(created, "Borrow request submitted successfully."));
     }
 
-    // ── GET /api/v1/borrow-requests/history ──────────────────────────────────
-    // NOTE: literal paths (/history, /my) MUST be declared BEFORE /{id}
-
-    /**
-     * Lấy lịch sử mượn của user đang đăng nhập.
-     * Trả về các đơn ở trạng thái APPROVED, BORROWED, RETURNING, RETURNED, REJECTED.
-     *
-     * Query params (optional):
-     *   - page : int — trang bắt đầu từ 0 (default: 0)
-     *   - size : int — số item mỗi trang (default: 10)
-     */
-    @GetMapping("/history")
-    public ResponseEntity<ApiResponse<Page<BorrowResponse>>> getBorrowHistory(
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "10") int size,
-            HttpServletRequest httpRequest) {
-
-        UUID requesterId = resolveRequesterId(httpRequest);
-        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
-        Page<BorrowResponse> result = borrowRequestService.getBorrowHistory(requesterId, pageable);
-        return ResponseEntity.ok(ApiResponse.ok(result, "Borrow history retrieved successfully."));
-    }
-
     // ── GET /api/v1/borrow-requests/my ───────────────────────────────────────
+    // NOTE: literal path /my must be declared BEFORE the path variable /{id}
+    // so Spring MVC does not try to bind "my" as a UUID and skip this handler.
 
     /**
      * Lấy danh sách đơn mượn của chính user đang đăng nhập.
