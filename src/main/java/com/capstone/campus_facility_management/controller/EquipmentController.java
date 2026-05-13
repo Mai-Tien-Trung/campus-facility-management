@@ -178,7 +178,7 @@ public class EquipmentController {
      * - BY_QUANTITY: trả [] (không throw lỗi)
      */
     @GetMapping("/{id}/items")
-    @PreAuthorize("hasRole('ADMIN'/'USER')")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<List<EquipmentSkuResponse>>> getSkusByEquipment(
             @PathVariable UUID id,
             @RequestParam(required = false) SkuStatus status) {

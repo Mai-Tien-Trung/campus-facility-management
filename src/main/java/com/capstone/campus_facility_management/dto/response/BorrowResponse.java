@@ -21,6 +21,8 @@ public class BorrowResponse {
 
     private UUID id;
     private UUID requesterId;
+    private String requesterName;
+    private String requesterEmail;
     private BorrowStatus status;
     private String eventPurpose;
     private OffsetDateTime expectedBorrowDate;
@@ -43,6 +45,8 @@ public class BorrowResponse {
         private UUID equipmentId;
         private String equipmentName;
         private int requestedQuantity;
+        private boolean confirmedByAdmin;
+        private boolean disapprovedByAdmin;
         private List<BorrowAssignedSkuResponse> assignedSkus;
     }
 

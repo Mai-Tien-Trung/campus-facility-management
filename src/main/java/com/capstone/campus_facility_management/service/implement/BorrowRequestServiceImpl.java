@@ -14,10 +14,13 @@ import com.capstone.campus_facility_management.entity.EquipmentSku;
 import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
+import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.mapper.BorrowRequestMapper;
+import com.capstone.campus_facility_management.repository.BorrowRequestDetailRepository;
 import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
 import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
+import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.IBorrowRequestService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,13 +39,17 @@ import java.util.UUID;
 @Slf4j
 public class BorrowRequestServiceImpl implements IBorrowRequestService {
     @Autowired
-    private  BorrowRequestRepository borrowRequestRepository;
-   @Autowired
-    private  EquipmentRepository equipmentRepository;
+    private BorrowRequestRepository borrowRequestRepository;
     @Autowired
-    private  EquipmentSkuRepository skuRepository;
+    private BorrowRequestDetailRepository borrowRequestDetailRepository;
     @Autowired
-    private  BorrowRequestMapper borrowRequestMapper;
+    private EquipmentRepository equipmentRepository;
+    @Autowired
+    private EquipmentSkuRepository skuRepository;
+    @Autowired
+    private BorrowRequestMapper borrowRequestMapper;
+    @Autowired
+    private UserRepository userRepository;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Tạo đơn mượn
@@ -183,6 +190,138 @@ public class BorrowRequestServiceImpl implements IBorrowRequestService {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
+    // Lịch sử mượn của user
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private static final List<BorrowStatus> HISTORY_STATUSES = List.of(
+            BorrowStatus.APPROVED,
+            BorrowStatus.BORROWED,
+            BorrowStatus.RETURNING,
+            BorrowStatus.RETURNED,
+            BorrowStatus.REJECTED
+    );
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<BorrowResponse> getBorrowHistory(UUID requesterId, Pageable pageable) {
+        return borrowRequestRepository
+                .findHistoryByRequesterId(requesterId, HISTORY_STATUSES, pageable)
+                .map(borrowRequestMapper::toResponse);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Admin — lấy tất cả đơn mượn
+    // ─────────────────────────────────────────────────────────────────────────
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<BorrowResponse> getAllBorrowRequests(BorrowStatus status, String keyword, Pageable pageable) {
+
+        List<UUID> requesterIds = null;
+
+        // Nếu có keyword: tìm user theo tên hoặc email rồi lấy ID của họ
+        if (keyword != null && !keyword.isBlank()) {
+            String like = keyword.trim().toLowerCase();
+            requesterIds = userRepository.findAll().stream()
+                    .filter(u -> (u.getFullName() != null && u.getFullName().toLowerCase().contains(like))
+                            || u.getEmail().toLowerCase().contains(like))
+                    .map(User::getId)
+                    .toList();
+
+            // Không có user nào khớp → trả về Page rỗng ngay
+            if (requesterIds.isEmpty()) {
+                return Page.empty(pageable);
+            }
+        }
+
+        Page<BorrowRequest> page = borrowRequestRepository.findAllForAdmin(status, requesterIds, pageable);
+
+        // Build user map để gắn tên / email vào response
+        List<UUID> ids = page.getContent().stream()
+                .map(BorrowRequest::getRequesterId)
+                .distinct()
+                .toList();
+        java.util.Map<UUID, User> userMap = userRepository.findAllById(ids).stream()
+                .collect(java.util.stream.Collectors.toMap(User::getId, u -> u));
+
+        return page.map(r -> {
+            BorrowResponse resp = borrowRequestMapper.toResponse(r);
+            User u = userMap.get(r.getRequesterId());
+            if (u != null) {
+                resp.setRequesterName(u.getFullName());
+                resp.setRequesterEmail(u.getEmail());
+            }
+            return resp;
+        });
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Admin — xác nhận từng dòng thiết bị
+    // ─────────────────────────────────────────────────────────────────────────
+
+    @Override
+    @Transactional
+    public BorrowResponse confirmBorrowDetail(UUID requestId, UUID detailId) {
+
+        BorrowRequest borrowRequest = borrowRequestRepository.findById(requestId)
+                .orElseThrow(() -> new ResourceNotFoundException("Borrow request not found: " + requestId));
+
+        if (borrowRequest.getStatus() != BorrowStatus.PENDING) {
+            throw new BadRequestException(
+                    "Only PENDING requests can have items confirmed. Current status: "
+                            + borrowRequest.getStatus());
+        }
+
+        BorrowRequestDetail detail = borrowRequest.getDetails().stream()
+                .filter(d -> d.getId().equals(detailId))
+                .findFirst()
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Equipment line not found in this request: " + detailId));
+
+        // Xác nhận dòng này; hủy disapprove nếu trước đó đã từ chối
+        detail.setConfirmedByAdmin(true);
+        detail.setDisapprovedByAdmin(false);
+        borrowRequestDetailRepository.save(detail);
+
+        resolveRequestStatus(borrowRequest);
+
+        return borrowRequestMapper.toResponse(borrowRequest);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Admin — từ chối từng dòng thiết bị
+    // ─────────────────────────────────────────────────────────────────────────
+
+    @Override
+    @Transactional
+    public BorrowResponse disapproveBorrowDetail(UUID requestId, UUID detailId) {
+
+        BorrowRequest borrowRequest = borrowRequestRepository.findById(requestId)
+                .orElseThrow(() -> new ResourceNotFoundException("Borrow request not found: " + requestId));
+
+        if (borrowRequest.getStatus() != BorrowStatus.PENDING) {
+            throw new BadRequestException(
+                    "Only PENDING requests can have items disapproved. Current status: "
+                            + borrowRequest.getStatus());
+        }
+
+        BorrowRequestDetail detail = borrowRequest.getDetails().stream()
+                .filter(d -> d.getId().equals(detailId))
+                .findFirst()
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Equipment line not found in this request: " + detailId));
+
+        // Từ chối dòng này; hủy confirmed nếu trước đó đã xác nhận
+        detail.setDisapprovedByAdmin(true);
+        detail.setConfirmedByAdmin(false);
+        borrowRequestDetailRepository.save(detail);
+
+        resolveRequestStatus(borrowRequest);
+
+        return borrowRequestMapper.toResponse(borrowRequest);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
     // Private helpers — BY_SERIAL / BY_QUANTITY
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -270,18 +409,64 @@ public class BorrowRequestServiceImpl implements IBorrowRequestService {
      */
     private void releaseInventory(BorrowRequest borrowRequest) {
         for (BorrowRequestDetail detail : borrowRequest.getDetails()) {
-            Equipment equipment = detail.getEquipment();
-            if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
-                for (BorrowDetailSku detailSku : detail.getAssignedSkus()) {
-                    EquipmentSku sku = detailSku.getEquipmentSku();
-                    if (sku != null && sku.getStatus() == SkuStatus.RESERVED) {
-                        sku.setStatus(SkuStatus.AVAILABLE);
-                    }
+            releaseDetailInventory(detail);
+        }
+    }
+
+    /**
+     * Giải phóng inventory của một dòng thiết bị duy nhất.
+     */
+    private void releaseDetailInventory(BorrowRequestDetail detail) {
+        Equipment equipment = detail.getEquipment();
+        if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
+            for (BorrowDetailSku detailSku : detail.getAssignedSkus()) {
+                EquipmentSku sku = detailSku.getEquipmentSku();
+                if (sku != null && sku.getStatus() == SkuStatus.RESERVED) {
+                    sku.setStatus(SkuStatus.AVAILABLE);
                 }
-            } else {
-                equipment.setAvailableQuantity(
-                        equipment.getAvailableQuantity() + detail.getRequestedQuantity());
             }
+        } else {
+            equipment.setAvailableQuantity(
+                    equipment.getAvailableQuantity() + detail.getRequestedQuantity());
+        }
+    }
+
+    /**
+     * Kiểm tra sau mỗi lần admin confirm / disapprove một dòng:
+     *   - Nếu chưa đủ tất cả dòng có quyết định → không làm gì.
+     *   - Tất cả có quyết định AND ít nhất 1 confirmed  → APPROVED.
+     *   - Tất cả có quyết định AND tất cả disapproved   → REJECTED
+     *       + giải phóng inventory của toàn bộ đơn.
+     *   - Mix (có confirmed + có disapproved)           → APPROVED
+     *       + giải phóng inventory của các dòng disapproved.
+     */
+    private void resolveRequestStatus(BorrowRequest borrowRequest) {
+        List<BorrowRequestDetail> details = borrowRequest.getDetails();
+
+        boolean allDecided = details.stream()
+                .allMatch(d -> d.isConfirmedByAdmin() || d.isDisapprovedByAdmin());
+
+        if (!allDecided) {
+            return;
+        }
+
+        boolean anyConfirmed = details.stream().anyMatch(BorrowRequestDetail::isConfirmedByAdmin);
+        boolean allDisapproved = details.stream().allMatch(BorrowRequestDetail::isDisapprovedByAdmin);
+
+        if (allDisapproved) {
+            // Tất cả bị từ chối → REJECTED + giải phóng toàn bộ inventory
+            borrowRequest.setStatus(BorrowStatus.REJECTED);
+            releaseInventory(borrowRequest);
+            borrowRequestRepository.save(borrowRequest);
+            log.info("All items disapproved — borrow request REJECTED: id={}", borrowRequest.getId());
+        } else if (anyConfirmed) {
+            // Ít nhất 1 xác nhận → APPROVED; giải phóng inventory các dòng bị từ chối
+            borrowRequest.setStatus(BorrowStatus.APPROVED);
+            details.stream()
+                    .filter(BorrowRequestDetail::isDisapprovedByAdmin)
+                    .forEach(this::releaseDetailInventory);
+            borrowRequestRepository.save(borrowRequest);
+            log.info("Request APPROVED (some items may be disapproved): id={}", borrowRequest.getId());
         }
     }
 }

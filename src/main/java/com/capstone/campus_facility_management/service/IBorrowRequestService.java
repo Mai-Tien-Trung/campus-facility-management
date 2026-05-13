@@ -67,4 +67,44 @@ public interface IBorrowRequestService {
      * @param requesterId UUID người dùng đang đăng nhập (trích từ JWT)
      */
     void cancelBorrowRequest(UUID id, UUID requesterId);
+
+    /**
+     * Admin — lấy tất cả đơn mượn của mọi user (phân trang, có filter).
+     *
+     * @param status    lọc theo trạng thái; null = tất cả
+     * @param keyword   tìm theo tên / email requester (optional)
+     * @param pageable  phân trang
+     */
+    Page<BorrowResponse> getAllBorrowRequests(BorrowStatus status, String keyword, Pageable pageable);
+
+    /**
+     * Lấy lịch sử mượn của user — trả các đơn ở trạng thái APPROVED, BORROWED,
+     * RETURNING, RETURNED, REJECTED (loại PENDING và CANCELLED).
+     *
+     * @param requesterId UUID của user
+     * @param pageable    phân trang
+     */
+    Page<BorrowResponse> getBorrowHistory(UUID requesterId, Pageable pageable);
+
+    /**
+     * Admin — xác nhận một dòng thiết bị trong đơn mượn.
+     * Khi tất cả dòng đều confirmed → đơn chuyển sang APPROVED.
+     *
+     * @param requestId UUID của đơn mượn
+     * @param detailId  UUID của dòng thiết bị cần xác nhận
+     * @return BorrowResponse cập nhật
+     */
+    BorrowResponse confirmBorrowDetail(UUID requestId, UUID detailId);
+
+    /**
+     * Admin — từ chối một dòng thiết bị trong đơn mượn.
+     * Logic cuối sau khi tất cả dòng có quyết định:
+     *   - Ít nhất 1 confirmed  → APPROVED (chấp nhận các mặt hàng còn lại)
+     *   - Tất cả disapproved   → REJECTED + giải phóng toàn bộ inventory
+     *
+     * @param requestId UUID của đơn mượn
+     * @param detailId  UUID của dòng thiết bị cần từ chối
+     * @return BorrowResponse cập nhật
+     */
+    BorrowResponse disapproveBorrowDetail(UUID requestId, UUID detailId);
 }

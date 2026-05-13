@@ -30,6 +30,14 @@ public class BorrowRequestDetail extends BaseEntity {
     @Column(name = "quantity", nullable = false)
     private int requestedQuantity;
 
+    @Builder.Default
+    @Column(name = "confirmed_by_admin", nullable = false)
+    private boolean confirmedByAdmin = false;
+
+    @Builder.Default
+    @Column(name = "disapproved_by_admin", nullable = false)
+    private boolean disapprovedByAdmin = false;
+
     @Column(name = "deleted_at")
     private OffsetDateTime deletedAt;
 
