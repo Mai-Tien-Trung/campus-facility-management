@@ -1,0 +1,17 @@
+# Bỏ qua các file không cần thiết khi build Docker
+.git
+.gitignore
+.dockerignore
+.idea/
+.vscode/
+
+# Thư mục build cục bộ
+target/
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+# Log
+*.log
+
+# File biến môi trường local
+.env
