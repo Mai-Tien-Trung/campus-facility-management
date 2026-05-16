@@ -33,7 +33,8 @@ build/
 .vscode/
 
 ### Secrets ###
-src/main/resources/application.properties
+.env
+!.env.example
 
 ### Logs ###
 *.log
