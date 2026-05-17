@@ -39,3 +39,6 @@ build/
 ### Logs ###
 *.log
 .cursorrules
+
+# Local dev config (chứa credentials - không commit)
+src/main/resources/application-local.properties
