@@ -33,19 +33,23 @@ public class AuthController {
         AuthResponse auth = authService.login(request);
 
         // Set httpOnly cookies
+        // Dùng SameSite=Lax + Secure=false cho môi trường local HTTP
+        // Khi deploy HTTPS: secure(true) + sameSite("None")
+        String sameSitePolicy = isCookieSecure ? "None" : "Lax";
+
         ResponseCookie accessCookie = ResponseCookie.from("accessToken", auth.getAccessToken())
                 .httpOnly(true)
-                .secure(isCookieSecure)        // đổi thành true khi deploy HTTPS
-                .sameSite("None")      // None cho phép cross-origin request
-                .maxAge(3600)         // 1 giờ
+                .secure(isCookieSecure)
+                .sameSite(sameSitePolicy)
+                .maxAge(3600)
                 .path("/")
                 .build();
 
         ResponseCookie refreshCookie = ResponseCookie.from("refreshToken", auth.getRefreshToken())
                 .httpOnly(true)
-                .secure(isCookieSecure) // secure mode phụ thuộc vào việc bật cùng sameSite=None
-                .sameSite("None")      // None cho phép cross-origin request
-                .maxAge(604800)       // 7 ngày
+                .secure(isCookieSecure)
+                .sameSite(sameSitePolicy)
+                .maxAge(604800)
                 .path("/")
                 .build();
 
