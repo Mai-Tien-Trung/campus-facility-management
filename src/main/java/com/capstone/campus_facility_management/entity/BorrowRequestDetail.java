@@ -38,6 +38,9 @@ public class BorrowRequestDetail extends BaseEntity {
     @Column(name = "disapproved_by_admin", nullable = false)
     private boolean disapprovedByAdmin = false;
 
+    @Column(name = "disapprove_note", columnDefinition = "TEXT")
+    private String disapproveNote;
+
     @Column(name = "deleted_at")
     private OffsetDateTime deletedAt;
 

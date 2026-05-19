@@ -47,6 +47,7 @@ public class BorrowResponse {
         private int requestedQuantity;
         private boolean confirmedByAdmin;
         private boolean disapprovedByAdmin;
+        private String disapproveNote;
         private List<BorrowAssignedSkuResponse> assignedSkus;
     }
 

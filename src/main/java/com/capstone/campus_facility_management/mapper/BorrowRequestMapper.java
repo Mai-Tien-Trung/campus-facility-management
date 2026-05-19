@@ -49,6 +49,7 @@ public class BorrowRequestMapper {
                 .requestedQuantity(detail.getRequestedQuantity())
                 .confirmedByAdmin(detail.isConfirmedByAdmin())
                 .disapprovedByAdmin(detail.isDisapprovedByAdmin())
+                .disapproveNote(detail.getDisapproveNote())
                 .assignedSkus(skuRows)
                 .build();
     }

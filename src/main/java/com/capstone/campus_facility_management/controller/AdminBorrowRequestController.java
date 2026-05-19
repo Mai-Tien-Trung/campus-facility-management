@@ -2,8 +2,10 @@ package com.capstone.campus_facility_management.controller;
 
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
+import com.capstone.campus_facility_management.dto.request.BorrowDisapproveDetailRequest;
 import com.capstone.campus_facility_management.dto.response.BorrowResponse;
 import com.capstone.campus_facility_management.service.IBorrowRequestService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -72,9 +74,10 @@ public class AdminBorrowRequestController {
     @PatchMapping("/{requestId}/items/{detailId}/disapprove")
     public ResponseEntity<ApiResponse<BorrowResponse>> disapproveBorrowDetail(
             @PathVariable UUID requestId,
-            @PathVariable UUID detailId) {
+            @PathVariable UUID detailId,
+            @Valid @RequestBody BorrowDisapproveDetailRequest request) {
 
-        BorrowResponse result = borrowRequestService.disapproveBorrowDetail(requestId, detailId);
+        BorrowResponse result = borrowRequestService.disapproveBorrowDetail(requestId, detailId, request);
         return ResponseEntity.ok(ApiResponse.ok(result, "Equipment line disapproved successfully."));
     }
 }
