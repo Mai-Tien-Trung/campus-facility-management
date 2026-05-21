@@ -1,0 +1,109 @@
+package com.capstone.campus_facility_management.controller;
+
+import com.capstone.campus_facility_management.common.ApiResponse;
+import com.capstone.campus_facility_management.common.enums.BorrowStatus;
+import com.capstone.campus_facility_management.dto.request.BorrowDisapproveDetailRequest;
+import com.capstone.campus_facility_management.dto.request.ConfirmReturnDetailRequest;
+import com.capstone.campus_facility_management.dto.response.BorrowResponse;
+import com.capstone.campus_facility_management.service.IBorrowRequestService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/v1/admin/borrow-requests")
+@RequiredArgsConstructor
+@PreAuthorize("hasRole('ADMIN')")
+public class AdminBorrowRequestController {
+
+    private final IBorrowRequestService borrowRequestService;
+
+    /**
+     * Lấy tất cả đơn mượn trong hệ thống (admin only).
+     *
+     * Query params (tất cả optional):
+     *   - status  : BorrowStatus — lọc theo trạng thái
+     *   - keyword : String       — tìm theo tên / email người mượn
+     *   - page    : int          — trang bắt đầu từ 0 (default: 0)
+     *   - size    : int          — số item mỗi trang (default: 20)
+     */
+    @GetMapping
+    public ResponseEntity<ApiResponse<Page<BorrowResponse>>> getAllBorrowRequests(
+            @RequestParam(required = false) BorrowStatus status,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+
+        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        Page<BorrowResponse> result = borrowRequestService.getAllBorrowRequests(status, keyword, pageable);
+        return ResponseEntity.ok(ApiResponse.ok(result, "Borrow requests retrieved successfully."));
+    }
+
+    /**
+     * Xác nhận một dòng thiết bị cụ thể trong đơn mượn (admin only).
+     * Khi tất cả dòng đều có quyết định và ít nhất 1 confirmed → APPROVED.
+     *
+     * @param requestId UUID của đơn mượn
+     * @param detailId  UUID của dòng thiết bị
+     */
+    @PatchMapping("/{requestId}/items/{detailId}/confirm")
+    public ResponseEntity<ApiResponse<BorrowResponse>> confirmBorrowDetail(
+            @PathVariable UUID requestId,
+            @PathVariable UUID detailId) {
+
+        BorrowResponse result = borrowRequestService.confirmBorrowDetail(requestId, detailId);
+        return ResponseEntity.ok(ApiResponse.ok(result, "Equipment line confirmed successfully."));
+    }
+
+    /**
+     * Xác nhận trả từng dòng thiết bị sau khi admin kiểm tra tình trạng (admin only).
+     *
+     * <ul>
+     *   <li>Đơn phải ở trạng thái RETURNING.</li>
+     *   <li>Admin có thể ghi đè tình trạng user báo cáo qua {@code finalCondition} (BY_QUANTITY)
+     *       hoặc {@code skuConditions} (BY_SERIAL).</li>
+     *   <li>Inventory được giải phóng ngay sau khi admin xác nhận.</li>
+     *   <li>Khi tất cả dòng confirmed đã được return-confirm → đơn chuyển sang RETURNED.</li>
+     * </ul>
+     *
+     * @param requestId UUID của đơn mượn
+     * @param detailId  UUID của dòng thiết bị
+     */
+    @PatchMapping("/{requestId}/items/{detailId}/confirm-return")
+    public ResponseEntity<ApiResponse<BorrowResponse>> confirmReturnDetail(
+            @PathVariable UUID requestId,
+            @PathVariable UUID detailId,
+            @Valid @RequestBody(required = false) ConfirmReturnDetailRequest request) {
+
+        ConfirmReturnDetailRequest payload = request != null ? request : new ConfirmReturnDetailRequest();
+        BorrowResponse result = borrowRequestService.confirmReturnDetail(requestId, detailId, payload);
+        return ResponseEntity.ok(ApiResponse.ok(result, "Equipment return confirmed successfully."));
+    }
+
+    /**
+     * Từ chối một dòng thiết bị cụ thể trong đơn mượn (admin only).
+     * Khi tất cả dòng đều có quyết định:
+     *   - Tất cả disapproved → REJECTED + giải phóng inventory.
+     *   - Có ít nhất 1 confirmed → APPROVED + giải phóng inventory các dòng disapproved.
+     *
+     * @param requestId UUID của đơn mượn
+     * @param detailId  UUID của dòng thiết bị
+     */
+    @PatchMapping("/{requestId}/items/{detailId}/disapprove")
+    public ResponseEntity<ApiResponse<BorrowResponse>> disapproveBorrowDetail(
+            @PathVariable UUID requestId,
+            @PathVariable UUID detailId,
+            @Valid @RequestBody BorrowDisapproveDetailRequest request) {
+
+        BorrowResponse result = borrowRequestService.disapproveBorrowDetail(requestId, detailId, request);
+        return ResponseEntity.ok(ApiResponse.ok(result, "Equipment line disapproved successfully."));
+    }
+}

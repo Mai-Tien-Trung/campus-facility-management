@@ -1,5 +1,6 @@
 package com.capstone.campus_facility_management.entity;
 
+import com.capstone.campus_facility_management.common.enums.ItemCondition;
 import com.capstone.campus_facility_management.entity.base.BaseEntity;
 import jakarta.persistence.*;
 import lombok.*;
@@ -29,6 +30,31 @@ public class BorrowRequestDetail extends BaseEntity {
 
     @Column(name = "quantity", nullable = false)
     private int requestedQuantity;
+
+    @Builder.Default
+    @Column(name = "confirmed_by_admin", nullable = false)
+    private boolean confirmedByAdmin = false;
+
+    @Builder.Default
+    @Column(name = "disapproved_by_admin", nullable = false)
+    private boolean disapprovedByAdmin = false;
+
+    @Column(name = "disapprove_note", columnDefinition = "TEXT")
+    private String disapproveNote;
+
+    @Builder.Default
+    @Column(name = "return_confirmed_by_admin", nullable = false)
+    private boolean returnConfirmedByAdmin = false;
+
+    @Column(name = "return_image_url", columnDefinition = "TEXT")
+    private String returnImageUrl;
+
+    @Column(name = "return_note", columnDefinition = "TEXT")
+    private String returnNote;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "return_condition", length = 15)
+    private ItemCondition returnCondition;
 
     @Column(name = "deleted_at")
     private OffsetDateTime deletedAt;
