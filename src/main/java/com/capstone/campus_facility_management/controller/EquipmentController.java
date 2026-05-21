@@ -214,4 +214,56 @@ public class EquipmentController {
         return ResponseEntity.ok(
                 ApiResponse.ok(equipmentService.printLabels(request), "Labels data retrieved successfully."));
     }
+
+    // ── E1: GET /api/v1/equipments/export ─────────────────────
+    /**
+     * Export toàn bộ danh sách thiết bị ra CSV (server-side).
+     * Áp dụng cùng bộ filter như GET /equipments, nhưng không phân trang.
+     * Trả file CSV với BOM UTF-8 để Excel mở đúng tiếng Việt.
+     * Yêu cầu role ADMIN.
+     */
+    @GetMapping("/export")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<byte[]> exportEquipmentsCsv(
+            @RequestParam(required = false) UUID categoryId,
+            @RequestParam(required = false) UUID brandId,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) ManagementType managementType) {
+
+        byte[] csv = equipmentService.exportEquipmentsCsv(categoryId, brandId, keyword, managementType);
+        String filename = "thiet_bi_" + java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")) + ".csv";
+
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + filename + "\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .body(csv);
+    }
+
+    // ── E2: GET /api/v1/equipments/{id}/items/export ──────────
+    /**
+     * Export danh sách SKU của 1 thiết bị ra CSV (server-side).
+     * status (optional): lọc theo trạng thái SKU; null = xuất tất cả.
+     * Trả 404 nếu equipment không tồn tại.
+     * Yêu cầu role ADMIN.
+     */
+    @GetMapping("/{id}/items/export")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<byte[]> exportEquipmentSkusCsv(
+            @PathVariable UUID id,
+            @RequestParam(required = false) SkuStatus status) {
+
+        byte[] csv = equipmentService.exportEquipmentSkusCsv(id, status);
+        // Sanitize tên thiết bị để dùng trong filename (giữ lại chữ/số/gạch ngang/gạch dưới)
+        String equipmentName = equipmentService.getEquipmentById(id).getName()
+                .replaceAll("[^a-zA-Z0-9_\\-]", "_");
+        String filename = "sku_" + equipmentName + "_"
+                + java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")) + ".csv";
+
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + filename + "\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .body(csv);
+    }
 }
