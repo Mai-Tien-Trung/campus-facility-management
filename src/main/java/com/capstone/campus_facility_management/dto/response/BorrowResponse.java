@@ -48,6 +48,10 @@ public class BorrowResponse {
         private boolean confirmedByAdmin;
         private boolean disapprovedByAdmin;
         private String disapproveNote;
+        private boolean returnConfirmedByAdmin;
+        private String returnImageUrl;
+        private String returnNote;
+        private ItemCondition returnCondition;
         private List<BorrowAssignedSkuResponse> assignedSkus;
     }
 

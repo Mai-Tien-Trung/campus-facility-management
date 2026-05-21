@@ -5,6 +5,7 @@ import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.config.JwtAuthFilter;
 import com.capstone.campus_facility_management.dto.request.BorrowCreateRequest;
 import com.capstone.campus_facility_management.dto.request.BorrowUpdateRequest;
+import com.capstone.campus_facility_management.dto.request.ReturnEquipmentRequest;
 import com.capstone.campus_facility_management.dto.response.BorrowResponse;
 import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.service.IBorrowRequestService;
@@ -17,9 +18,13 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.util.Map;
 
 import java.util.UUID;
 
@@ -70,6 +75,31 @@ public class BorrowRequestController {
         return ResponseEntity.ok(ApiResponse.ok(result, "Borrow requests retrieved successfully."));
     }
 
+    // ── GET /api/v1/borrow-requests/history ──────────────────────────────────
+    // NOTE: must be declared BEFORE /{id} so Spring MVC does not attempt to
+    // bind the literal "history" as a UUID path variable.
+
+    /**
+     * Lấy lịch sử mượn của user đang đăng nhập.
+     * Trả các đơn ở trạng thái: APPROVED, BORROWED, RETURNING, RETURNED, REJECTED.
+     * Loại bỏ PENDING và CANCELLED.
+     *
+     * Query params (optional):
+     *   - page : int — trang bắt đầu từ 0 (default: 0)
+     *   - size : int — số item mỗi trang (default: 10)
+     */
+    @GetMapping("/history")
+    public ResponseEntity<ApiResponse<Page<BorrowResponse>>> getBorrowHistory(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
+            HttpServletRequest httpRequest) {
+
+        UUID requesterId = resolveRequesterId(httpRequest);
+        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        Page<BorrowResponse> result = borrowRequestService.getBorrowHistory(requesterId, pageable);
+        return ResponseEntity.ok(ApiResponse.ok(result, "Borrow history retrieved successfully."));
+    }
+
     // ── GET /api/v1/borrow-requests/{id} ─────────────────────────────────────
 
     /**
@@ -117,6 +147,31 @@ public class BorrowRequestController {
         UUID requesterId = resolveRequesterId(httpRequest);
         borrowRequestService.cancelBorrowRequest(id, requesterId);
         return ResponseEntity.ok(ApiResponse.ok(null, "Borrow request cancelled successfully."));
+    }
+
+    // ── POST /api/v1/borrow-requests/{id}/return ─────────────────────────────
+
+    /**
+     * User nộp đơn trả thiết bị kèm ảnh.
+     * Đơn phải đang ở trạng thái BORROWED.
+     * Trạng thái sẽ chuyển sang RETURNING sau khi nộp.
+     * Số lượng / SKU chưa được hoàn trả — chờ admin confirm.
+     *
+     * Request: multipart/form-data
+     *   - Part "request"         : JSON (ReturnEquipmentRequest), Content-Type: application/json
+     *   - Part "image_<detailId>": file ảnh tương ứng với từng dòng thiết bị
+     */
+    @PostMapping(value = "/{id}/return", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<BorrowResponse>> returnEquipment(
+            @PathVariable UUID id,
+            @RequestPart("request") @Valid ReturnEquipmentRequest request,
+            @RequestParam Map<String, MultipartFile> allFiles,
+            HttpServletRequest httpRequest) {
+
+        UUID requesterId = resolveRequesterId(httpRequest);
+        BorrowResponse result = borrowRequestService.returnEquipment(id, requesterId, request, allFiles);
+        return ResponseEntity.ok(ApiResponse.ok(result, "Return request submitted successfully."));
     }
 
     // ── Helper ────────────────────────────────────────────────────────────────

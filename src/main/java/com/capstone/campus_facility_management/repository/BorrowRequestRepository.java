@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.UUID;
 
 @Repository
@@ -18,7 +19,6 @@ public interface BorrowRequestRepository extends JpaRepository<BorrowRequest, UU
 
     /**
      * Lấy danh sách đơn mượn của một user, hỗ trợ filter theo status.
-     * Sắp xếp mặc định theo createdAt DESC (mới nhất trước).
      * :status = null → trả tất cả status.
      */
     @Query("""
@@ -30,6 +30,37 @@ public interface BorrowRequestRepository extends JpaRepository<BorrowRequest, UU
     Page<BorrowRequest> findByRequesterIdAndStatus(
             @Param("requesterId") UUID requesterId,
             @Param("status") BorrowStatus status,
+            Pageable pageable
+    );
+
+    /**
+     * Lấy lịch sử mượn của user theo danh sách trạng thái cho trước.
+     */
+    @Query("""
+            SELECT r FROM BorrowRequest r
+            WHERE r.requesterId = :requesterId
+              AND r.status IN :statuses
+            ORDER BY r.createdAt DESC
+            """)
+    Page<BorrowRequest> findHistoryByRequesterId(
+            @Param("requesterId") UUID requesterId,
+            @Param("statuses") List<BorrowStatus> statuses,
+            Pageable pageable
+    );
+
+    /**
+     * Admin — lấy tất cả đơn mượn, hỗ trợ filter theo status và danh sách requester.
+     * :status = null → tất cả status; :requesterIds = null → tất cả user.
+     */
+    @Query("""
+            SELECT r FROM BorrowRequest r
+            WHERE (:status IS NULL OR r.status = :status)
+              AND (:requesterIds IS NULL OR r.requesterId IN :requesterIds)
+            ORDER BY r.createdAt DESC
+            """)
+    Page<BorrowRequest> findAllForAdmin(
+            @Param("status") BorrowStatus status,
+            @Param("requesterIds") List<UUID> requesterIds,
             Pageable pageable
     );
 }

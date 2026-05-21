@@ -4,10 +4,14 @@ import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.dto.request.BorrowCreateRequest;
 import com.capstone.campus_facility_management.dto.request.BorrowDisapproveDetailRequest;
 import com.capstone.campus_facility_management.dto.request.BorrowUpdateRequest;
+import com.capstone.campus_facility_management.dto.request.ConfirmReturnDetailRequest;
+import com.capstone.campus_facility_management.dto.request.ReturnEquipmentRequest;
 import com.capstone.campus_facility_management.dto.response.BorrowResponse;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.util.Map;
 import java.util.UUID;
 
 public interface IBorrowRequestService {
@@ -96,6 +100,41 @@ public interface IBorrowRequestService {
      * @return BorrowResponse cập nhật
      */
     BorrowResponse confirmBorrowDetail(UUID requestId, UUID detailId);
+
+    /**
+     * User nộp đơn trả thiết bị.
+     * Điều kiện: đơn đang ở trạng thái BORROWED.
+     * Kết quả: trạng thái chuyển sang RETURNING; ảnh + tình trạng được lưu vào từng dòng.
+     * Số lượng / SKU chưa được hoàn trả — chờ admin confirm.
+     *
+     * @param requestId  UUID của đơn mượn
+     * @param requesterId UUID người dùng đang đăng nhập (trích từ JWT)
+     * @param request    payload JSON chứa thông tin từng dòng thiết bị
+     * @param imageFiles Map các file ảnh, key = "image_<detailId>"
+     * @return BorrowResponse cập nhật với trạng thái RETURNING
+     */
+    BorrowResponse returnEquipment(UUID requestId, UUID requesterId,
+                                   ReturnEquipmentRequest request,
+                                   Map<String, MultipartFile> imageFiles);
+
+    /**
+     * Admin — xác nhận trả từng dòng thiết bị sau khi kiểm tra tình trạng.
+     *
+     * <ul>
+     *   <li>Đơn phải ở trạng thái RETURNING.</li>
+     *   <li>Admin có thể ghi đè tình trạng user báo cáo (finalCondition / skuConditions).</li>
+     *   <li>Giải phóng inventory của dòng vừa xác nhận:
+     *       BY_SERIAL → SKU chuyển sang AVAILABLE / DAMAGED / LOST tuỳ condition;
+     *       BY_QUANTITY → cộng lại available_quantity.</li>
+     *   <li>Khi TẤT CẢ các dòng confirmed đều đã returnConfirmedByAdmin → đơn → RETURNED.</li>
+     * </ul>
+     *
+     * @param requestId UUID của đơn mượn
+     * @param detailId  UUID của dòng thiết bị
+     * @param request   thông tin xác nhận (optional override condition + note)
+     * @return BorrowResponse cập nhật
+     */
+    BorrowResponse confirmReturnDetail(UUID requestId, UUID detailId, ConfirmReturnDetailRequest request);
 
     /**
      * Admin — từ chối một dòng thiết bị trong đơn mượn.

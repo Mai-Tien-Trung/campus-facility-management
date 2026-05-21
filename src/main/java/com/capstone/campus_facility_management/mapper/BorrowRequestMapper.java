@@ -50,6 +50,10 @@ public class BorrowRequestMapper {
                 .confirmedByAdmin(detail.isConfirmedByAdmin())
                 .disapprovedByAdmin(detail.isDisapprovedByAdmin())
                 .disapproveNote(detail.getDisapproveNote())
+                .returnConfirmedByAdmin(detail.isReturnConfirmedByAdmin())
+                .returnImageUrl(detail.getReturnImageUrl())
+                .returnNote(detail.getReturnNote())
+                .returnCondition(detail.getReturnCondition())
                 .assignedSkus(skuRows)
                 .build();
     }

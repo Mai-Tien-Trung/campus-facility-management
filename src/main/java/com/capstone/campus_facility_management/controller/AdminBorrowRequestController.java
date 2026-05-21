@@ -3,6 +3,7 @@ package com.capstone.campus_facility_management.controller;
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.dto.request.BorrowDisapproveDetailRequest;
+import com.capstone.campus_facility_management.dto.request.ConfirmReturnDetailRequest;
 import com.capstone.campus_facility_management.dto.response.BorrowResponse;
 import com.capstone.campus_facility_management.service.IBorrowRequestService;
 import jakarta.validation.Valid;
@@ -60,6 +61,31 @@ public class AdminBorrowRequestController {
 
         BorrowResponse result = borrowRequestService.confirmBorrowDetail(requestId, detailId);
         return ResponseEntity.ok(ApiResponse.ok(result, "Equipment line confirmed successfully."));
+    }
+
+    /**
+     * Xác nhận trả từng dòng thiết bị sau khi admin kiểm tra tình trạng (admin only).
+     *
+     * <ul>
+     *   <li>Đơn phải ở trạng thái RETURNING.</li>
+     *   <li>Admin có thể ghi đè tình trạng user báo cáo qua {@code finalCondition} (BY_QUANTITY)
+     *       hoặc {@code skuConditions} (BY_SERIAL).</li>
+     *   <li>Inventory được giải phóng ngay sau khi admin xác nhận.</li>
+     *   <li>Khi tất cả dòng confirmed đã được return-confirm → đơn chuyển sang RETURNED.</li>
+     * </ul>
+     *
+     * @param requestId UUID của đơn mượn
+     * @param detailId  UUID của dòng thiết bị
+     */
+    @PatchMapping("/{requestId}/items/{detailId}/confirm-return")
+    public ResponseEntity<ApiResponse<BorrowResponse>> confirmReturnDetail(
+            @PathVariable UUID requestId,
+            @PathVariable UUID detailId,
+            @Valid @RequestBody(required = false) ConfirmReturnDetailRequest request) {
+
+        ConfirmReturnDetailRequest payload = request != null ? request : new ConfirmReturnDetailRequest();
+        BorrowResponse result = borrowRequestService.confirmReturnDetail(requestId, detailId, payload);
+        return ResponseEntity.ok(ApiResponse.ok(result, "Equipment return confirmed successfully."));
     }
 
     /**
