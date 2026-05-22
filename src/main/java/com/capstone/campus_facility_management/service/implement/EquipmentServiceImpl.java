@@ -541,4 +541,113 @@ public class EquipmentServiceImpl implements EquipmentService {
             return null;
         }
     }
+
+    // ─────────────────────────────────────────────────────────
+    // E1 — EXPORT EQUIPMENT LIST CSV
+    // ─────────────────────────────────────────────────────────
+    @Override
+    @Transactional(readOnly = true)
+    public byte[] exportEquipmentsCsv(UUID categoryId, UUID brandId, String keyword, ManagementType managementType) {
+        // Reuse spec đã có trong getAllEquipments
+        Specification<Equipment> spec = (root, query, cb) -> {
+            List<jakarta.persistence.criteria.Predicate> predicates = new ArrayList<>();
+            if (categoryId != null)     predicates.add(cb.equal(root.get("category").get("id"), categoryId));
+            if (brandId != null)        predicates.add(cb.equal(root.get("brand").get("id"), brandId));
+            if (keyword != null && !keyword.isBlank())
+                predicates.add(cb.like(cb.lower(root.get("name")), "%" + keyword.toLowerCase() + "%"));
+            if (managementType != null) predicates.add(cb.equal(root.get("managementType"), managementType));
+            return cb.and(predicates.toArray(new jakarta.persistence.criteria.Predicate[0]));
+        };
+
+        List<Equipment> equipments = equipmentRepository.findAll(spec);
+
+        java.time.format.DateTimeFormatter dtf = java.time.format.DateTimeFormatter
+                .ofPattern("dd/MM/yyyy HH:mm")
+                .withZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+        java.time.format.DateTimeFormatter df = java.time.format.DateTimeFormatter
+                .ofPattern("dd/MM/yyyy")
+                .withZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+
+        StringBuilder sb = new StringBuilder("\uFEFF"); // BOM UTF-8 cho Excel
+        sb.append("Tên thiết bị,Danh mục,Thương hiệu,Loại quản lý,")
+          .append("Tổng,Sẵn sàng,Đang mượn,Bảo trì,Hư hỏng,Mất,")
+          .append("Ngày kiểm kê gần nhất,Ngày tạo\n");
+
+        for (Equipment eq : equipments) {
+            UUID eqId = eq.getId();
+            long borrowed    = skuRepository.countSkuByEquipmentIdAndStatus(eqId, SkuStatus.BORROWED);
+            long maintenance = skuRepository.countSkuByEquipmentIdAndStatus(eqId, SkuStatus.MAINTENANCE);
+            long damaged     = skuRepository.countSkuByEquipmentIdAndStatus(eqId, SkuStatus.DAMAGED);
+            long lost        = skuRepository.countSkuByEquipmentIdAndStatus(eqId, SkuStatus.LOST);
+
+            java.time.OffsetDateTime lastAuditedAt = auditRepository
+                    .findLastAuditedAtByEquipmentId(eqId).orElse(null);
+
+            sb.append(String.format("\"%s\",%s,%s,%s,%d,%d,%d,%d,%d,%d,%s,%s\n",
+                    eq.getName().replace("\"", "\"\""),
+                    eq.getCategory() != null ? csvEscape(eq.getCategory().getName()) : "",
+                    eq.getBrand()    != null ? csvEscape(eq.getBrand().getName())    : "",
+                    eq.getManagementType(),
+                    eq.getTotalQuantity(),
+                    eq.getAvailableQuantity(),
+                    borrowed,
+                    maintenance,
+                    damaged,
+                    lost,
+                    lastAuditedAt != null ? df.format(lastAuditedAt) : "—",
+                    dtf.format(eq.getCreatedAt())
+            ));
+        }
+
+        log.info("Exported equipment CSV: {} records", equipments.size());
+        return sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // E2 — EXPORT SKU LIST CSV
+    // ─────────────────────────────────────────────────────────
+    @Override
+    @Transactional(readOnly = true)
+    public byte[] exportEquipmentSkusCsv(UUID equipmentId, SkuStatus status) {
+        Equipment equipment = findOrThrow(equipmentId);
+
+        List<EquipmentSku> skus = skuRepository.findByEquipmentIdAndStatus(equipmentId, status);
+
+        java.time.format.DateTimeFormatter dtf = java.time.format.DateTimeFormatter
+                .ofPattern("dd/MM/yyyy HH:mm")
+                .withZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+
+        StringBuilder sb = new StringBuilder("\uFEFF");
+        sb.append("Mã SKU,Trạng thái,Ghi chú,Tên thiết bị,Cập nhật lần cuối,Người cập nhật\n");
+
+        for (EquipmentSku sku : skus) {
+            String updatedByName = "";
+            if (sku.getUpdatedBy() != null) {
+                updatedByName = userRepository.findById(sku.getUpdatedBy())
+                        .map(User::getFullName)
+                        .orElse("");
+            }
+
+            sb.append(String.format("%s,%s,\"%s\",\"%s\",%s,%s\n",
+                    sku.getSkuCode(),
+                    sku.getStatus(),
+                    sku.getNotes() != null ? sku.getNotes().replace("\"", "\"\"") : "",
+                    equipment.getName().replace("\"", "\"\""),
+                    dtf.format(sku.getUpdatedAt()),
+                    updatedByName
+            ));
+        }
+
+        log.info("Exported SKU CSV for equipment [{}]: {} records", equipment.getName(), skus.size());
+        return sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Escape giá trị CSV: wrap trong dấu ngoặc kép, escape ngoặc kép bên trong.
+     * Dùng cho các field text có thể chứa dấu phẩy hoặc ngoặc kép.
+     */
+    private String csvEscape(String value) {
+        if (value == null) return "";
+        return value.replace("\"", "\"\"");
+    }
 }

@@ -188,4 +188,20 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
             WHERE e.deletedAt IS NULL
             """)
     long sumTotalQuantity();
+
+    /**
+     * Export E1: đếm SKU theo status cho 1 equipment — dùng để build CSV columns
+     * (borrowedQuantity, maintenanceQuantity, damagedQuantity, lostQuantity).
+     */
+    @Query("""
+            SELECT COUNT(s) FROM EquipmentSku s
+            JOIN s.equipment e
+            WHERE e.id = :equipmentId
+              AND e.deletedAt IS NULL
+              AND s.status = :status
+            """)
+    long countSkuByEquipmentIdAndStatus(
+            @Param("equipmentId") UUID equipmentId,
+            @Param("status") SkuStatus status
+    );
 }

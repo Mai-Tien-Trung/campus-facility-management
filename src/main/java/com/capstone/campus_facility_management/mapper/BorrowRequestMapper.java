@@ -47,6 +47,13 @@ public class BorrowRequestMapper {
                 .equipmentId(detail.getEquipment() != null ? detail.getEquipment().getId() : null)
                 .equipmentName(detail.getEquipment() != null ? detail.getEquipment().getName() : null)
                 .requestedQuantity(detail.getRequestedQuantity())
+                .confirmedByAdmin(detail.isConfirmedByAdmin())
+                .disapprovedByAdmin(detail.isDisapprovedByAdmin())
+                .disapproveNote(detail.getDisapproveNote())
+                .returnConfirmedByAdmin(detail.isReturnConfirmedByAdmin())
+                .returnImageUrl(detail.getReturnImageUrl())
+                .returnNote(detail.getReturnNote())
+                .returnCondition(detail.getReturnCondition())
                 .assignedSkus(skuRows)
                 .build();
     }

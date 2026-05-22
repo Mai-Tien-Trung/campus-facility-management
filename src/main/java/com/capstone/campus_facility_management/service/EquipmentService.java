@@ -99,4 +99,18 @@ public interface EquipmentService {
      * Query theo list skuIds, trả về danh sách SKU tương ứng.
      */
     List<EquipmentSkuResponse> printLabels(PrintLabelsRequest request);
+
+    /**
+     * E1 — Export toàn bộ danh sách thiết bị ra CSV (server-side).
+     * Áp dụng cùng bộ filter như GET /equipments nhưng không phân trang.
+     * File CSV có BOM UTF-8 để Excel mở đúng tiếng Việt.
+     */
+    byte[] exportEquipmentsCsv(UUID categoryId, UUID brandId, String keyword, ManagementType managementType);
+
+    /**
+     * E2 — Export danh sách SKU của 1 thiết bị ra CSV (server-side).
+     * status = null → export tất cả trạng thái.
+     * Throw ResourceNotFoundException nếu equipment không tồn tại.
+     */
+    byte[] exportEquipmentSkusCsv(UUID equipmentId, SkuStatus status);
 }

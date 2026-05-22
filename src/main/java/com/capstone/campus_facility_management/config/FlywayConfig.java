@@ -23,7 +23,7 @@ public class FlywayConfig {
         return Flyway.configure()
                 .dataSource(dataSource)
                 .locations("classpath:db/migration")
-                .baselineOnMigrate(false)
+                .baselineOnMigrate(true)
                 .outOfOrder(false)
                 .validateOnMigrate(false)   // Dev only: bỏ qua checksum mismatch
                 .load();
