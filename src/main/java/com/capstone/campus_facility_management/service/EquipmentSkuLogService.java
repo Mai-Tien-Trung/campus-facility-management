@@ -47,4 +47,14 @@ public interface EquipmentSkuLogService {
      * @throws ResourceNotFoundException nếu thiết bị không tồn tại
      */
     List<SkuLogResponse> getLogsByEquipment(UUID equipmentId);
+
+    /**
+     * E3 — Export toàn bộ lịch sử trạng thái SKU của 1 thiết bị ra CSV.
+     */
+    byte[] exportEquipmentSkuLogsCsv(UUID equipmentId);
+
+    /**
+     * E4 — Export lịch sử trạng thái của 1 SKU cụ thể ra CSV.
+     */
+    byte[] exportSkuLogsCsv(UUID skuId);
 }

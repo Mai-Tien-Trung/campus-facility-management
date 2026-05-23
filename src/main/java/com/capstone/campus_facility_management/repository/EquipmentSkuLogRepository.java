@@ -23,4 +23,14 @@ public interface EquipmentSkuLogRepository extends JpaRepository<EquipmentSkuLog
      */
     @Query("SELECT l FROM EquipmentSkuLog l WHERE l.sku.equipment.id = :equipmentId ORDER BY l.createdAt DESC")
     List<EquipmentSkuLog> findByEquipmentId(@Param("equipmentId") UUID equipmentId);
+
+    /**
+     * Lấy ngày nhập kho gần nhất của thiết bị (dựa vào log STOCK_IMPORT).
+     */
+    @Query("""
+            SELECT MAX(l.createdAt) FROM EquipmentSkuLog l
+            WHERE l.sku.equipment.id = :equipmentId
+              AND l.source = com.capstone.campus_facility_management.common.enums.SkuLogSource.STOCK_IMPORT
+            """)
+    java.util.Optional<java.time.OffsetDateTime> findLatestImportDateByEquipmentId(@Param("equipmentId") UUID equipmentId);
 }

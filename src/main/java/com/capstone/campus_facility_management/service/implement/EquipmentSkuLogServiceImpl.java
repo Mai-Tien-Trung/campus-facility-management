@@ -172,4 +172,93 @@ public class EquipmentSkuLogServiceImpl implements EquipmentSkuLogService {
             return null;
         }
     }
+
+    @Override
+    @Transactional(readOnly = true)
+    public byte[] exportEquipmentSkuLogsCsv(UUID equipmentId) {
+        // Validate equipment exists
+        var equipment = equipmentRepository.findById(equipmentId)
+                .filter(e -> e.getDeletedAt() == null)
+                .orElseThrow(() -> new ResourceNotFoundException("Equipment not found: " + equipmentId));
+
+        List<EquipmentSkuLog> logs = skuLogRepository.findByEquipmentId(equipmentId);
+
+        java.time.format.DateTimeFormatter dtf = java.time.format.DateTimeFormatter
+                .ofPattern("dd/MM/yyyy HH:mm")
+                .withZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+
+        StringBuilder sb = new StringBuilder("\uFEFF");
+        sb.append("Mã SKU,Trạng thái trước,Trạng thái sau,Nguồn thay đổi,Người thực hiện,Người mượn,Thời gian,Ghi chú\n");
+
+        for (EquipmentSkuLog logEntry : logs) {
+            String changedByName = "";
+            if (logEntry.getChangedBy() != null) {
+                changedByName = userRepository.findById(logEntry.getChangedBy())
+                        .map(User::getFullName)
+                        .orElse("");
+            }
+
+            String borrowerName = "";
+            if (BORROW_SOURCES.contains(logEntry.getSource())) {
+                borrowerName = resolveBorrowerName(logEntry.getSku().getId());
+            }
+
+            sb.append(String.format("%s,%s,%s,%s,\"%s\",\"%s\",%s,\"%s\"\n",
+                    logEntry.getSku().getSkuCode(),
+                    logEntry.getFromStatus() != null ? logEntry.getFromStatus() : "—",
+                    logEntry.getToStatus(),
+                    logEntry.getSource(),
+                    changedByName.replace("\"", "\"\""),
+                    borrowerName != null ? borrowerName.replace("\"", "\"\"") : "",
+                    dtf.format(logEntry.getCreatedAt()),
+                    logEntry.getNotes() != null ? logEntry.getNotes().replace("\"", "\"\"") : ""
+            ));
+        }
+
+        return sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public byte[] exportSkuLogsCsv(UUID skuId) {
+        // Validate SKU exists
+        var sku = skuRepository.findByIdWithActiveEquipment(skuId)
+                .orElseThrow(() -> new ResourceNotFoundException("SKU not found: " + skuId));
+
+        List<EquipmentSkuLog> logs = skuLogRepository.findBySkuId(skuId);
+
+        java.time.format.DateTimeFormatter dtf = java.time.format.DateTimeFormatter
+                .ofPattern("dd/MM/yyyy HH:mm")
+                .withZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+
+        StringBuilder sb = new StringBuilder("\uFEFF");
+        sb.append("Mã SKU,Trạng thái trước,Trạng thái sau,Nguồn thay đổi,Người thực hiện,Người mượn,Thời gian,Ghi chú\n");
+
+        for (EquipmentSkuLog logEntry : logs) {
+            String changedByName = "";
+            if (logEntry.getChangedBy() != null) {
+                changedByName = userRepository.findById(logEntry.getChangedBy())
+                        .map(User::getFullName)
+                        .orElse("");
+            }
+
+            String borrowerName = "";
+            if (BORROW_SOURCES.contains(logEntry.getSource())) {
+                borrowerName = resolveBorrowerName(logEntry.getSku().getId());
+            }
+
+            sb.append(String.format("%s,%s,%s,%s,\"%s\",\"%s\",%s,\"%s\"\n",
+                    sku.getSkuCode(),
+                    logEntry.getFromStatus() != null ? logEntry.getFromStatus() : "—",
+                    logEntry.getToStatus(),
+                    logEntry.getSource(),
+                    changedByName.replace("\"", "\"\""),
+                    borrowerName != null ? borrowerName.replace("\"", "\"\"") : "",
+                    dtf.format(logEntry.getCreatedAt()),
+                    logEntry.getNotes() != null ? logEntry.getNotes().replace("\"", "\"\"") : ""
+            ));
+        }
+
+        return sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
 }

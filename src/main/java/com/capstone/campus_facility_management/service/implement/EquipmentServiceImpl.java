@@ -25,6 +25,7 @@ import com.capstone.campus_facility_management.repository.EquipmentCategoryRepos
 import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
+import com.capstone.campus_facility_management.repository.EquipmentSkuLogRepository;
 import com.capstone.campus_facility_management.service.CloudinaryService;
 import com.capstone.campus_facility_management.service.EquipmentService;
 import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
@@ -59,6 +60,7 @@ public class EquipmentServiceImpl implements EquipmentService {
     private final CloudinaryService cloudinaryService;
     private final EquipmentSkuLogService skuLogService;
     private final UserRepository userRepository;
+    private final EquipmentSkuLogRepository skuLogRepository;
 
     // ─────────────────────────────────────────────────────────
     // API #11 — GET ALL (filter + page + sort)
@@ -571,7 +573,7 @@ public class EquipmentServiceImpl implements EquipmentService {
         StringBuilder sb = new StringBuilder("\uFEFF"); // BOM UTF-8 cho Excel
         sb.append("Tên thiết bị,Danh mục,Thương hiệu,Loại quản lý,")
           .append("Tổng,Sẵn sàng,Đang mượn,Bảo trì,Hư hỏng,Mất,")
-          .append("Ngày kiểm kê gần nhất,Ngày tạo\n");
+          .append("Ngày nhập kho gần nhất,Ngày kiểm kê gần nhất,Ngày tạo\n");
 
         for (Equipment eq : equipments) {
             UUID eqId = eq.getId();
@@ -582,8 +584,10 @@ public class EquipmentServiceImpl implements EquipmentService {
 
             java.time.OffsetDateTime lastAuditedAt = auditRepository
                     .findLastAuditedAtByEquipmentId(eqId).orElse(null);
+            java.time.OffsetDateTime lastImportedAt = skuLogRepository
+                    .findLatestImportDateByEquipmentId(eqId).orElse(null);
 
-            sb.append(String.format("\"%s\",%s,%s,%s,%d,%d,%d,%d,%d,%d,%s,%s\n",
+            sb.append(String.format("\"%s\",%s,%s,%s,%d,%d,%d,%d,%d,%d,%s,%s,%s\n",
                     eq.getName().replace("\"", "\"\""),
                     eq.getCategory() != null ? csvEscape(eq.getCategory().getName()) : "",
                     eq.getBrand()    != null ? csvEscape(eq.getBrand().getName())    : "",
@@ -594,6 +598,7 @@ public class EquipmentServiceImpl implements EquipmentService {
                     maintenance,
                     damaged,
                     lost,
+                    lastImportedAt != null ? df.format(lastImportedAt) : "—",
                     lastAuditedAt != null ? df.format(lastAuditedAt) : "—",
                     dtf.format(eq.getCreatedAt())
             ));

@@ -3,6 +3,8 @@ package com.capstone.campus_facility_management.controller;
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.dto.response.SkuLogResponse;
 import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
+import com.capstone.campus_facility_management.repository.EquipmentRepository;
+import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -17,6 +19,8 @@ import java.util.UUID;
 public class EquipmentSkuLogController {
 
     private final EquipmentSkuLogService skuLogService;
+    private final EquipmentRepository    equipmentRepository;
+    private final EquipmentSkuRepository   skuRepository;
 
     // ── API #25: GET /api/v1/equipments/items/{itemId}/logs ───────────────
     /**
@@ -52,5 +56,55 @@ public class EquipmentSkuLogController {
         List<SkuLogResponse> logs = skuLogService.getLogsByEquipment(id);
         return ResponseEntity.ok(
                 ApiResponse.ok(logs, "Equipment SKU history retrieved successfully."));
+    }
+
+    // ── E3: GET /api/v1/equipments/{id}/items/logs/export ─────────────────────
+    /**
+     * Export toàn bộ lịch sử trạng thái SKU của 1 thiết bị ra CSV.
+     * Trả 404 nếu equipment không tồn tại.
+     * Yêu cầu role ADMIN.
+     */
+    @GetMapping("/{id}/items/logs/export")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<byte[]> exportEquipmentSkuLogsCsv(
+            @PathVariable UUID id) {
+
+        byte[] csv = skuLogService.exportEquipmentSkuLogsCsv(id);
+        String equipmentName = equipmentRepository.findById(id)
+                .map(e -> e.getName().replaceAll("[^a-zA-Z0-9_\\-]", "_"))
+                .orElse("equipment");
+        String filename = "logs_" + equipmentName + "_"
+                + java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")) + ".csv";
+
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + filename + "\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .body(csv);
+    }
+
+    // ── E4: GET /api/v1/equipments/items/{itemId}/logs/export ─────────────────
+    /**
+     * Export lịch sử trạng thái của 1 SKU cụ thể ra CSV.
+     * Trả 404 nếu SKU không tồn tại.
+     * Yêu cầu role ADMIN.
+     */
+    @GetMapping("/items/{itemId}/logs/export")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<byte[]> exportSkuLogsCsv(
+            @PathVariable UUID itemId) {
+
+        byte[] csv = skuLogService.exportSkuLogsCsv(itemId);
+        String skuCode = skuRepository.findById(itemId)
+                .map(s -> s.getSkuCode().replaceAll("[^a-zA-Z0-9_\\-]", "_"))
+                .orElse("sku");
+        String filename = "logs_" + skuCode + "_"
+                + java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")) + ".csv";
+
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + filename + "\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .body(csv);
     }
 }
