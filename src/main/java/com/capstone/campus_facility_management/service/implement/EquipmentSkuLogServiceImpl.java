@@ -5,6 +5,7 @@ import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import com.capstone.campus_facility_management.dto.response.SkuLogResponse;
 import com.capstone.campus_facility_management.entity.EquipmentSku;
 import com.capstone.campus_facility_management.entity.EquipmentSkuLog;
+import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.BorrowDetailSkuRepository;
 import com.capstone.campus_facility_management.repository.EquipmentRepository;
