@@ -101,6 +101,13 @@ public interface EquipmentService {
     List<EquipmentSkuResponse> printLabels(PrintLabelsRequest request);
 
     /**
+     * QR Scanner — Tra cứu SKU theo skuCode.
+     * Dùng cho web-based QR scanner: FE quét mã → gọi API này để lấy thông tin SKU.
+     * Throw ResourceNotFoundException (404) nếu không tìm thấy hoặc equipment đã bị xóa.
+     */
+    EquipmentSkuResponse lookupBySkuCode(String skuCode);
+
+    /**
      * E1 — Export toàn bộ danh sách thiết bị ra CSV (server-side).
      * Áp dụng cùng bộ filter như GET /equipments nhưng không phân trang.
      * File CSV có BOM UTF-8 để Excel mở đúng tiếng Việt.

@@ -201,7 +201,23 @@ public class EquipmentController {
                 ApiResponse.ok(equipmentService.updateSkuStatus(itemId, request), "SKU status updated successfully."));
     }
 
+    // ── QR Scanner: GET /api/v1/equipments/items/lookup?code= ────
+    /**
+     * Tra cứu SKU theo skuCode — dùng cho web-based QR scanner.
+     * FE quét mã QR trên nhãn thiết bị → gọi API này để hiển thị thông tin SKU.
+     * Trả 404 nếu skuCode không tồn tại hoặc equipment đã bị soft delete.
+     * Yêu cầu role ADMIN.
+     */
+    @GetMapping("/items/lookup")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<EquipmentSkuResponse>> lookupBySkuCode(
+            @RequestParam String code) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(equipmentService.lookupBySkuCode(code), "SKU found successfully."));
+    }
+
     // ── API #21: POST /api/v1/equipments/items/print-labels ──────
+
     /**
      * Xuất danh sách SKU để in nhãn.
      * Trả về 404 nếu bất kỳ skuId nào không tồn tại.

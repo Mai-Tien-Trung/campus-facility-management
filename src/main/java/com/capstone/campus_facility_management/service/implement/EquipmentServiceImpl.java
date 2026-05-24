@@ -529,6 +529,25 @@ public class EquipmentServiceImpl implements EquipmentService {
                 .toList();
     }
 
+    // ─────────────────────────────────────────────────────────
+    // QR Scanner — GET /equipments/items/lookup?code=
+    // ─────────────────────────────────────────────────────────
+    @Override
+    @Transactional(readOnly = true)
+    public EquipmentSkuResponse lookupBySkuCode(String skuCode) {
+        EquipmentSku sku = skuRepository.findBySkuCode(skuCode)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "SKU not found: " + skuCode));
+
+        // Guard: equipment cha đã bị soft delete → 404
+        if (sku.getEquipment().getDeletedAt() != null) {
+            throw new ResourceNotFoundException(
+                    "SKU not found: " + skuCode);
+        }
+
+        return toSkuResponse(sku);
+    }
+
     /**
      * Lấy UUID của Admin đang đăng nhập từ SecurityContext.
      */
