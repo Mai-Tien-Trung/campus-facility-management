@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 
 @Service
 @RequiredArgsConstructor
@@ -92,5 +93,24 @@ public class VenueBookingServiceImpl implements VenueBookingService {
                 .checkInStatus(saved.getCheckInStatus())
                 .createdAt(saved.getCreatedAt())
                 .build();
+    }
+
+    @Override
+    public List<VenueBookingResponse> getActiveBookings() {
+        Instant now = Instant.now();
+
+        return venueBookingRepository.findActiveBookings(now).stream()
+                .map(saved -> VenueBookingResponse.builder()
+                        .id(saved.getId())
+                        .venueId(saved.getVenue().getId())
+                        .venueName(saved.getVenue().getName())
+                        .email(saved.getUser().getEmail())
+                        .startTime(saved.getStartTime())
+                        .endTime(saved.getEndTime())
+                        .status(saved.getStatus())
+                        .checkInStatus(saved.getCheckInStatus())
+                        .createdAt(saved.getCreatedAt())
+                        .build())
+                .toList();
     }
 }
