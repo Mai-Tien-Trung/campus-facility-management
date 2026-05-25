@@ -1,11 +1,12 @@
 package com.capstone.campus_facility_management.entity;
 
 import jakarta.persistence.*;
-import jakarta.validation.constraints.Size;
 import lombok.*;
 import org.hibernate.annotations.ColumnDefault;
-
 import java.time.Instant;
+
+import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
+import com.capstone.campus_facility_management.common.enums.VenueCheckInStatus;
 
 @Getter
 @Setter
@@ -35,15 +36,15 @@ public class VenueBooking {
     @Column(name = "end_time")
     private Instant endTime;
 
-    @Size(max = 50)
+    @Enumerated(EnumType.STRING)
     @Column(name = "status", length = 50)
-    private String status;
+    private VenueBookingStatus status;
 
     @ColumnDefault("CURRENT_TIMESTAMP")
     @Column(name = "created_at")
     private Instant createdAt;
 
-    @Size(max = 50)
+    @Enumerated(EnumType.STRING)
     @Column(name = "check_in_status", length = 50)
-    private String checkInStatus;
+    private VenueCheckInStatus checkInStatus;
 }

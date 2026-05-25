@@ -1,0 +1,96 @@
+package com.capstone.campus_facility_management.service.implement;
+
+import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
+import com.capstone.campus_facility_management.common.enums.VenueCheckInStatus;
+import com.capstone.campus_facility_management.common.enums.VenueStatus;
+import com.capstone.campus_facility_management.dto.request.VenueBookingCreateRequest;
+import com.capstone.campus_facility_management.dto.response.VenueBookingResponse;
+import com.capstone.campus_facility_management.entity.User;
+import com.capstone.campus_facility_management.entity.Venue;
+import com.capstone.campus_facility_management.entity.VenueBooking;
+import com.capstone.campus_facility_management.exception.BadRequestException;
+import com.capstone.campus_facility_management.exception.ConflictException;
+import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
+import com.capstone.campus_facility_management.repository.UserRepository;
+import com.capstone.campus_facility_management.repository.VenueBookingRepository;
+import com.capstone.campus_facility_management.repository.VenueRepository;
+import com.capstone.campus_facility_management.service.VenueBookingService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+
+@Service
+@RequiredArgsConstructor
+public class VenueBookingServiceImpl implements VenueBookingService {
+
+    private final VenueBookingRepository venueBookingRepository;
+    private final VenueRepository venueRepository;
+    private final UserRepository userRepository;
+
+    @Override
+    @Transactional
+    public VenueBookingResponse createBooking(String email, VenueBookingCreateRequest request) {
+        if (request == null) {
+            throw new BadRequestException("Booking request is required");
+        }
+        if (request.getVenueId() == null) {
+            throw new BadRequestException("Venue id is required");
+        }
+        if (request.getStartTime() == null || request.getEndTime() == null) {
+            throw new BadRequestException("Start time and end time are required");
+        }
+
+        Instant now = Instant.now();
+        if (request.getStartTime().isBefore(now)) {
+            throw new BadRequestException("Booking start time cannot be in the past");
+        }
+        if (!request.getEndTime().isAfter(request.getStartTime())) {
+            throw new BadRequestException("End time must be after start time");
+        }
+
+        Venue venue = venueRepository.findById(request.getVenueId())
+                .orElseThrow(() -> new ResourceNotFoundException("Venue not found with id: " + request.getVenueId()));
+
+        if (venue.getStatus() != VenueStatus.ACTIVE) {
+            throw new BadRequestException("Venue is not available for booking");
+        }
+
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + email));
+
+        boolean hasConflict = venueBookingRepository.existsOverlappingBooking(
+                venue.getId(),
+                request.getStartTime(),
+                request.getEndTime()
+        );
+
+        if (hasConflict) {
+            throw new ConflictException("Venue is already booked for the selected time");
+        }
+
+        VenueBooking booking = VenueBooking.builder()
+                .venue(venue)
+                .user(user)
+                .startTime(request.getStartTime())
+                .endTime(request.getEndTime())
+                .status(VenueBookingStatus.CONFIRMED)
+                .checkInStatus(VenueCheckInStatus.NOT_CHECKED_IN)
+                .build();
+
+        VenueBooking saved = venueBookingRepository.save(booking);
+
+        return VenueBookingResponse.builder()
+                .id(saved.getId())
+                .venueId(saved.getVenue().getId())
+                .venueName(saved.getVenue().getName())
+                .email(saved.getUser().getEmail())
+                .startTime(saved.getStartTime())
+                .endTime(saved.getEndTime())
+                .status(saved.getStatus())
+                .checkInStatus(saved.getCheckInStatus())
+                .createdAt(saved.getCreatedAt())
+                .build();
+    }
+}
