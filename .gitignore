@@ -31,7 +31,7 @@ build/
 
 ### VS Code ###
 .vscode/
-.implementation-note.md
+!**/src/main/resources/application.properties
 ### Secrets ###
 .env
 !.env.example
