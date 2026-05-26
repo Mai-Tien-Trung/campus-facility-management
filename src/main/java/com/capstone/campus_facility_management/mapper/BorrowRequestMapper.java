@@ -1,6 +1,8 @@
 package com.capstone.campus_facility_management.mapper;
 
-import com.capstone.campus_facility_management.dto.response.BorrowResponse;
+import com.capstone.campus_facility_management.dto.response.borrow.BorrowAssignedSkuResponse;
+import com.capstone.campus_facility_management.dto.response.borrow.BorrowDetailResponse;
+import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
 import com.capstone.campus_facility_management.entity.BorrowDetailSku;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
@@ -16,7 +18,7 @@ public class BorrowRequestMapper {
         if (entity == null) {
             return null;
         }
-        List<BorrowResponse.BorrowDetailResponse> detailRows = entity.getDetails() == null
+        List<BorrowDetailResponse> detailRows = entity.getDetails() == null
                 ? List.of()
                 : entity.getDetails().stream().map(this::toDetailResponse).toList();
         return BorrowResponse.builder()
@@ -35,14 +37,14 @@ public class BorrowRequestMapper {
                 .build();
     }
 
-    public BorrowResponse.BorrowDetailResponse toDetailResponse(BorrowRequestDetail detail) {
+    public BorrowDetailResponse toDetailResponse(BorrowRequestDetail detail) {
         if (detail == null) {
             return null;
         }
-        List<BorrowResponse.BorrowAssignedSkuResponse> skuRows = detail.getAssignedSkus() == null
+        List<BorrowAssignedSkuResponse> skuRows = detail.getAssignedSkus() == null
                 ? List.of()
                 : detail.getAssignedSkus().stream().map(this::toAssignedSkuResponse).toList();
-        return BorrowResponse.BorrowDetailResponse.builder()
+        return BorrowDetailResponse.builder()
                 .id(detail.getId())
                 .equipmentId(detail.getEquipment() != null ? detail.getEquipment().getId() : null)
                 .equipmentName(detail.getEquipment() != null ? detail.getEquipment().getName() : null)
@@ -58,11 +60,11 @@ public class BorrowRequestMapper {
                 .build();
     }
 
-    public BorrowResponse.BorrowAssignedSkuResponse toAssignedSkuResponse(BorrowDetailSku detailSku) {
+    public BorrowAssignedSkuResponse toAssignedSkuResponse(BorrowDetailSku detailSku) {
         if (detailSku == null) {
             return null;
         }
-        return BorrowResponse.BorrowAssignedSkuResponse.builder()
+        return BorrowAssignedSkuResponse.builder()
                 .id(detailSku.getId())
                 .equipmentSkuId(detailSku.getEquipmentSku() != null ? detailSku.getEquipmentSku().getId() : null)
                 .skuCode(detailSku.getEquipmentSku() != null ? detailSku.getEquipmentSku().getSkuCode() : null)

@@ -2,10 +2,10 @@ package com.capstone.campus_facility_management.controller;
 
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
-import com.capstone.campus_facility_management.dto.request.BorrowDisapproveDetailRequest;
-import com.capstone.campus_facility_management.dto.request.ConfirmReturnDetailRequest;
-import com.capstone.campus_facility_management.dto.response.BorrowResponse;
-import com.capstone.campus_facility_management.service.IBorrowRequestService;
+import com.capstone.campus_facility_management.dto.request.borrow.BorrowDisapproveDetailRequest;
+import com.capstone.campus_facility_management.dto.request.returnEquipments.ConfirmReturnDetailRequest;
+import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
+import com.capstone.campus_facility_management.service.BorrowAdminService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -24,7 +24,7 @@ import java.util.UUID;
 @PreAuthorize("hasRole('ADMIN')")
 public class AdminBorrowRequestController {
 
-    private final IBorrowRequestService borrowRequestService;
+    private final BorrowAdminService borrowRequestService;
 
     /**
      * Lấy tất cả đơn mượn trong hệ thống (admin only).
