@@ -52,6 +52,16 @@ public class BorrowInventoryHelper {
     }
 
     /**
+     * Giải phóng inventory chỉ các dòng đã được admin duyệt.
+     * Dùng khi NOT_COLLECTED — tránh cộng lại tồn kho cho dòng đã disapproved (đã release khi APPROVED).
+     */
+    public void releaseConfirmedLinesInventory(BorrowRequest borrowRequest) {
+        borrowRequest.getDetails().stream()
+                .filter(BorrowRequestDetail::isConfirmedByAdmin)
+                .forEach(this::releaseDetailInventory);
+    }
+
+    /**
      * Giải phóng inventory của một dòng thiết bị duy nhất.
      * Dùng khi admin từ chối (disapprove) hoặc user cancel — chuyển tất cả SKU về AVAILABLE.
      */
@@ -93,6 +103,25 @@ public class BorrowInventoryHelper {
         } else {
             equipment.setAvailableQuantity(
                     equipment.getAvailableQuantity() + detail.getRequestedQuantity());
+        }
+    }
+
+    /**
+     * Chuyển trạng thái SKU từ RESERVED → BORROWED khi admin bàn giao.
+     * Chỉ xử lý các dòng đã được duyệt (confirmedByAdmin = true) và
+     * chỉ áp dụng cho thiết bị BY_SERIAL.
+     */
+    public void markSkusBorrowed(BorrowRequest borrowRequest) {
+        for (BorrowRequestDetail detail : borrowRequest.getDetails()) {
+            if (!detail.isConfirmedByAdmin()) continue;
+            Equipment equipment = detail.getEquipment();
+            if (equipment.getManagementType() != ManagementType.BY_SERIAL) continue;
+            for (BorrowDetailSku detailSku : detail.getAssignedSkus()) {
+                EquipmentSku sku = detailSku.getEquipmentSku();
+                if (sku != null && sku.getStatus() == SkuStatus.RESERVED) {
+                    sku.setStatus(SkuStatus.BORROWED);
+                }
+            }
         }
     }
 

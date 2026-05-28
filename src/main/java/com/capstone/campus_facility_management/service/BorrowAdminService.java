@@ -1,7 +1,9 @@
 package com.capstone.campus_facility_management.service;
 
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
+import com.capstone.campus_facility_management.controller.BorrowAdminRequestController;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowDisapproveDetailRequest;
+import com.capstone.campus_facility_management.dto.request.borrow.ConfirmHandoverRequest;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.ConfirmReturnDetailRequest;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
 import org.springframework.data.domain.Page;
@@ -11,7 +13,7 @@ import java.util.UUID;
 
 /**
  * Admin-facing borrow operations.
- * Used exclusively by {@link com.capstone.campus_facility_management.controller.AdminBorrowRequestController}.
+ * Used exclusively by {@link BorrowAdminRequestController}.
  */
 public interface BorrowAdminService {
 
@@ -23,6 +25,15 @@ public interface BorrowAdminService {
      * @param pageable phân trang
      */
     Page<BorrowResponse> getAllBorrowRequests(BorrowStatus status, String keyword, Pageable pageable);
+
+    /**
+     * Admin — lịch sử đơn mượn: NOT_COLLECTED, BORROWED, RETURNED.
+     *
+     * @param status   lọc một trạng thái trong nhóm trên; null = cả ba
+     * @param keyword  tìm theo tên / email requester (optional)
+     * @param pageable phân trang
+     */
+    Page<BorrowResponse> getBorrowHistory(BorrowStatus status, String keyword, Pageable pageable);
 
     /**
      * Admin — xác nhận một dòng thiết bị trong đơn mượn.
@@ -44,6 +55,26 @@ public interface BorrowAdminService {
      * @param request   ghi chú lý do từ chối
      */
     BorrowResponse disapproveBorrowDetail(UUID requestId, UUID detailId, BorrowDisapproveDetailRequest request);
+
+    /**
+     * Admin — xác nhận bàn giao (APPROVED → BORROWED hoặc NOT_COLLECTED).
+     *
+     * <ul>
+     *   <li>{@code collected = true} → BORROWED; BY_SERIAL: RESERVED → BORROWED.</li>
+     *   <li>{@code collected = false} → NOT_COLLECTED; giải phóng inventory các dòng đã duyệt.</li>
+     * </ul>
+     *
+     * @param requestId UUID của đơn mượn
+     * @param request   collected + optional adminNote
+     */
+    BorrowResponse confirmHandover(UUID requestId, ConfirmHandoverRequest request);
+
+    /**
+     * Tự động đánh dấu NOT_COLLECTED cho đơn APPROVED quá hạn nhận (expectedBorrowDate + 24h).
+     *
+     * @return số đơn đã cập nhật
+     */
+    int expireApprovedNotCollected();
 
     /**
      * Admin — xác nhận trả từng dòng thiết bị sau khi kiểm tra tình trạng.

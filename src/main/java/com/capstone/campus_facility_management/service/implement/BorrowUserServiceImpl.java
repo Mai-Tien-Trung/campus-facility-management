@@ -53,6 +53,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     private static final List<BorrowStatus> HISTORY_STATUSES = List.of(
             BorrowStatus.APPROVED,
             BorrowStatus.BORROWED,
+            BorrowStatus.NOT_COLLECTED,
             BorrowStatus.RETURNING,
             BorrowStatus.RETURNED,
             BorrowStatus.REJECTED
@@ -171,10 +172,9 @@ public class BorrowUserServiceImpl implements BorrowUserService {
             throw new ResourceNotFoundException("Borrow request not found: " + requestId);
         }
 
-        if (borrowRequest.getStatus() != BorrowStatus.BORROWED
-                && borrowRequest.getStatus() != BorrowStatus.APPROVED) {
+        if (borrowRequest.getStatus() != BorrowStatus.BORROWED) {
             throw new BadRequestException(
-                    "Chỉ có thể trả thiết bị khi đơn ở trạng thái APPROVED hoặc BORROWED. "
+                    "Chỉ có thể trả thiết bị khi đơn ở trạng thái BORROWED. "
                             + "Trạng thái hiện tại: " + borrowRequest.getStatus());
         }
 

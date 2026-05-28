@@ -162,3 +162,41 @@ List endpoints (`GET /my`, `/history`, admin list) still return full `BorrowResp
 - [ ] Phase 2: `BorrowSummaryResponse` for list endpoints
 - [ ] Decide fate of `BorrowCreateRequest.requesterId` (remove or validate against JWT)
 - [ ] Add mapper/service unit tests for `validateBorrowDates`, `processBorrowItems`, SKU condition helpers
+
+---
+
+## Borrow handover & NOT_COLLECTED (2026-05-28)
+
+### Status `NOT_COLLECTED`
+
+Lecturer did not pick up equipment after approval. Terminal for the borrow leg (no return flow).
+
+### Handover API (Option A)
+
+`PATCH /api/v1/admin/borrow-requests/{requestId}/handover` with body:
+
+```json
+{ "collected": true }
+{ "collected": false, "adminNote": "optional" }
+```
+
+- `collected: true` → `BORROWED` + `markSkusBorrowed()` (BY_SERIAL RESERVED → BORROWED)
+- `collected: false` → `NOT_COLLECTED` + `releaseConfirmedLinesInventory()` (only confirmed lines; disapproved lines were already released at APPROVED)
+
+### Auto expiry
+
+- Rule: `APPROVED` and `expectedBorrowDate + 24h < now`
+- `BorrowPickupExpiryScheduler` runs every 15 minutes, calls `BorrowAdminService.expireApprovedNotCollected()`
+- Sets `NOT_COLLECTED` + auto `adminNote`; same inventory release as manual not-collected
+
+### Migration
+
+`V20260528170000__add_not_collected_borrow_status.sql` — extends `borrow_requests_status_check`.
+
+### Full lifecycle
+
+`PENDING` → `APPROVED` → (`BORROWED` | `NOT_COLLECTED`) → `RETURNING` → `RETURNED` (return only from `BORROWED`)
+
+### Admin borrow history
+
+`GET /api/v1/admin/borrow-requests/history` — statuses: `NOT_COLLECTED`, `BORROWED`, `RETURNED` (optional `?status=` for one of them; optional `keyword`, pagination).
