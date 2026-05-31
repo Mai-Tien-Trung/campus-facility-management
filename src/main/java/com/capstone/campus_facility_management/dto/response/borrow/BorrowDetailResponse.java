@@ -1,0 +1,36 @@
+package com.capstone.campus_facility_management.dto.response.borrow;
+
+import com.capstone.campus_facility_management.common.enums.ItemCondition;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Response for a single equipment line inside a borrow request.
+ * Contains admin decision fields and the list of assigned SKUs (BY_SERIAL).
+ */
+@Getter
+@Setter
+@NoArgsConstructor
+@AllArgsConstructor
+@Builder
+public class BorrowDetailResponse {
+
+    private UUID id;
+    private UUID equipmentId;
+    private String equipmentName;
+    private int requestedQuantity;
+    private boolean confirmedByAdmin;
+    private boolean disapprovedByAdmin;
+    private String disapproveNote;
+    private boolean returnConfirmedByAdmin;
+    private String returnImageUrl;
+    private String returnNote;
+    private ItemCondition returnCondition;
+    private List<BorrowAssignedSkuResponse> assignedSkus;
+}

@@ -1,10 +1,14 @@
-package com.capstone.campus_facility_management.dto.request;
+package com.capstone.campus_facility_management.dto.request.returnEquipments;
 
 import com.capstone.campus_facility_management.common.enums.ItemCondition;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
-import lombok.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
 
 import java.util.List;
 import java.util.UUID;
@@ -12,7 +16,7 @@ import java.util.UUID;
 /**
  * Payload gửi kèm khi user nộp đơn trả thiết bị.
  * Gửi dưới dạng multipart/form-data:
- *   - Part "request"  : JSON của DTO này (Content-Type: application/json)
+ *   - Part "request"          : JSON của DTO này (Content-Type: application/json)
  *   - Part "image_<detailId>" : file ảnh tương ứng với từng dòng thiết bị
  */
 @Getter
@@ -47,23 +51,9 @@ public class ReturnEquipmentRequest {
 
         /**
          * Tình trạng từng SKU khi trả — chỉ dùng cho thiết bị BY_SERIAL.
-         * Bỏ qua nếu thiết bị là BY_QUANTITY.
+         * Sử dụng {@link SkuConditionRequest} dùng chung với admin confirm flow.
          */
         @Valid
-        private List<ReturnSkuConditionRequest> skuConditions;
-    }
-
-    @Getter
-    @Setter
-    @NoArgsConstructor
-    @AllArgsConstructor
-    @Builder
-    public static class ReturnSkuConditionRequest {
-
-        @NotNull(message = "skuId không được để trống.")
-        private UUID skuId;
-
-        @NotNull(message = "Tình trạng SKU không được để trống.")
-        private ItemCondition condition;
+        private List<SkuConditionRequest> skuConditions;
     }
 }

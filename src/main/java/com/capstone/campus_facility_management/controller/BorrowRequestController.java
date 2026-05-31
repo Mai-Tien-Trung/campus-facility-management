@@ -3,16 +3,15 @@ package com.capstone.campus_facility_management.controller;
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.config.JwtAuthFilter;
-import com.capstone.campus_facility_management.dto.request.BorrowCreateRequest;
-import com.capstone.campus_facility_management.dto.request.BorrowUpdateRequest;
-import com.capstone.campus_facility_management.dto.request.ReturnEquipmentRequest;
-import com.capstone.campus_facility_management.dto.response.BorrowResponse;
+import com.capstone.campus_facility_management.dto.request.borrow.BorrowCreateRequest;
+import com.capstone.campus_facility_management.dto.request.borrow.BorrowUpdateRequest;
+import com.capstone.campus_facility_management.dto.request.returnEquipments.ReturnEquipmentRequest;
+import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
 import com.capstone.campus_facility_management.exception.BadRequestException;
-import com.capstone.campus_facility_management.service.IBorrowRequestService;
+import com.capstone.campus_facility_management.service.BorrowUserService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -33,8 +32,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class BorrowRequestController {
 
-    @Autowired
-    private IBorrowRequestService borrowRequestService;
+    private final BorrowUserService borrowRequestService;
 
     // ── POST /api/v1/borrow-requests ─────────────────────────────────────────
 

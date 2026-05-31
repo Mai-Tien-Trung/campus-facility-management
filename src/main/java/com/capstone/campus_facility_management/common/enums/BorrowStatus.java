@@ -6,6 +6,7 @@ public enum BorrowStatus {
     APPROVED,
     REJECTED,
     BORROWED,
+    NOT_COLLECTED,
     RETURNING,
     RETURNED,
     CANCELLED

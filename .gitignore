@@ -31,7 +31,8 @@ build/
 
 ### VS Code ###
 .vscode/
-
+!**/src/main/resources/application.properties
+.implementation-note.md
 ### Secrets ###
 .env
 !.env.example
@@ -39,6 +40,7 @@ build/
 ### Logs ###
 *.log
 .cursorrules
+.implementation-note.md
 
 # Local dev config (chứa credentials - không commit)
 src/main/resources/application.properties
