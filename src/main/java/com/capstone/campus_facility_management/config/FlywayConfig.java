@@ -17,15 +17,19 @@ public class FlywayConfig {
 
     private static final Logger log = LoggerFactory.getLogger(FlywayConfig.class);
 
-    @Bean(initMethod = "migrate")
+    @Bean
     public Flyway flyway(DataSource dataSource) {
         log.info(">>> Flyway: Starting database migration...");
-        return Flyway.configure()
+        Flyway flyway = Flyway.configure()
                 .dataSource(dataSource)
                 .locations("classpath:db/migration")
                 .baselineOnMigrate(true)
                 .outOfOrder(false)
                 .validateOnMigrate(false)   // Dev only: bỏ qua checksum mismatch
                 .load();
+        // Repair trước để xoá các failed migration entries khỏi schema history
+        flyway.repair();
+        flyway.migrate();
+        return flyway;
     }
 }
