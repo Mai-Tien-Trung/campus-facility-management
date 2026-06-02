@@ -15,6 +15,12 @@ UPDATE borrow_requests
 SET status = UPPER(TRIM(status))
 WHERE status IS NOT NULL;
 
+-- Xử lý các rows có status không hợp lệ (không nằm trong whitelist)
+-- có thể bị insert thủ công hoặc từ data cũ trước khi constraint được áp dụng
+UPDATE borrow_requests
+SET status = 'CANCELLED'
+WHERE status NOT IN ('PENDING', 'APPROVED', 'REJECTED', 'BORROWED', 'RETURNING', 'RETURNED', 'CANCELLED');
+
 ALTER TABLE borrow_requests
     ADD CONSTRAINT borrow_requests_status_check
         CHECK (status IN (
@@ -31,17 +37,13 @@ ALTER TABLE borrow_requests
     ALTER COLUMN status SET DEFAULT 'PENDING';
 
 ALTER TABLE borrow_requests
-    ALTER COLUMN borrow_date TYPE TIMESTAMPTZ USING borrow_date::timestamp AT TIME ZONE 'UTC';
+    ALTER COLUMN borrow_date TYPE TIMESTAMPTZ USING borrow_date::timestamptz;
 
 ALTER TABLE borrow_requests
-    ALTER COLUMN expected_return_date TYPE TIMESTAMPTZ USING expected_return_date::timestamp AT TIME ZONE 'UTC';
+    ALTER COLUMN expected_return_date TYPE TIMESTAMPTZ USING expected_return_date::timestamptz;
 
 ALTER TABLE borrow_requests
-    ALTER COLUMN actual_return_date TYPE TIMESTAMPTZ USING (
-        CASE
-            WHEN actual_return_date IS NULL THEN NULL
-            ELSE actual_return_date::timestamp AT TIME ZONE 'UTC' END
-        );
+    ALTER COLUMN actual_return_date TYPE TIMESTAMPTZ USING actual_return_date::timestamptz;
 
 -- ── borrow_request_lines (detail rows extend BaseEntity) ─────
 ALTER TABLE borrow_request_lines
@@ -73,7 +75,7 @@ ALTER TABLE borrow_items
     DROP CONSTRAINT IF EXISTS borrow_items_return_condition_check;
 
 ALTER TABLE borrow_items
-    ADD COLUMN borrow_request_detail_id UUID NOT NULL REFERENCES borrow_request_lines (id)
+    ADD COLUMN IF NOT EXISTS borrow_request_detail_id UUID NOT NULL REFERENCES borrow_request_lines (id)
         ON DELETE CASCADE ON UPDATE CASCADE;
 
 ALTER TABLE borrow_items
