@@ -39,12 +39,10 @@ build/
 ### Logs ###
 *.log
 .cursorrules
-.implementation-note.md
 
 # Local dev config (chứa credentials - không commit)
 src/main/resources/application.properties
 .application.properties
 .DS_Store
-.DS_Store
-**/ .DS_Store
+
 **/ .DS_Store
