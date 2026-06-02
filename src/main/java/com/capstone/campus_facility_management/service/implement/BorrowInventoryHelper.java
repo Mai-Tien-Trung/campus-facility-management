@@ -11,6 +11,7 @@ import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
 import com.capstone.campus_facility_management.entity.Equipment;
 import com.capstone.campus_facility_management.entity.EquipmentSku;
 import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
+import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -35,6 +36,7 @@ import java.util.stream.Collectors;
 public class BorrowInventoryHelper {
 
     private final BorrowRequestRepository borrowRequestRepository;
+    private final BorrowNotificationService borrowNotificationService;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Inventory release
@@ -146,6 +148,7 @@ public class BorrowInventoryHelper {
             return;
         }
 
+        BorrowStatus previous = borrowRequest.getStatus();
         boolean anyConfirmed = details.stream().anyMatch(BorrowRequestDetail::isConfirmedByAdmin);
         boolean allDisapproved = details.stream().allMatch(BorrowRequestDetail::isDisapprovedByAdmin);
 
@@ -154,6 +157,7 @@ public class BorrowInventoryHelper {
             releaseInventory(borrowRequest);
             borrowRequestRepository.save(borrowRequest);
             log.info("All items disapproved — borrow request REJECTED: id={}", borrowRequest.getId());
+            borrowNotificationService.onRequestResolved(borrowRequest, previous);
         } else if (anyConfirmed) {
             borrowRequest.setStatus(BorrowStatus.APPROVED);
             details.stream()
@@ -161,6 +165,7 @@ public class BorrowInventoryHelper {
                     .forEach(this::releaseDetailInventory);
             borrowRequestRepository.save(borrowRequest);
             log.info("Request APPROVED (some items may be disapproved): id={}", borrowRequest.getId());
+            borrowNotificationService.onRequestResolved(borrowRequest, previous);
         }
     }
 

@@ -77,7 +77,33 @@ public interface BorrowRequestRepository extends JpaRepository<BorrowRequest, UU
     List<BorrowRequest> findApprovedPastPickupDeadline(@Param("cutoff") OffsetDateTime cutoff);
 
     /**
-     * Admin — lịch sử đơn mượn theo danh sách trạng thái (NOT_COLLECTED, BORROWED, RETURNED).
+     * PENDING requests created before the given cutoff — dùng cho admin reminder.
+     */
+    @Query("""
+            SELECT r FROM BorrowRequest r
+            WHERE r.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.PENDING
+              AND r.createdAt <= :cutoff
+            ORDER BY r.createdAt ASC
+            """)
+    List<BorrowRequest> findStalePendingRequests(@Param("cutoff") OffsetDateTime cutoff);
+
+    /**
+     * APPROVED requests có ngày nhận trong khoảng (now, now + reminderWindow] — dùng cho user reminder.
+     * Loại trừ các đơn đã quá hạn (expectedBorrowDate &lt; now).
+     */
+    @Query("""
+            SELECT r FROM BorrowRequest r
+            WHERE r.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.APPROVED
+              AND r.expectedBorrowDate > :now
+              AND r.expectedBorrowDate <= :upperBound
+            ORDER BY r.expectedBorrowDate ASC
+            """)
+    List<BorrowRequest> findApprovedDueWithin(
+            @Param("now") OffsetDateTime now,
+            @Param("upperBound") OffsetDateTime upperBound);
+
+    /**
+     * Admin — lịch sử đơn mượn theo danh sách trạng thái (NOT_COLLECTED, BORROWED, RETURNED, REJECTED).
      * :requesterIds = null → tất cả user.
      */
     @Query("""

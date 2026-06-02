@@ -49,10 +49,10 @@ public class BorrowAdminRequestController {
     }
 
     /**
-     * Lịch sử đơn mượn (admin only): NOT_COLLECTED, BORROWED, RETURNED.
+     * Lịch sử đơn mượn (admin only): NOT_COLLECTED, BORROWED, RETURNED, REJECTED.
      *
      * Query params (optional):
-     *   - status  : BorrowStatus — lọc một trong NOT_COLLECTED | BORROWED | RETURNED; bỏ trống = cả ba
+     *   - status  : BorrowStatus — lọc một trong NOT_COLLECTED | BORROWED | RETURNED | REJECTED; bỏ trống = cả bốn
      *   - keyword : String       — tìm theo tên / email người mượn
      *   - page    : int          — default 0
      *   - size    : int          — default 20

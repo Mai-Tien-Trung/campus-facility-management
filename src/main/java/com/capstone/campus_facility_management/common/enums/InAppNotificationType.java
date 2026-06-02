@@ -1,0 +1,47 @@
+package com.capstone.campus_facility_management.common.enums;
+
+import com.capstone.campus_facility_management.common.enums.BorrowEmailType.Audience;
+import lombok.Getter;
+
+/**
+ * Loại thông báo in-app / SSE cho workflow đơn mượn.
+ * Giá trị {@link #name()} được lưu vào {@code notifications.type}.
+ */
+@Getter
+public enum InAppNotificationType {
+
+    NEW_BORROW_REQUEST(Audience.ADMIN, "Đơn mượn mới chờ duyệt"),
+    BORROW_RETURNING(Audience.ADMIN, "Đơn trả thiết bị chờ xác nhận"),
+    STALE_PENDING_REMINDER(Audience.ADMIN, "Nhắc: đơn mượn chưa được duyệt"),
+    BORROW_CANCELLED(Audience.ADMIN, "Người mượn đã huỷ đơn"),
+
+    BORROW_APPROVED(Audience.USER, "Đơn mượn đã được duyệt"),
+    BORROW_REJECTED(Audience.USER, "Đơn mượn đã bị từ chối"),
+    BORROW_HANDOVER(Audience.USER, "Bàn giao thiết bị thành công"),
+    BORROW_NOT_COLLECTED(Audience.USER, "Không đến nhận thiết bị"),
+    RETURN_CONFIRMED(Audience.USER, "Đã xác nhận trả thiết bị"),
+    PICKUP_REMINDER(Audience.USER, "Nhắc lịch nhận thiết bị");
+
+    private final Audience audience;
+    private final String defaultTitle;
+
+    InAppNotificationType(Audience audience, String defaultTitle) {
+        this.audience = audience;
+        this.defaultTitle = defaultTitle;
+    }
+
+    public static InAppNotificationType fromBorrowEmail(BorrowEmailType emailType) {
+        return switch (emailType) {
+            case ADMIN_NEW_REQUEST -> NEW_BORROW_REQUEST;
+            case ADMIN_RETURN_SUBMITTED -> BORROW_RETURNING;
+            case ADMIN_STALE_PENDING -> STALE_PENDING_REMINDER;
+            case ADMIN_CANCELLED -> BORROW_CANCELLED;
+            case USER_APPROVED -> BORROW_APPROVED;
+            case USER_REJECTED -> BORROW_REJECTED;
+            case USER_HANDOVER_BORROWED -> BORROW_HANDOVER;
+            case USER_NOT_COLLECTED, USER_NOT_COLLECTED_AUTO -> BORROW_NOT_COLLECTED;
+            case USER_RETURN_CONFIRMED -> RETURN_CONFIRMED;
+            case USER_PICKUP_REMINDER -> PICKUP_REMINDER;
+        };
+    }
+}

@@ -22,6 +22,7 @@ import com.capstone.campus_facility_management.mapper.BorrowRequestMapper;
 import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
 import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
+import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import com.capstone.campus_facility_management.service.CloudinaryService;
 import com.capstone.campus_facility_management.service.BorrowUserService;
 import lombok.RequiredArgsConstructor;
@@ -49,6 +50,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     private final BorrowRequestMapper borrowRequestMapper;
     private final CloudinaryService cloudinaryService;
     private final BorrowInventoryHelper inventoryHelper;
+    private final BorrowNotificationService borrowNotificationService;
 
     private static final List<BorrowStatus> HISTORY_STATUSES = List.of(
             BorrowStatus.APPROVED,
@@ -72,6 +74,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
                 .requesterId(requesterId)
                 .status(BorrowStatus.PENDING)
                 .eventPurpose(request.getEventPurpose())
+                .eventLocation(request.getEventLocation().trim())
                 .expectedBorrowDate(request.getExpectedBorrowDate())
                 .expectedReturnDate(request.getExpectedReturnDate())
                 .build();
@@ -81,6 +84,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
         BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
         log.info("Borrow request created: id={}, requester={}, items={}",
                 saved.getId(), requesterId, saved.getDetails().size());
+        borrowNotificationService.onRequestCreated(saved);
         return borrowRequestMapper.toResponse(saved);
     }
 
@@ -131,6 +135,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
         borrowRequest.getDetails().clear();
 
         borrowRequest.setEventPurpose(request.getEventPurpose());
+        borrowRequest.setEventLocation(request.getEventLocation().trim());
         borrowRequest.setExpectedBorrowDate(request.getExpectedBorrowDate());
         borrowRequest.setExpectedReturnDate(request.getExpectedReturnDate());
 
@@ -151,8 +156,9 @@ public class BorrowUserServiceImpl implements BorrowUserService {
         BorrowRequest borrowRequest = findOwnedPendingRequest(id, requesterId);
         inventoryHelper.releaseInventory(borrowRequest);
         borrowRequest.setStatus(BorrowStatus.CANCELLED);
-        borrowRequestRepository.save(borrowRequest);
+        BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
         log.info("Borrow request cancelled: id={}, requester={}", id, requesterId);
+        borrowNotificationService.onRequestCancelled(saved);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -218,6 +224,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
 
         BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
         log.info("Return submitted: requestId={}, requesterId={}", requestId, requesterId);
+        borrowNotificationService.onReturnSubmitted(saved);
         return borrowRequestMapper.toResponse(saved);
     }
 

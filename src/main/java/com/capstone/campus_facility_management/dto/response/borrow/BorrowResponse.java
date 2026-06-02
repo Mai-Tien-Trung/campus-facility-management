@@ -24,6 +24,7 @@ public class BorrowResponse {
     private String requesterEmail;
     private BorrowStatus status;
     private String eventPurpose;
+    private String eventLocation;
     private OffsetDateTime expectedBorrowDate;
     private OffsetDateTime expectedReturnDate;
     private OffsetDateTime actualReturnDate;

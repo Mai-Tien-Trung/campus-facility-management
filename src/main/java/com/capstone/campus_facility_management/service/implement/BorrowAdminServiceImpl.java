@@ -18,6 +18,7 @@ import com.capstone.campus_facility_management.repository.BorrowRequestDetailRep
 import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.BorrowAdminService;
+import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -43,7 +44,8 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
     private static final List<BorrowStatus> ADMIN_HISTORY_STATUSES = List.of(
             BorrowStatus.NOT_COLLECTED,
             BorrowStatus.BORROWED,
-            BorrowStatus.RETURNED
+            BorrowStatus.RETURNED,
+            BorrowStatus.REJECTED
     );
 
     private final BorrowRequestRepository borrowRequestRepository;
@@ -51,6 +53,7 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
     private final UserRepository userRepository;
     private final BorrowRequestMapper borrowRequestMapper;
     private final BorrowInventoryHelper inventoryHelper;
+    private final BorrowNotificationService borrowNotificationService;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Admin — lấy tất cả đơn mượn
@@ -157,11 +160,13 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                             + "Trạng thái hiện tại: " + borrowRequest.getStatus());
         }
 
-        finalizeHandover(borrowRequest, Boolean.TRUE.equals(request.getCollected()), request.getAdminNote());
+        boolean collected = Boolean.TRUE.equals(request.getCollected());
+        finalizeHandover(borrowRequest, collected, request.getAdminNote());
 
         BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
         log.info("Handover finalized: id={}, collected={}, status={}",
                 requestId, request.getCollected(), saved.getStatus());
+        borrowNotificationService.onHandoverFinalized(saved, collected);
         return borrowRequestMapper.toResponse(saved);
     }
 
@@ -171,20 +176,23 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
         OffsetDateTime cutoff = OffsetDateTime.now().minusHours(PICKUP_GRACE_HOURS);
         List<BorrowRequest> expired = borrowRequestRepository.findApprovedPastPickupDeadline(cutoff);
 
-        int count = 0;
+        List<BorrowRequest> updated = new java.util.ArrayList<>();
         for (BorrowRequest borrowRequest : expired) {
             if (borrowRequest.getStatus() != BorrowStatus.APPROVED) {
                 continue;
             }
             finalizeHandover(borrowRequest, false, AUTO_NOT_COLLECTED_NOTE);
-            count++;
+            updated.add(borrowRequest);
         }
 
-        if (count > 0) {
-            borrowRequestRepository.saveAll(expired);
-            log.info("Auto NOT_COLLECTED: {} borrow request(s) past pickup deadline", count);
+        if (!updated.isEmpty()) {
+            borrowRequestRepository.saveAll(updated);
+            log.info("Auto NOT_COLLECTED: {} borrow request(s) past pickup deadline", updated.size());
+            for (BorrowRequest borrowRequest : updated) {
+                borrowNotificationService.onPickupAutoExpired(borrowRequest);
+            }
         }
-        return count;
+        return updated.size();
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -248,6 +256,9 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
 
         BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
         log.info("Return confirmed: requestId={}, detailId={}", requestId, detailId);
+        if (saved.getStatus() == BorrowStatus.RETURNED) {
+            borrowNotificationService.onReturnCompleted(saved);
+        }
         return borrowRequestMapper.toResponse(saved);
     }
 
@@ -261,7 +272,8 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
         }
         if (!ADMIN_HISTORY_STATUSES.contains(status)) {
             throw new BadRequestException(
-                    "History status must be one of: NOT_COLLECTED, BORROWED, RETURNED. Got: " + status);
+                    "History status must be one of: NOT_COLLECTED, BORROWED, RETURNED, REJECTED. Got: "
+                            + status);
         }
         return List.of(status);
     }
