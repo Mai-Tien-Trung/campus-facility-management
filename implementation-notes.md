@@ -199,4 +199,125 @@ Lecturer did not pick up equipment after approval. Terminal for the borrow leg (
 
 ### Admin borrow history
 
-`GET /api/v1/admin/borrow-requests/history` — statuses: `NOT_COLLECTED`, `BORROWED`, `RETURNED` (optional `?status=` for one of them; optional `keyword`, pagination).
+`GET /api/v1/admin/borrow-requests/history` — statuses: `NOT_COLLECTED`, `BORROWED`, `RETURNED`, `REJECTED` (optional `?status=` for one of them; optional `keyword`, pagination).
+
+## Borrow `eventLocation` (2026-06-03)
+
+- DB: `borrow_requests.event_location` VARCHAR(300), nullable for legacy rows.
+- Create/update payload: `eventLocation` required (`@NotBlank` on `BorrowRequestPayload`).
+- Response: `BorrowResponse.eventLocation` on all borrow read endpoints.
+
+---
+
+## Borrow workflow email notifications (2026-06-04)
+
+### Scope
+
+Full + reminders — **11 email types** wired into the borrow workflow as specified in
+`borrow_email_notifications_597a147c.plan.md`:
+
+| #   | Recipient | Trigger                                  | Template                              |
+|-----|-----------|------------------------------------------|---------------------------------------|
+| A1  | All admins| `BorrowUserServiceImpl.createBorrowRequest` → PENDING | `borrow-admin-new-request`        |
+| A2  | All admins| `BorrowUserServiceImpl.returnEquipment` → RETURNING   | `borrow-admin-return-submitted`   |
+| A3  | All admins| Scheduler: PENDING > N hours              | `borrow-admin-stale-pending`         |
+| A4  | All admins| `BorrowUserServiceImpl.cancelBorrowRequest` → CANCELLED | `borrow-admin-cancelled`        |
+| U1  | Requester | `BorrowInventoryHelper.resolveRequestStatus` → APPROVED| `borrow-user-approved`           |
+| U2  | Requester | `BorrowInventoryHelper.resolveRequestStatus` → REJECTED| `borrow-user-rejected`           |
+| U3  | Requester | `BorrowAdminServiceImpl.confirmHandover(collected=true)` → BORROWED | `borrow-user-handover-borrowed` |
+| U4  | Requester | `BorrowAdminServiceImpl.confirmHandover(collected=false)` → NOT_COLLECTED | `borrow-user-not-collected` |
+| U5  | Requester | `BorrowAdminServiceImpl.expireApprovedNotCollected()` (auto) | `borrow-user-not-collected-auto` |
+| U6  | Requester | `BorrowAdminServiceImpl.confirmReturnDetail` (when → RETURNED) | `borrow-user-return-confirmed`|
+| U7  | Requester | Scheduler: APPROVED, pickup deadline within N hours | `borrow-user-pickup-reminder`       |
+
+### Architecture
+
+```
+BorrowEmailType (enum)
+   ↓ templateName + subject + audience
+EmailService.sendBorrowEmail(type, recipient, model)   @Async  → SendGrid
+   ↑ called by
+BorrowNotificationServiceImpl
+   ├─ broadcastAdmin()        → UserRepository.findActiveAdmins()
+   ├─ sendUser()              → UserRepository.findById(requesterId)
+   ├─ idempotencyService.markSent()    REQUIRES_NEW txn
+   └─ TransactionSynchronization.afterCommit()  → defers send until outer txn commits
+```
+
+### Idempotency
+
+New table `borrow_email_sent` (`V20260604100000`):
+
+- One-shot emails (A1, A2, A4, U1–U6): unique `(borrow_request_id, email_type, recipient_email)`.
+- Reminders (A3, U7): same constraint with date-bucket suffix (`"ADMIN_STALE_PENDING:2026-06-02"`).
+- Insert runs in `Propagation.REQUIRES_NEW` via `BorrowEmailIdempotencyService` so a duplicate
+  doesn't roll back the borrow workflow transaction.
+
+### Deferred dispatch
+
+`deferAfterCommit` registers a `TransactionSynchronization` so that emails fire **only after
+the borrow workflow transaction commits**. Prevents emails leaking out for rolled-back actions.
+When called outside a Spring transaction (scheduler reminder paths), runs inline.
+
+### Schedulers
+
+- `BorrowPickupExpiryScheduler` (existing) — every 15 min; transitions auto NOT_COLLECTED and
+  fires U5 via the notification service.
+- `BorrowEmailReminderScheduler` (new):
+  - `0 0 * * * *` (every hour) — A3 stale PENDING reminders.
+  - `0 30 * * * *` (every hour at :30) — U7 pickup reminders for requests due within N hours.
+
+### Config
+
+`application.properties` (defaults match spec):
+
+```properties
+app.borrow.email.reminder.pending-hours=24
+app.borrow.email.reminder.pickup-hours-before=24
+```
+
+### Manual verification matrix
+
+To exercise all 11 types end-to-end against SendGrid, run these scenarios with a test lecturer +
+admin account (each step lists the user-facing UI action and the resulting email):
+
+1. **A1** — Lecturer creates a new borrow request → admin inboxes receive *Đơn mượn mới chờ duyệt*.
+2. **U1** — Admin confirms every line, status flips to APPROVED → lecturer receives *Đơn mượn đã được duyệt*.
+3. **U2** — Re-run with a new request and disapprove all lines → lecturer receives *Đơn mượn đã bị từ chối*.
+4. **U3** — Admin clicks "Đã bàn giao" on an APPROVED request → lecturer receives *Bàn giao thiết bị thành công*.
+5. **U4** — Admin clicks "Không đến nhận" on an APPROVED request → lecturer receives *Đơn mượn được ghi nhận không đến nhận*.
+6. **U5** — Mock an APPROVED request with `expected_borrow_date < now() - 24h` and wait for `BorrowPickupExpiryScheduler` (15-min cron) — or call the service directly — → lecturer receives *Đơn mượn đã hết hạn nhận thiết bị*.
+7. **A2** — From a BORROWED request, lecturer submits return → admin inboxes receive *Đơn trả thiết bị chờ xác nhận*.
+8. **U6** — Admin confirms return for the last remaining line, request flips to RETURNED → lecturer receives *Đã xác nhận trả thiết bị — đơn hoàn tất*.
+9. **A4** — Lecturer cancels a PENDING request → admin inboxes receive *Người mượn đã huỷ đơn*.
+10. **A3** — Insert a PENDING request older than 24h (or temporarily set `app.borrow.email.reminder.pending-hours=0`) and trigger `BorrowEmailReminderScheduler.remindStalePendingRequests()` → admin inboxes receive *Nhắc nhở: đơn mượn chưa được duyệt*. The same hour will not re-send (date-bucket idempotency).
+11. **U7** — Create an APPROVED request with `expected_borrow_date` ~12h in the future and trigger `BorrowEmailReminderScheduler.remindUpcomingPickups()` → lecturer receives *Nhắc lịch nhận thiết bị sắp tới*.
+
+After each trigger, check the `borrow_email_sent` table — a row should appear per
+`(borrow_request_id, email_type, recipient_email)` (reminders include a `:yyyy-MM-dd` suffix).
+Re-running the same trigger on the same day must skip the send (verify in service logs:
+`"[BorrowEmail] ... skipped — already sent ..."`).
+
+---
+
+## Borrow in-app notifications — Phase 2 (2026-06-05)
+
+### Delivered
+
+| Layer | Implementation |
+|-------|----------------|
+| DB | `V20260605100000` — extend `notifications.type` CHECK; `borrow_inapp_sent` idempotency |
+| Entity | `InAppNotification`, `BorrowInAppSent` |
+| In-app dispatch | `BorrowInAppNotificationServiceImpl` — persist row + `SseNotificationService.sendToUser` |
+| Hooks | Same `BorrowNotificationServiceImpl` hooks as email (`deferInApp` after commit) |
+| REST | `NotificationController` — `/notifications/my`, unread-count, mark read |
+| SSE | Existing `GET /notifications/stream` (unchanged); events use `InAppNotificationType.name()` |
+| FE | `use-notifications`, `use-notification-sse`, `use-unread-notification-count`; badge on user + admin layout; `/admin/notifications` reuses user page |
+
+### Type mapping (email → in-app)
+
+`InAppNotificationType.fromBorrowEmail(BorrowEmailType)` — U4 and U5 both map to `BORROW_NOT_COLLECTED`.
+
+### Admin UX
+
+Admins receive rows in `notifications` (per `user_id`) and SSE when subscribed on admin layout. List UI: `/admin/notifications`. Admin notification clicks route to `/admin/borrow-requests` via `ADMIN_NOTIFICATION_TYPES`.

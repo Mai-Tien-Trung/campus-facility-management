@@ -1,5 +1,6 @@
 package com.capstone.campus_facility_management.service.implement;
 
+import com.capstone.campus_facility_management.common.enums.BorrowEmailType;
 import com.capstone.campus_facility_management.service.EmailService;
 import com.sendgrid.Method;
 import com.sendgrid.Request;
@@ -15,6 +16,8 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
+
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -70,6 +73,32 @@ public class EmailServiceImpl implements EmailService {
             log.info("[Email] sendPasswordResetByAdmin → {} [OK]", toEmail);
         } catch (Exception e) {
             log.error("[Email] sendPasswordResetByAdmin → {} [FAILED]: {}", toEmail, e.getMessage());
+        }
+    }
+
+    // -------------------------------------------------------
+    // GỬI EMAIL WORKFLOW ĐƠN MƯỢN
+    // -------------------------------------------------------
+    @Override
+    @Async
+    public void sendBorrowEmail(BorrowEmailType type, String toEmail, Map<String, Object> model) {
+        if (toEmail == null || toEmail.isBlank()) {
+            log.warn("[Email] sendBorrowEmail({}) skipped — recipient missing", type);
+            return;
+        }
+        try {
+            Context ctx = new Context();
+            if (model != null) {
+                model.forEach(ctx::setVariable);
+            }
+            ctx.setVariable("recipientEmail", toEmail);
+
+            String htmlBody = templateEngine.process(type.getTemplateName(), ctx);
+            send(toEmail, type.getSubject(), htmlBody);
+
+            log.info("[Email] sendBorrowEmail({}) → {} [OK]", type, toEmail);
+        } catch (Exception e) {
+            log.error("[Email] sendBorrowEmail({}) → {} [FAILED]: {}", type, toEmail, e.getMessage());
         }
     }
 

@@ -1,0 +1,176 @@
+package com.capstone.campus_facility_management.service.implement;
+
+import com.capstone.campus_facility_management.common.enums.BorrowEmailType;
+import com.capstone.campus_facility_management.common.enums.InAppNotificationType;
+import com.capstone.campus_facility_management.dto.response.BorrowNotificationPayload;
+import com.capstone.campus_facility_management.dto.response.NotificationResponse;
+import com.capstone.campus_facility_management.entity.BorrowRequest;
+import com.capstone.campus_facility_management.entity.InAppNotification;
+import com.capstone.campus_facility_management.entity.User;
+import com.capstone.campus_facility_management.repository.InAppNotificationRepository;
+import com.capstone.campus_facility_management.repository.UserRepository;
+import com.capstone.campus_facility_management.service.BorrowInAppNotificationService;
+import com.capstone.campus_facility_management.service.SseNotificationService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class BorrowInAppNotificationServiceImpl implements BorrowInAppNotificationService {
+
+    private static final String REF_TYPE_BORROW = "borrow";
+    private static final DateTimeFormatter DATE_TIME_FORMATTER =
+            DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy", Locale.forLanguageTag("vi-VN"));
+    private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+
+    private final InAppNotificationRepository notificationRepository;
+    private final UserRepository userRepository;
+    private final BorrowInAppIdempotencyService idempotencyService;
+    private final SseNotificationService sseNotificationService;
+
+    @Override
+    @Transactional
+    public void notifyAdmins(BorrowEmailType emailType, BorrowRequest request) {
+        InAppNotificationType type = InAppNotificationType.fromBorrowEmail(emailType);
+        String body = buildBody(emailType, request, null);
+        for (User admin : userRepository.findActiveAdmins()) {
+            deliverOnce(request, type, admin.getId(), type.getDefaultTitle(), body);
+        }
+    }
+
+    @Override
+    @Transactional
+    public void notifyAdminsReminder(BorrowEmailType emailType, BorrowRequest request, String extraContext) {
+        InAppNotificationType type = InAppNotificationType.fromBorrowEmail(emailType);
+        String body = buildBody(emailType, request, extraContext);
+        String idempotencyKey = type.name() + ":" + dateBucket();
+        for (User admin : userRepository.findActiveAdmins()) {
+            deliverBucketed(request, type, admin.getId(), idempotencyKey, type.getDefaultTitle(), body);
+        }
+    }
+
+    @Override
+    @Transactional
+    public void notifyRequester(BorrowEmailType emailType, BorrowRequest request) {
+        UUID requesterId = request.getRequesterId();
+        if (!userRepository.existsById(requesterId)) {
+            log.warn("[InApp] requester not found: {}", requesterId);
+            return;
+        }
+        InAppNotificationType type = InAppNotificationType.fromBorrowEmail(emailType);
+        String body = buildBody(emailType, request, null);
+        deliverOnce(request, type, requesterId, type.getDefaultTitle(), body);
+    }
+
+    @Override
+    @Transactional
+    public void notifyRequesterReminder(BorrowEmailType emailType, BorrowRequest request, String extraContext) {
+        UUID requesterId = request.getRequesterId();
+        if (!userRepository.existsById(requesterId)) {
+            log.warn("[InApp] requester not found: {}", requesterId);
+            return;
+        }
+        InAppNotificationType type = InAppNotificationType.fromBorrowEmail(emailType);
+        String body = buildBody(emailType, request, extraContext);
+        String idempotencyKey = type.name() + ":" + dateBucket();
+        deliverBucketed(request, type, requesterId, idempotencyKey, type.getDefaultTitle(), body);
+    }
+
+    private void deliverOnce(BorrowRequest request, InAppNotificationType type, UUID userId,
+                             String title, String body) {
+        if (!idempotencyService.markSent(request.getId(), type.name(), userId)) {
+            log.debug("[InApp] {} skipped for user {} request {}", type, userId, request.getId());
+            return;
+        }
+        persistAndPush(request, type, userId, title, body);
+    }
+
+    private void deliverBucketed(BorrowRequest request, InAppNotificationType type, UUID userId,
+                                 String idempotencyKey, String title, String body) {
+        if (!idempotencyService.markSent(request.getId(), idempotencyKey, userId)) {
+            log.debug("[InApp] {} reminder skipped for user {} request {}", idempotencyKey, userId, request.getId());
+            return;
+        }
+        persistAndPush(request, type, userId, title, body);
+    }
+
+    private void persistAndPush(BorrowRequest request, InAppNotificationType type, UUID userId,
+                                String title, String body) {
+        InAppNotification saved = notificationRepository.save(InAppNotification.builder()
+                .userId(userId)
+                .type(type.name())
+                .title(title)
+                .body(body)
+                .refId(request.getId())
+                .refType(REF_TYPE_BORROW)
+                .read(false)
+                .build());
+
+        BorrowNotificationPayload payload = BorrowNotificationPayload.builder()
+                .type(type.name())
+                .requestId(request.getId())
+                .eventPurpose(request.getEventPurpose())
+                .status(request.getStatus())
+                .message(body)
+                .timestamp(OffsetDateTime.now())
+                .build();
+
+        NotificationResponse sseData = NotificationResponse.builder()
+                .id(saved.getId())
+                .type(saved.getType())
+                .title(saved.getTitle())
+                .message(saved.getBody())
+                .isRead(false)
+                .referenceId(saved.getRefId())
+                .createdAt(saved.getCreatedAt())
+                .build();
+
+        sseNotificationService.sendToUser(userId, type.name(), sseData);
+        log.debug("[InApp] {} persisted + SSE for user {} request {}", type, userId, request.getId());
+    }
+
+    private String buildBody(BorrowEmailType emailType, BorrowRequest request, String extra) {
+        String purpose = request.getEventPurpose() != null ? request.getEventPurpose() : "Đơn mượn";
+        String location = request.getEventLocation() != null && !request.getEventLocation().isBlank()
+                ? " · " + request.getEventLocation() : "";
+
+        return switch (emailType) {
+            case ADMIN_NEW_REQUEST -> "Có đơn mượn mới: " + purpose + location
+                    + ". Nhận dự kiến: " + formatDate(request.getExpectedBorrowDate());
+            case ADMIN_RETURN_SUBMITTED -> "Giảng viên đã nộp trả thiết bị cho \"" + purpose + "\".";
+            case ADMIN_STALE_PENDING -> "Đơn \"" + purpose + "\" đang chờ duyệt"
+                    + (extra != null ? " (" + extra + ")" : "") + ".";
+            case ADMIN_CANCELLED -> "Đơn \"" + purpose + "\" đã bị người mượn huỷ.";
+            case USER_APPROVED -> "Đơn \"" + purpose + "\" đã được duyệt. Nhận: "
+                    + formatDate(request.getExpectedBorrowDate()) + ", trả: "
+                    + formatDate(request.getExpectedReturnDate());
+            case USER_REJECTED -> "Đơn \"" + purpose + "\" đã bị từ chối.";
+            case USER_HANDOVER_BORROWED -> "Thiết bị cho \"" + purpose + "\" đã được bàn giao. Hạn trả: "
+                    + formatDate(request.getExpectedReturnDate());
+            case USER_NOT_COLLECTED -> "Đơn \"" + purpose + "\" được ghi nhận không đến nhận.";
+            case USER_NOT_COLLECTED_AUTO -> "Đơn \"" + purpose + "\" đã hết hạn nhận thiết bị (tự động sau 24h).";
+            case USER_RETURN_CONFIRMED -> "Đơn \"" + purpose + "\" đã hoàn tất — admin đã xác nhận trả.";
+            case USER_PICKUP_REMINDER -> "Nhắc nhận thiết bị cho \"" + purpose + "\""
+                    + (extra != null ? " — " + extra : "") + ".";
+        };
+    }
+
+    private String formatDate(OffsetDateTime date) {
+        if (date == null) return "";
+        return DATE_TIME_FORMATTER.format(date.atZoneSameInstant(VN_ZONE));
+    }
+
+    private String dateBucket() {
+        return OffsetDateTime.now().atZoneSameInstant(VN_ZONE).toLocalDate()
+                .format(DateTimeFormatter.ISO_LOCAL_DATE);
+    }
+}

@@ -27,9 +27,9 @@ public interface BorrowAdminService {
     Page<BorrowResponse> getAllBorrowRequests(BorrowStatus status, String keyword, Pageable pageable);
 
     /**
-     * Admin — lịch sử đơn mượn: NOT_COLLECTED, BORROWED, RETURNED.
+     * Admin — lịch sử đơn mượn: NOT_COLLECTED, BORROWED, RETURNED, REJECTED.
      *
-     * @param status   lọc một trạng thái trong nhóm trên; null = cả ba
+     * @param status   lọc một trạng thái trong nhóm trên; null = cả bốn
      * @param keyword  tìm theo tên / email requester (optional)
      * @param pageable phân trang
      */

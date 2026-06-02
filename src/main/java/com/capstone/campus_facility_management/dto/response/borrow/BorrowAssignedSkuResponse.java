@@ -1,11 +1,7 @@
 package com.capstone.campus_facility_management.dto.response.borrow;
 
 import com.capstone.campus_facility_management.common.enums.ItemCondition;
-import lombok.AllArgsConstructor;
-import lombok.Builder;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
+import lombok.*;
 
 import java.util.UUID;
 
@@ -17,6 +13,7 @@ import java.util.UUID;
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
+@Data
 public class BorrowAssignedSkuResponse {
 
     private UUID id;

@@ -25,6 +25,9 @@ public abstract class BorrowRequestPayload {
     @NotBlank(message = "Event purpose is required.")
     private String eventPurpose;
 
+    @NotBlank(message = "Event location is required.")
+    private String eventLocation;
+
     @NotNull(message = "Expected borrow date is required.")
     private OffsetDateTime expectedBorrowDate;
 
