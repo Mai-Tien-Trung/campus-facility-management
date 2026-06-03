@@ -21,20 +21,21 @@ public class FlywayConfig {
 
     private static final Logger log = LoggerFactory.getLogger(FlywayConfig.class);
 
-    @Bean(initMethod = "migrate")
+    @Bean
     public Flyway flyway(DataSource dataSource) {
         log.info(">>> Flyway: Starting database migration...");
-        return Flyway.configure()
+        Flyway flyway = Flyway.configure()
                 .dataSource(dataSource)
                 .locations("classpath:db/migration")
                 .baselineOnMigrate(true)
                 .outOfOrder(true)
                 .validateOnMigrate(false) // Dev only: bỏ qua checksum mismatch
                 .load();
+        // Repair trước để xoá các failed migration entries khỏi schema history
+        flyway.repair();
+        flyway.migrate();
+        return flyway;
     }
-<<<<<<< Updated upstream
-}
-=======
 
     @Bean
     public static BeanFactoryPostProcessor forceFlywayDependency() {
@@ -55,4 +56,3 @@ public class FlywayConfig {
         };
     }
 }
->>>>>>> Stashed changes
