@@ -43,5 +43,4 @@ build/
 # Local dev config (chứa credentials - không commit)
 .application.properties
 .DS_Store
-
 **/ .DS_Store
