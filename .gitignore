@@ -41,7 +41,6 @@ build/
 .cursorrules
 
 # Local dev config (chứa credentials - không commit)
-src/main/resources/application.properties
 .application.properties
 .DS_Store
 
