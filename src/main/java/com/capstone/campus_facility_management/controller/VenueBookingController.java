@@ -23,7 +23,7 @@ public class VenueBookingController {
 
     private final VenueBookingService venueBookingService;
 
-    @PostMapping
+    @PostMapping("/create")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<VenueBookingResponse>> createBooking(
             @Valid @RequestBody VenueBookingCreateRequest request,
@@ -35,11 +35,22 @@ public class VenueBookingController {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok(response, "Venue booking confirmed successfully."));
     }
-    @GetMapping("/active")
+    @GetMapping("")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<List<VenueBookingResponse>>> getActiveBookings() {
         return ResponseEntity.ok(
                 ApiResponse.ok(venueBookingService.getActiveBookings(), "Active venue bookings retrieved successfully.")
         );
+    }
+    @PostMapping("/{id}/checkout")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<VenueBookingResponse>> checkoutBooking(
+            @PathVariable("id") Integer id,
+            Authentication authentication
+    ) {
+        String email = authentication.getName();
+
+        VenueBookingResponse response = venueBookingService.checkoutBooking(email, id);
+        return ResponseEntity.ok(ApiResponse.ok(response, "Venue booking checked out successfully."));
     }
 }

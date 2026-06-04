@@ -8,4 +8,5 @@ import java.util.List;
 public interface VenueBookingService {
     VenueBookingResponse createBooking(String email, VenueBookingCreateRequest request);
     List<VenueBookingResponse> getActiveBookings();
+    VenueBookingResponse checkoutBooking(String email, Integer bookingId);
 }

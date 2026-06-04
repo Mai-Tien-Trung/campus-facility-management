@@ -16,6 +16,7 @@ import com.capstone.campus_facility_management.repository.VenueBookingRepository
 import com.capstone.campus_facility_management.repository.VenueRepository;
 import com.capstone.campus_facility_management.service.VenueBookingService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -112,5 +113,46 @@ public class VenueBookingServiceImpl implements VenueBookingService {
                         .createdAt(saved.getCreatedAt())
                         .build())
                 .toList();
+    }
+
+    @Override
+    @Transactional
+    public VenueBookingResponse checkoutBooking(String email, Integer bookingId) {
+        if (bookingId == null) {
+            throw new BadRequestException("Booking id is required");
+        }
+
+        VenueBooking booking = venueBookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Venue booking not found with id: " + bookingId));
+
+        // Ensure caller is the owner of the booking
+        if (booking.getUser() == null || !booking.getUser().getEmail().equals(email)) {
+            throw new AccessDeniedException("You are not allowed to checkout this booking");
+        }
+
+        // Booking must be in CONFIRMED state to checkout
+        if (booking.getStatus() != VenueBookingStatus.CONFIRMED) {
+            throw new BadRequestException("Only confirmed bookings can be checked out");
+        }
+
+        // Mark as completed and set check-in status to CHECKED_IN (if not already)
+        booking.setStatus(VenueBookingStatus.COMPLETED);
+        if (booking.getCheckInStatus() == null || booking.getCheckInStatus() == VenueCheckInStatus.NOT_CHECKED_IN) {
+            booking.setCheckInStatus(VenueCheckInStatus.CHECKED_IN);
+        }
+
+        VenueBooking saved = venueBookingRepository.save(booking);
+
+        return VenueBookingResponse.builder()
+                .id(saved.getId())
+                .venueId(saved.getVenue().getId())
+                .venueName(saved.getVenue().getName())
+                .email(saved.getUser().getEmail())
+                .startTime(saved.getStartTime())
+                .endTime(saved.getEndTime())
+                .status(saved.getStatus())
+                .checkInStatus(saved.getCheckInStatus())
+                .createdAt(saved.getCreatedAt())
+                .build();
     }
 }
