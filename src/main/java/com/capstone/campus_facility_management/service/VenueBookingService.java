@@ -9,4 +9,5 @@ public interface VenueBookingService {
     VenueBookingResponse createBooking(String email, VenueBookingCreateRequest request);
     List<VenueBookingResponse> getActiveBookings();
     VenueBookingResponse checkoutBooking(String email, Integer bookingId);
+    List<VenueBookingResponse> getAllBookingSessions();
 }

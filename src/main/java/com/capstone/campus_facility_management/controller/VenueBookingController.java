@@ -35,7 +35,7 @@ public class VenueBookingController {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok(response, "Venue booking confirmed successfully."));
     }
-    @GetMapping("")
+    @GetMapping("/active")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<List<VenueBookingResponse>>> getActiveBookings() {
         return ResponseEntity.ok(
@@ -52,5 +52,12 @@ public class VenueBookingController {
 
         VenueBookingResponse response = venueBookingService.checkoutBooking(email, id);
         return ResponseEntity.ok(ApiResponse.ok(response, "Venue booking checked out successfully."));
+    }
+    @GetMapping("/sessions")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<List<VenueBookingResponse>>> getAllBookingSessions() {
+        return ResponseEntity.ok(
+                ApiResponse.ok(venueBookingService.getAllBookingSessions(), "All booking sessions retrieved successfully.")
+        );
     }
 }

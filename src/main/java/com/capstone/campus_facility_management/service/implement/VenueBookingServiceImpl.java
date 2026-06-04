@@ -155,4 +155,21 @@ public class VenueBookingServiceImpl implements VenueBookingService {
                 .createdAt(saved.getCreatedAt())
                 .build();
     }
+
+    @Override
+    public List<VenueBookingResponse> getAllBookingSessions() {
+        return venueBookingRepository.findAllBookings().stream()
+                .map(booking -> VenueBookingResponse.builder()
+                        .id(booking.getId())
+                        .venueId(booking.getVenue().getId())
+                        .venueName(booking.getVenue().getName())
+                        .email(booking.getUser().getEmail())
+                        .startTime(booking.getStartTime())
+                        .endTime(booking.getEndTime())
+                        .status(booking.getStatus())
+                        .checkInStatus(booking.getCheckInStatus())
+                        .createdAt(booking.getCreatedAt())
+                        .build())
+                .toList();
+    }
 }

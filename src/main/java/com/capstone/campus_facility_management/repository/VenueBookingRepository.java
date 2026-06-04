@@ -13,13 +13,13 @@ import java.util.List;
 public interface VenueBookingRepository extends JpaRepository<VenueBooking, Integer> {
 
     @Query("""
-        select case when count(vb) > 0 then true else false end
-        from VenueBooking vb
-        where vb.venue.id = :venueId
-          and vb.status <> com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CANCELLED
-          and vb.startTime < :endTime
-          and vb.endTime > :startTime
-    """)
+                select case when count(vb) > 0 then true else false end
+                from VenueBooking vb
+                where vb.venue.id = :venueId
+                  and vb.status <> com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CANCELLED
+                  and vb.startTime < :endTime
+                  and vb.endTime > :startTime
+            """)
     boolean existsOverlappingBooking(
             @Param("venueId") Integer venueId,
             @Param("startTime") Instant startTime,
@@ -27,13 +27,21 @@ public interface VenueBookingRepository extends JpaRepository<VenueBooking, Inte
     );
 
     @Query("""
-    select vb
-    from VenueBooking vb
-    where vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CONFIRMED
-      and vb.endTime > :now
-    order by vb.startTime asc
-""")
+                select vb
+                from VenueBooking vb
+                where vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CONFIRMED
+                  and vb.endTime > :now
+                order by vb.startTime asc
+            """)
     List<VenueBooking> findActiveBookings(@Param("now") Instant now);
+
+    @Query("""
+                select vb
+                from VenueBooking vb
+                order by vb.createdAt desc
+            """)
+    List<VenueBooking> findAllBookings();
 }
+
 //      and vb.endTime > :now //for future booking
 //      and vb.startTime <= :now and vb.endTime > :now //for current booking
