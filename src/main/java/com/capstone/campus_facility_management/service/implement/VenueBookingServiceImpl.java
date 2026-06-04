@@ -15,6 +15,7 @@ import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
 import com.capstone.campus_facility_management.repository.VenueRepository;
 import com.capstone.campus_facility_management.service.VenueBookingService;
+import com.capstone.campus_facility_management.utils.Validators.VenueBookingValidator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -62,6 +63,15 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + email));
 
+        // ─── BUSINESS RULE 1: Validate booking is within operating hours (6AM - 6PM) ───
+        if (!VenueBookingValidator.isWithinOperatingHours(request.getStartTime(), request.getEndTime(), "Asia/Ho_Chi_Minh")) {
+            throw new BadRequestException(
+                    "Booking must be within operating hours (6:00 AM - 6:00 PM). " +
+                            "Requested: " + request.getStartTime() + " to " + request.getEndTime()
+            );
+        }
+
+        // ─── Check for overlapping bookings ───
         boolean hasConflict = venueBookingRepository.existsOverlappingBooking(
                 venue.getId(),
                 request.getStartTime(),
@@ -70,6 +80,38 @@ public class VenueBookingServiceImpl implements VenueBookingService {
 
         if (hasConflict) {
             throw new ConflictException("Venue is already booked for the selected time");
+        }
+
+        // ─── BUSINESS RULE 2: Validate buffer time (15+ minutes) between sessions ─── [debugging]
+        List<VenueBooking> nearbyBookings = venueBookingRepository.findBookingsNearTimeSlot(
+                venue.getId(),
+                request.getStartTime().minusSeconds(20 * 60),
+                request.getEndTime().plusSeconds(20 * 60)
+        );
+
+        for (VenueBooking booking : nearbyBookings) {
+            // Check buffer BEFORE this booking (previous booking's end time to this booking's start time)
+            if (booking.getEndTime().isBefore(request.getStartTime())) {
+                long minutesBuffer = VenueBookingValidator.calculateMinutesBetween(booking.getEndTime(), request.getStartTime());
+                if (minutesBuffer < VenueBookingValidator.getBufferTimeMinutes()) {
+                    throw new ConflictException(
+                            "Insufficient buffer time before booking. Minimum " +
+                                    VenueBookingValidator.getBufferTimeMinutes() + " minutes required. " +
+                                    "Available: " + minutesBuffer + " minutes."
+                    );
+                }
+            }
+            // Check buffer AFTER this booking (this booking's end time to next booking's start time)
+            else if (booking.getStartTime().isAfter(request.getEndTime())) {
+                long minutesBuffer = VenueBookingValidator.calculateMinutesBetween(request.getEndTime(), booking.getStartTime());
+                if (minutesBuffer < VenueBookingValidator.getBufferTimeMinutes()) {
+                    throw new ConflictException(
+                            "Insufficient buffer time after booking. Minimum " +
+                                    VenueBookingValidator.getBufferTimeMinutes() + " minutes required. " +
+                                    "Available: " + minutesBuffer + " minutes."
+                    );
+                }
+            }
         }
 
         VenueBooking booking = VenueBooking.builder()
@@ -95,7 +137,6 @@ public class VenueBookingServiceImpl implements VenueBookingService {
                 .createdAt(saved.getCreatedAt())
                 .build();
     }
-
     @Override
     public List<VenueBookingResponse> getActiveBookings() {
         Instant now = Instant.now();
