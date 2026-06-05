@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -60,6 +61,59 @@ public interface BorrowRequestRepository extends JpaRepository<BorrowRequest, UU
             """)
     Page<BorrowRequest> findAllForAdmin(
             @Param("status") BorrowStatus status,
+            @Param("requesterIds") List<UUID> requesterIds,
+            Pageable pageable
+    );
+
+    /**
+     * APPROVED requests past pickup deadline: expectedBorrowDate + 24h &lt; now.
+     * Equivalent to {@code expectedBorrowDate <= cutoff} where cutoff = now - 24 hours.
+     */
+    @Query("""
+            SELECT r FROM BorrowRequest r
+            WHERE r.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.APPROVED
+              AND r.expectedBorrowDate <= :cutoff
+            """)
+    List<BorrowRequest> findApprovedPastPickupDeadline(@Param("cutoff") OffsetDateTime cutoff);
+
+    /**
+     * PENDING requests created before the given cutoff — dùng cho admin reminder.
+     */
+    @Query("""
+            SELECT r FROM BorrowRequest r
+            WHERE r.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.PENDING
+              AND r.createdAt <= :cutoff
+            ORDER BY r.createdAt ASC
+            """)
+    List<BorrowRequest> findStalePendingRequests(@Param("cutoff") OffsetDateTime cutoff);
+
+    /**
+     * APPROVED requests có ngày nhận trong khoảng (now, now + reminderWindow] — dùng cho user reminder.
+     * Loại trừ các đơn đã quá hạn (expectedBorrowDate &lt; now).
+     */
+    @Query("""
+            SELECT r FROM BorrowRequest r
+            WHERE r.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.APPROVED
+              AND r.expectedBorrowDate > :now
+              AND r.expectedBorrowDate <= :upperBound
+            ORDER BY r.expectedBorrowDate ASC
+            """)
+    List<BorrowRequest> findApprovedDueWithin(
+            @Param("now") OffsetDateTime now,
+            @Param("upperBound") OffsetDateTime upperBound);
+
+    /**
+     * Admin — lịch sử đơn mượn theo danh sách trạng thái (NOT_COLLECTED, BORROWED, RETURNED, REJECTED).
+     * :requesterIds = null → tất cả user.
+     */
+    @Query("""
+            SELECT r FROM BorrowRequest r
+            WHERE r.status IN :statuses
+              AND (:requesterIds IS NULL OR r.requesterId IN :requesterIds)
+            ORDER BY r.createdAt DESC
+            """)
+    Page<BorrowRequest> findAdminHistory(
+            @Param("statuses") List<BorrowStatus> statuses,
             @Param("requesterIds") List<UUID> requesterIds,
             Pageable pageable
     );

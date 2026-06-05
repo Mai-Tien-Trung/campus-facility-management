@@ -1,5 +1,9 @@
 package com.capstone.campus_facility_management.service;
 
+import com.capstone.campus_facility_management.common.enums.BorrowEmailType;
+
+import java.util.Map;
+
 public interface EmailService {
 
     /**
@@ -17,4 +21,13 @@ public interface EmailService {
      * @param loginUrl URL trang đăng nhập frontend
      */
     void sendPasswordResetByAdmin(String toEmail, String loginUrl);
+
+    /**
+     * Gửi email workflow đơn mượn. Template + subject lấy từ {@link BorrowEmailType}.
+     *
+     * @param type     loại email (xác định template + subject)
+     * @param toEmail  email người nhận
+     * @param model    biến truyền vào template Thymeleaf
+     */
+    void sendBorrowEmail(BorrowEmailType type, String toEmail, Map<String, Object> model);
 }

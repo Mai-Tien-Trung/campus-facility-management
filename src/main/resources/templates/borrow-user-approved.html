@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Đơn mượn đã được duyệt</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background-color: #f0f4f8; font-family: 'Segoe UI', Arial, sans-serif; }
+    .wrapper { max-width: 600px; margin: 40px auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 24px rgba(0,0,0,0.08); }
+    .header { background: linear-gradient(135deg, #059669 0%, #047857 100%); padding: 36px 40px; text-align: center; }
+    .header-icon { font-size: 36px; margin-bottom: 12px; }
+    .header h1 { color: #ffffff; font-size: 20px; font-weight: 700; }
+    .header p { color: rgba(255,255,255,0.75); font-size: 13px; margin-top: 4px; }
+    .body { padding: 40px 40px 32px; }
+    .greeting { font-size: 16px; color: #1e293b; font-weight: 600; margin-bottom: 12px; }
+    .text { font-size: 14px; color: #475569; line-height: 1.7; margin-bottom: 20px; }
+    .card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px 22px; margin-bottom: 24px; }
+    .card-title { font-size: 12px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 12px; }
+    .row { display: flex; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid #e2e8f0; gap: 14px; }
+    .row:last-child { border-bottom: none; }
+    .row-label { font-size: 13px; color: #64748b; min-width: 130px; flex-shrink: 0; }
+    .row-value { font-size: 14px; color: #1e293b; font-weight: 600; word-break: break-word; }
+    .info { background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 8px; padding: 14px 18px; margin-bottom: 24px; display: flex; gap: 10px; align-items: flex-start; }
+    .info-icon { font-size: 16px; flex-shrink: 0; margin-top: 1px; }
+    .info-text { font-size: 13px; color: #065f46; line-height: 1.6; }
+    .btn-wrap { text-align: center; margin-bottom: 28px; }
+    .btn { display: inline-block; background: linear-gradient(135deg, #059669, #047857); color: #ffffff !important; text-decoration: none; padding: 14px 36px; border-radius: 8px; font-size: 15px; font-weight: 600; }
+    .footer { background: #f8fafc; border-top: 1px solid #e2e8f0; padding: 22px 40px; text-align: center; }
+    .footer p { font-size: 12px; color: #94a3b8; line-height: 1.6; }
+  </style>
+</head>
+<body>
+<div class="wrapper">
+  <div class="header">
+    <div class="header-icon">✅</div>
+    <h1>Đơn mượn đã được duyệt</h1>
+    <p>Campus Facility Management — FPT Education</p>
+  </div>
+
+  <div class="body">
+    <p class="greeting" th:text="${greeting}">Chào bạn,</p>
+    <p class="text">
+      Quản trị viên đã duyệt đơn mượn thiết bị của bạn.
+      Vui lòng đến nhận thiết bị đúng lịch.
+    </p>
+
+    <div class="card">
+      <div class="card-title">Chi tiết đơn mượn</div>
+      <div class="row">
+        <span class="row-label">Mã đơn</span>
+        <span class="row-value" th:text="${requestCode}">#A1B2C3D4</span>
+      </div>
+      <div class="row">
+        <span class="row-label">Sự kiện</span>
+        <span class="row-value" th:text="${eventPurpose}">Seminar AI</span>
+      </div>
+      <div class="row" th:if="${eventLocation != null and !#strings.isEmpty(eventLocation)}">
+        <span class="row-label">Địa điểm</span>
+        <span class="row-value" th:text="${eventLocation}">Phòng A101</span>
+      </div>
+      <div class="row">
+        <span class="row-label">Ngày nhận</span>
+        <span class="row-value" th:text="${expectedBorrowDate}">02/06/2026 09:00</span>
+      </div>
+      <div class="row">
+        <span class="row-label">Ngày trả</span>
+        <span class="row-value" th:text="${expectedReturnDate}">04/06/2026 17:00</span>
+      </div>
+    </div>
+
+    <div class="info">
+      <span class="info-icon">⚠️</span>
+      <span class="info-text">
+        Đến nhận trong vòng <strong>24 giờ</strong> sau thời điểm nhận dự kiến.
+        Sau khoảng thời gian này, hệ thống sẽ tự đánh dấu đơn là <strong>Không đến nhận</strong>.
+      </span>
+    </div>
+
+    <div class="btn-wrap">
+      <a th:href="${actionUrl}" class="btn">Xem chi tiết đơn →</a>
+    </div>
+  </div>
+
+  <div class="footer">
+    <p>
+      Email này được gửi tự động từ hệ thống <strong>Campus Facility Management</strong>.<br/>
+      Vui lòng không trả lời email này.
+    </p>
+  </div>
+</div>
+</body>
+</html>

@@ -40,7 +40,7 @@ The Backend project for the Campus Facility Management System - FPT Education. T
 - **Media Storage:** Cloudinary
 - **ORM:** Spring Data JPA / Hibernate
 
-## 📂 Project Structure
+##  Project Structure
 
 ```text
 src/main/java/com/capstone/campus_facility_management/
@@ -83,13 +83,6 @@ Update the `src/main/resources/application.properties` file with your local envi
 spring.datasource.url=jdbc:postgresql://localhost:5432/campus_facility_management
 spring.datasource.username=postgres
 spring.datasource.password=123456
-
-# JWT Configuration
-app.jwt.secret=CHANGE_ME_TO_A_256BIT_SECRET_KEY_FOR_PRODUCTION
-
-# Email Configuration (for testing email features)
-spring.mail.username=your_gmail@gmail.com
-spring.mail.password=your_app_password
 
 # Cloudinary Configuration (for Image Uploads)
 cloudinary.cloud-name=${CLOUDINARY_CLOUD_NAME}

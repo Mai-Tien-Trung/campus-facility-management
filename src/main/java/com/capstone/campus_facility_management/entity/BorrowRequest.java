@@ -32,6 +32,9 @@ public class BorrowRequest extends BaseEntity {
     @Column(name = "event_name", nullable = false, length = 200)
     private String eventPurpose;
 
+    @Column(name = "event_location", length = 300)
+    private String eventLocation;
+
     @Column(name = "borrow_date", nullable = false)
     private OffsetDateTime expectedBorrowDate;
 

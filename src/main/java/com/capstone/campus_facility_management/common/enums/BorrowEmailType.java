@@ -1,0 +1,109 @@
+package com.capstone.campus_facility_management.common.enums;
+
+/**
+ * Loại email gửi trong workflow đơn mượn thiết bị.
+ *
+ * <p>4 loại gửi cho Admin (broadcast all active admins) và 7 loại gửi cho người mượn.
+ * Mỗi enum gắn với một template Thymeleaf trong {@code src/main/resources/templates/} và
+ * một subject hiển thị trên hộp thư.</p>
+ */
+public enum BorrowEmailType {
+
+    // ── Admin recipients ────────────────────────────────────────────────────
+    /** A1 — User vừa tạo đơn mượn (PENDING) */
+    ADMIN_NEW_REQUEST(
+            "borrow-admin-new-request",
+            "[Campus FM] Đơn mượn mới chờ duyệt",
+            Audience.ADMIN),
+
+    /** A2 — User vừa nộp đơn trả (RETURNING) */
+    ADMIN_RETURN_SUBMITTED(
+            "borrow-admin-return-submitted",
+            "[Campus FM] Đơn trả thiết bị chờ xác nhận",
+            Audience.ADMIN),
+
+    /** A3 — Reminder: đơn PENDING tồn quá lâu (gửi định kỳ) */
+    ADMIN_STALE_PENDING(
+            "borrow-admin-stale-pending",
+            "[Campus FM] Nhắc nhở: đơn mượn chưa được duyệt",
+            Audience.ADMIN),
+
+    /** A4 — User tự huỷ đơn (PENDING → CANCELLED) */
+    ADMIN_CANCELLED(
+            "borrow-admin-cancelled",
+            "[Campus FM] Người mượn đã huỷ đơn",
+            Audience.ADMIN),
+
+    // ── Borrower (lecturer) recipients ──────────────────────────────────────
+    /** U1 — Đơn được duyệt (PENDING → APPROVED) */
+    USER_APPROVED(
+            "borrow-user-approved",
+            "[Campus FM] Đơn mượn đã được duyệt",
+            Audience.USER),
+
+    /** U2 — Đơn bị từ chối toàn bộ (PENDING → REJECTED) */
+    USER_REJECTED(
+            "borrow-user-rejected",
+            "[Campus FM] Đơn mượn đã bị từ chối",
+            Audience.USER),
+
+    /** U3 — Admin xác nhận bàn giao (APPROVED → BORROWED) */
+    USER_HANDOVER_BORROWED(
+            "borrow-user-handover-borrowed",
+            "[Campus FM] Bàn giao thiết bị thành công",
+            Audience.USER),
+
+    /** U4 — Admin đánh dấu không nhận (APPROVED → NOT_COLLECTED, manual) */
+    USER_NOT_COLLECTED(
+            "borrow-user-not-collected",
+            "[Campus FM] Đơn mượn được ghi nhận không đến nhận",
+            Audience.USER),
+
+    /** U5 — Hệ thống tự đánh dấu không nhận sau 24h (auto NOT_COLLECTED) */
+    USER_NOT_COLLECTED_AUTO(
+            "borrow-user-not-collected-auto",
+            "[Campus FM] Đơn mượn đã hết hạn nhận thiết bị",
+            Audience.USER),
+
+    /** U6 — Đơn hoàn tất (RETURNING → RETURNED) */
+    USER_RETURN_CONFIRMED(
+            "borrow-user-return-confirmed",
+            "[Campus FM] Đã xác nhận trả thiết bị — đơn hoàn tất",
+            Audience.USER),
+
+    /** U7 — Reminder: sắp tới ngày nhận thiết bị (gửi định kỳ) */
+    USER_PICKUP_REMINDER(
+            "borrow-user-pickup-reminder",
+            "[Campus FM] Nhắc lịch nhận thiết bị sắp tới",
+            Audience.USER);
+
+    private final String templateName;
+    private final String subject;
+    private final Audience audience;
+
+    BorrowEmailType(String templateName, String subject, Audience audience) {
+        this.templateName = templateName;
+        this.subject = subject;
+        this.audience = audience;
+    }
+
+    public String getTemplateName() {
+        return templateName;
+    }
+
+    public String getSubject() {
+        return subject;
+    }
+
+    public Audience getAudience() {
+        return audience;
+    }
+
+    public boolean isAdminEmail() {
+        return audience == Audience.ADMIN;
+    }
+
+    public enum Audience {
+        ADMIN, USER
+    }
+}

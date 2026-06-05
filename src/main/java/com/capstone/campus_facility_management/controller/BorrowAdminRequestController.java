@@ -2,10 +2,11 @@ package com.capstone.campus_facility_management.controller;
 
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
-import com.capstone.campus_facility_management.dto.request.BorrowDisapproveDetailRequest;
-import com.capstone.campus_facility_management.dto.request.ConfirmReturnDetailRequest;
-import com.capstone.campus_facility_management.dto.response.BorrowResponse;
-import com.capstone.campus_facility_management.service.IBorrowRequestService;
+import com.capstone.campus_facility_management.dto.request.borrow.BorrowDisapproveDetailRequest;
+import com.capstone.campus_facility_management.dto.request.borrow.ConfirmHandoverRequest;
+import com.capstone.campus_facility_management.dto.request.returnEquipments.ConfirmReturnDetailRequest;
+import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
+import com.capstone.campus_facility_management.service.BorrowAdminService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -22,9 +23,9 @@ import java.util.UUID;
 @RequestMapping("/api/v1/admin/borrow-requests")
 @RequiredArgsConstructor
 @PreAuthorize("hasRole('ADMIN')")
-public class AdminBorrowRequestController {
+public class BorrowAdminRequestController {
 
-    private final IBorrowRequestService borrowRequestService;
+    private final BorrowAdminService borrowRequestService;
 
     /**
      * Lấy tất cả đơn mượn trong hệ thống (admin only).
@@ -45,6 +46,49 @@ public class AdminBorrowRequestController {
         Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
         Page<BorrowResponse> result = borrowRequestService.getAllBorrowRequests(status, keyword, pageable);
         return ResponseEntity.ok(ApiResponse.ok(result, "Borrow requests retrieved successfully."));
+    }
+
+    /**
+     * Lịch sử đơn mượn (admin only): NOT_COLLECTED, BORROWED, RETURNED, REJECTED.
+     *
+     * Query params (optional):
+     *   - status  : BorrowStatus — lọc một trong NOT_COLLECTED | BORROWED | RETURNED | REJECTED; bỏ trống = cả bốn
+     *   - keyword : String       — tìm theo tên / email người mượn
+     *   - page    : int          — default 0
+     *   - size    : int          — default 20
+     */
+    @GetMapping("/history")
+    public ResponseEntity<ApiResponse<Page<BorrowResponse>>> getBorrowHistory(
+            @RequestParam(required = false) BorrowStatus status,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+
+        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        Page<BorrowResponse> result = borrowRequestService.getBorrowHistory(status, keyword, pageable);
+        return ResponseEntity.ok(ApiResponse.ok(result, "Borrow history retrieved successfully."));
+    }
+
+    /**
+     * Xác nhận bàn giao (admin only). Đơn phải ở trạng thái APPROVED.
+     *
+     * <ul>
+     *   <li>{@code collected: true} → BORROWED (BY_SERIAL: RESERVED → BORROWED).</li>
+     *   <li>{@code collected: false} → NOT_COLLECTED + giải phóng inventory các dòng đã duyệt.</li>
+     * </ul>
+     *
+     * @param requestId UUID của đơn mượn
+     */
+    @PatchMapping("/{requestId}/handover")
+    public ResponseEntity<ApiResponse<BorrowResponse>> confirmHandover(
+            @PathVariable UUID requestId,
+            @Valid @RequestBody ConfirmHandoverRequest request) {
+
+        BorrowResponse result = borrowRequestService.confirmHandover(requestId, request);
+        String message = Boolean.TRUE.equals(request.getCollected())
+                ? "Handover confirmed. Status updated to BORROWED."
+                : "Marked as NOT_COLLECTED. Inventory released.";
+        return ResponseEntity.ok(ApiResponse.ok(result, message));
     }
 
     /**

@@ -1,4 +1,4 @@
-package com.capstone.campus_facility_management.dto.request;
+package com.capstone.campus_facility_management.dto.request.borrow;
 
 import jakarta.validation.constraints.NotBlank;
 import lombok.Getter;

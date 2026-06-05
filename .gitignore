@@ -31,7 +31,7 @@ build/
 
 ### VS Code ###
 .vscode/
-
+.implementation-note.md
 ### Secrets ###
 .env
 !.env.example
@@ -41,8 +41,6 @@ build/
 .cursorrules
 
 # Local dev config (chứa credentials - không commit)
-src/main/resources/application.properties
+.application.properties
 .DS_Store
-.DS_Store
-**/ .DS_Store
 **/ .DS_Store
