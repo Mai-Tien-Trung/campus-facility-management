@@ -89,8 +89,13 @@ public class BorrowInventoryHelper {
 
     /**
      * Giải phóng inventory khi admin xác nhận trả (confirm-return).
-     * BY_SERIAL: chuyển SKU về AVAILABLE / DAMAGED / LOST tuỳ returnCondition.
-     * BY_QUANTITY: cộng lại available_quantity bất kể condition.
+     *
+     * <ul>
+     *   <li>BY_SERIAL: chuyển từng SKU về AVAILABLE / DAMAGED / LOST tuỳ returnCondition.
+     *       Chỉ SKU trả về AVAILABLE mới tăng availableQuantity.</li>
+     *   <li>BY_QUANTITY: chỉ tăng availableQuantity khi tình trạng là GOOD (hoặc chưa ghi nhận).
+     *       DAMAGED → không tăng (đồ không dùng được). LOST → không tăng (đồ đã mất).</li>
+     * </ul>
      */
     public void releaseReturnedDetailInventory(BorrowRequestDetail detail) {
         Equipment equipment = detail.getEquipment();
@@ -113,8 +118,16 @@ public class BorrowInventoryHelper {
                 equipment.setAvailableQuantity(equipment.getAvailableQuantity() + restored);
             }
         } else {
-            equipment.setAvailableQuantity(
-                    equipment.getAvailableQuantity() + detail.getRequestedQuantity());
+            // BY_QUANTITY: chỉ hoàn tồn kho khi thiết bị còn dùng được (GOOD hoặc chưa ghi nhận).
+            // DAMAGED hoặc LOST → giữ nguyên availableQuantity vì đồ không còn khả dụng.
+            ItemCondition cond = detail.getReturnCondition();
+            if (cond != ItemCondition.DAMAGED && cond != ItemCondition.LOST) {
+                equipment.setAvailableQuantity(
+                        equipment.getAvailableQuantity() + detail.getRequestedQuantity());
+            }
+            log.info("BY_QUANTITY confirm-return: equipment={}, qty={}, condition={}, availableRestored={}",
+                    equipment.getId(), detail.getRequestedQuantity(), cond,
+                    cond != ItemCondition.DAMAGED && cond != ItemCondition.LOST);
         }
     }
 
