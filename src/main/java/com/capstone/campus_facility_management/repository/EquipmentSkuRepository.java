@@ -135,6 +135,26 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
     List<EquipmentSku> findByIdIn(@Param("ids") List<UUID> ids);
 
     /**
+     * Borrow Flow (auto-select) — chọn tự động N SKU AVAILABLE đầu tiên (FIFO) có Pessimistic Write Lock.
+     * Dùng khi user không chỉ định SKU cụ thể; hệ thống tự phân bổ.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @QueryHints({@QueryHint(name = "jakarta.persistence.lock.timeout", value = "3000")})
+    @Query("""
+            SELECT s FROM EquipmentSku s
+            JOIN s.equipment e
+            WHERE e.id = :equipmentId
+              AND e.deletedAt IS NULL
+              AND s.status = :status
+            ORDER BY s.createdAt ASC
+            """)
+    List<EquipmentSku> findTopNAvailableWithLock(
+            @Param("equipmentId") UUID equipmentId,
+            @Param("status") SkuStatus status,
+            Pageable pageable
+    );
+
+    /**
      * Tìm SKU theo mã SKU code — dùng khi in nhãn hoặc tra cứu.
      */
     Optional<EquipmentSku> findBySkuCode(String skuCode);
