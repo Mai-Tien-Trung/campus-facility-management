@@ -70,11 +70,16 @@ public class BorrowInventoryHelper {
     public void releaseDetailInventory(BorrowRequestDetail detail) {
         Equipment equipment = detail.getEquipment();
         if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
+            int released = 0;
             for (BorrowDetailSku detailSku : detail.getAssignedSkus()) {
                 EquipmentSku sku = detailSku.getEquipmentSku();
                 if (sku != null && sku.getStatus() == SkuStatus.RESERVED) {
                     sku.setStatus(SkuStatus.AVAILABLE);
+                    released++;
                 }
+            }
+            if (released > 0) {
+                equipment.setAvailableQuantity(equipment.getAvailableQuantity() + released);
             }
         } else {
             equipment.setAvailableQuantity(
@@ -90,6 +95,7 @@ public class BorrowInventoryHelper {
     public void releaseReturnedDetailInventory(BorrowRequestDetail detail) {
         Equipment equipment = detail.getEquipment();
         if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
+            int restored = 0;
             for (BorrowDetailSku detailSku : detail.getAssignedSkus()) {
                 EquipmentSku sku = detailSku.getEquipmentSku();
                 if (sku == null) continue;
@@ -100,7 +106,11 @@ public class BorrowInventoryHelper {
                     sku.setStatus(SkuStatus.LOST);
                 } else {
                     sku.setStatus(SkuStatus.AVAILABLE);
+                    restored++;
                 }
+            }
+            if (restored > 0) {
+                equipment.setAvailableQuantity(equipment.getAvailableQuantity() + restored);
             }
         } else {
             equipment.setAvailableQuantity(

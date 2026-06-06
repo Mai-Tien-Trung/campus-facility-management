@@ -33,6 +33,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import org.springframework.data.domain.PageRequest;
+
 import java.time.OffsetDateTime;
 import java.util.Collections;
 import java.util.List;
@@ -270,7 +272,12 @@ public class BorrowUserServiceImpl implements BorrowUserService {
 
     /**
      * Xử lý thiết bị quản lý theo số serial.
-     * Người dùng phải chọn đích danh từng SKU; hệ thống lock và chuyển RESERVED.
+     *
+     * <ul>
+     *   <li>Nếu {@code selectedSkuIds} trống / null → hệ thống tự chọn N SKU AVAILABLE đầu tiên (FIFO).</li>
+     *   <li>Nếu {@code selectedSkuIds} được cung cấp → validate đúng số lượng và tất cả đều AVAILABLE.</li>
+     * </ul>
+     * Dùng Pessimistic Write Lock để ngăn race condition.
      */
     private void processSerialItem(BorrowRequestLine item,
                                    Equipment equipment,
@@ -280,22 +287,39 @@ public class BorrowUserServiceImpl implements BorrowUserService {
                 ? Collections.emptyList()
                 : item.getSelectedSkuIds();
 
-        if (selectedIds.size() != item.getQuantity()) {
-            throw new BadRequestException(
-                    "Number of selected SKU IDs must exactly match requested quantity for: "
-                            + equipment.getName()
-                            + ". Expected " + item.getQuantity()
-                            + ", got " + selectedIds.size() + ".");
-        }
+        List<EquipmentSku> lockedSkus;
 
-        // Pessimistic Write Lock — ngăn race condition khi 2 request đồng thời
-        List<EquipmentSku> lockedSkus = skuRepository.findByIdIn(selectedIds);
+        if (selectedIds.isEmpty()) {
+            // Auto-select: pick the first `quantity` AVAILABLE SKUs (FIFO, pessimistic lock)
+            lockedSkus = skuRepository.findTopNAvailableWithLock(
+                    equipment.getId(),
+                    SkuStatus.AVAILABLE,
+                    PageRequest.of(0, item.getQuantity()));
 
-        boolean allAvailableAndPresent = lockedSkus.size() == selectedIds.size()
-                && lockedSkus.stream().allMatch(s -> s.getStatus() == SkuStatus.AVAILABLE);
+            if (lockedSkus.size() < item.getQuantity()) {
+                throw new ConflictException(
+                        "Not enough available units for equipment: " + equipment.getName()
+                                + ". Available: " + lockedSkus.size()
+                                + ", requested: " + item.getQuantity() + ".");
+            }
+        } else {
+            // Explicit selection: validate count matches requested quantity
+            if (selectedIds.size() != item.getQuantity()) {
+                throw new BadRequestException(
+                        "Number of selected SKU IDs must exactly match requested quantity for: "
+                                + equipment.getName()
+                                + ". Expected " + item.getQuantity()
+                                + ", got " + selectedIds.size() + ".");
+            }
 
-        if (!allAvailableAndPresent) {
-            throw new ConflictException("One or more selected items are no longer available.");
+            lockedSkus = skuRepository.findByIdIn(selectedIds);
+
+            boolean allAvailableAndPresent = lockedSkus.size() == selectedIds.size()
+                    && lockedSkus.stream().allMatch(s -> s.getStatus() == SkuStatus.AVAILABLE);
+
+            if (!allAvailableAndPresent) {
+                throw new ConflictException("One or more selected items are no longer available.");
+            }
         }
 
         for (EquipmentSku sku : lockedSkus) {
@@ -306,6 +330,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
                     .build();
             detail.getAssignedSkus().add(detailSku);
         }
+        equipment.setAvailableQuantity(equipment.getAvailableQuantity() - lockedSkus.size());
     }
 
     /**
