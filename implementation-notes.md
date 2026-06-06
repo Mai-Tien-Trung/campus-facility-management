@@ -201,6 +201,12 @@ Lecturer did not pick up equipment after approval. Terminal for the borrow leg (
 
 `GET /api/v1/admin/borrow-requests/history` — statuses: `NOT_COLLECTED`, `BORROWED`, `RETURNED`, `REJECTED` (optional `?status=` for one of them; optional `keyword`, pagination).
 
+### Flyway / Hibernate startup
+
+- `spring.jpa.hibernate.ddl-auto=none` (schema owned by Flyway only).
+- `FlywayConfig`: migrate eagerly in `@Bean` factory; `entityManagerFactory` depends on `flyway` via `BeanFactoryPostProcessor`.
+- `V20260606100000__ensure_admin_notifications_table.sql` — idempotent repair if `admin_notifications` was missing when `validate` ran before migrations.
+
 ## Borrow `eventLocation` (2026-06-03)
 
 - DB: `borrow_requests.event_location` VARCHAR(300), nullable for legacy rows.
