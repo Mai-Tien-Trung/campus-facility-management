@@ -27,6 +27,7 @@ import com.capstone.campus_facility_management.service.CloudinaryService;
 import com.capstone.campus_facility_management.service.BorrowUserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -54,6 +55,9 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     private final BorrowInventoryHelper inventoryHelper;
     private final BorrowNotificationService borrowNotificationService;
 
+    @Value("${app.borrow.draft.window-minutes:30}")
+    private long draftWindowMinutes;
+
     private static final List<BorrowStatus> HISTORY_STATUSES = List.of(
             BorrowStatus.APPROVED,
             BorrowStatus.BORROWED,
@@ -72,9 +76,11 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     public BorrowResponse createBorrowRequest(BorrowCreateRequest request, UUID requesterId) {
         validateBorrowDates(request);
 
+        // Đơn bắt đầu ở DRAFT — user có draftWindowMinutes phút để sửa/hủy.
+        // Admin không thấy DRAFT; scheduler tự chuyển sang PENDING sau khi hết cửa sổ.
         BorrowRequest borrowRequest = BorrowRequest.builder()
                 .requesterId(requesterId)
-                .status(BorrowStatus.PENDING)
+                .status(BorrowStatus.DRAFT)
                 .eventPurpose(request.getEventPurpose())
                 .eventLocation(request.getEventLocation().trim())
                 .expectedBorrowDate(request.getExpectedBorrowDate())
@@ -84,9 +90,9 @@ public class BorrowUserServiceImpl implements BorrowUserService {
         processBorrowItems(request, borrowRequest);
 
         BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
-        log.info("Borrow request created: id={}, requester={}, items={}",
-                saved.getId(), requesterId, saved.getDetails().size());
-        borrowNotificationService.onRequestCreated(saved);
+        log.info("Borrow request created as DRAFT: id={}, requester={}, items={}, editDeadline={}",
+                saved.getId(), requesterId, saved.getDetails().size(),
+                saved.getCreatedAt() != null ? saved.getCreatedAt().plusMinutes(draftWindowMinutes) : "unknown");
         return borrowRequestMapper.toResponse(saved);
     }
 
@@ -124,13 +130,13 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Cập nhật đơn mượn (chỉ khi PENDING)
+    // Cập nhật đơn mượn (chỉ khi DRAFT và còn trong cửa sổ chỉnh sửa)
     // ─────────────────────────────────────────────────────────────────────────
 
     @Override
     @Transactional
     public BorrowResponse updateBorrowRequest(UUID id, BorrowUpdateRequest request, UUID requesterId) {
-        BorrowRequest borrowRequest = findOwnedPendingRequest(id, requesterId);
+        BorrowRequest borrowRequest = findOwnedDraftRequest(id, requesterId);
         validateBorrowDates(request);
 
         inventoryHelper.releaseInventory(borrowRequest);
@@ -149,18 +155,44 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Huỷ đơn mượn (chỉ khi PENDING)
+    // Huỷ đơn mượn (chỉ khi DRAFT và còn trong cửa sổ chỉnh sửa)
     // ─────────────────────────────────────────────────────────────────────────
 
     @Override
     @Transactional
     public void cancelBorrowRequest(UUID id, UUID requesterId) {
-        BorrowRequest borrowRequest = findOwnedPendingRequest(id, requesterId);
+        BorrowRequest borrowRequest = findOwnedDraftRequest(id, requesterId);
         inventoryHelper.releaseInventory(borrowRequest);
         borrowRequest.setStatus(BorrowStatus.CANCELLED);
-        BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
-        log.info("Borrow request cancelled: id={}, requester={}", id, requesterId);
-        borrowNotificationService.onRequestCancelled(saved);
+        borrowRequestRepository.save(borrowRequest);
+        // DRAFT bị hủy: admin chưa biết → không gửi thông báo hủy cho admin.
+        log.info("Borrow request cancelled (was DRAFT): id={}, requester={}", id, requesterId);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Gửi ngay — chuyển DRAFT → PENDING không cần đợi hết 30 phút
+    // ─────────────────────────────────────────────────────────────────────────
+
+    @Override
+    @Transactional
+    public BorrowResponse submitDraftRequest(UUID id, UUID requesterId) {
+        BorrowRequest request = borrowRequestRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Borrow request not found: " + id));
+
+        if (!request.getRequesterId().equals(requesterId)) {
+            throw new ResourceNotFoundException("Borrow request not found: " + id);
+        }
+
+        if (request.getStatus() != BorrowStatus.DRAFT) {
+            throw new BadRequestException(
+                    "Chỉ có thể gửi đơn đang ở trạng thái DRAFT. Trạng thái hiện tại: " + request.getStatus());
+        }
+
+        request.setStatus(BorrowStatus.PENDING);
+        BorrowRequest saved = borrowRequestRepository.save(request);
+        log.info("DRAFT→PENDING (manual submit): id={}, requester={}", id, requesterId);
+        borrowNotificationService.onRequestCreated(saved);
+        return borrowRequestMapper.toResponse(saved);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -348,10 +380,10 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     }
 
     /**
-     * Tìm đơn mượn theo id, kiểm tra chủ sở hữu và trạng thái PENDING.
+     * Tìm đơn mượn theo id, kiểm tra chủ sở hữu, trạng thái DRAFT và còn trong cửa sổ chỉnh sửa.
      * Dùng chung cho update và cancel.
      */
-    private BorrowRequest findOwnedPendingRequest(UUID id, UUID requesterId) {
+    private BorrowRequest findOwnedDraftRequest(UUID id, UUID requesterId) {
         BorrowRequest request = borrowRequestRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Borrow request not found: " + id));
 
@@ -359,10 +391,19 @@ public class BorrowUserServiceImpl implements BorrowUserService {
             throw new ResourceNotFoundException("Borrow request not found: " + id);
         }
 
-        if (request.getStatus() != BorrowStatus.PENDING) {
+        if (request.getStatus() != BorrowStatus.DRAFT) {
             throw new BadRequestException(
-                    "Only PENDING requests can be modified. Current status: " + request.getStatus());
+                    "Chỉ có thể sửa/hủy đơn trong vòng " + draftWindowMinutes
+                            + " phút sau khi tạo. Trạng thái hiện tại: " + request.getStatus());
         }
+
+        OffsetDateTime editDeadline = request.getCreatedAt().plusMinutes(draftWindowMinutes);
+        if (OffsetDateTime.now().isAfter(editDeadline)) {
+            throw new BadRequestException(
+                    "Đã hết thời gian chỉnh sửa. Đơn chỉ có thể được sửa hoặc hủy trong vòng "
+                            + draftWindowMinutes + " phút sau khi tạo.");
+        }
+
         return request;
     }
 }

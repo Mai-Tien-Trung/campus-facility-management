@@ -27,7 +27,7 @@ public class BorrowRequest extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 15)
     @Builder.Default
-    private BorrowStatus status = BorrowStatus.PENDING;
+    private BorrowStatus status = BorrowStatus.DRAFT;
 
     @Column(name = "event_name", nullable = false, length = 200)
     private String eventPurpose;

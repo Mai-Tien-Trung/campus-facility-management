@@ -51,11 +51,12 @@ public interface BorrowRequestRepository extends JpaRepository<BorrowRequest, UU
 
     /**
      * Admin — lấy tất cả đơn mượn, hỗ trợ filter theo status và danh sách requester.
-     * :status = null → tất cả status; :requesterIds = null → tất cả user.
+     * :status = null → tất cả status (nhưng luôn loại trừ DRAFT); :requesterIds = null → tất cả user.
      */
     @Query("""
             SELECT r FROM BorrowRequest r
-            WHERE (:status IS NULL OR r.status = :status)
+            WHERE r.status != com.capstone.campus_facility_management.common.enums.BorrowStatus.DRAFT
+              AND (:status IS NULL OR r.status = :status)
               AND (:requesterIds IS NULL OR r.requesterId IN :requesterIds)
             ORDER BY r.createdAt DESC
             """)
@@ -64,6 +65,17 @@ public interface BorrowRequestRepository extends JpaRepository<BorrowRequest, UU
             @Param("requesterIds") List<UUID> requesterIds,
             Pageable pageable
     );
+
+    /**
+     * Tìm các đơn DRAFT đã hết cửa sổ chỉnh sửa (createdAt <= cutoff).
+     * Dùng cho scheduler tự động chuyển DRAFT → PENDING.
+     */
+    @Query("""
+            SELECT r FROM BorrowRequest r
+            WHERE r.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.DRAFT
+              AND r.createdAt <= :cutoff
+            """)
+    List<BorrowRequest> findDraftRequestsPastWindow(@Param("cutoff") OffsetDateTime cutoff);
 
     /**
      * APPROVED requests past pickup deadline: expectedBorrowDate + 24h &lt; now.
