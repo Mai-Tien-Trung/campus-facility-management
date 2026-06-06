@@ -62,13 +62,23 @@ public interface BorrowUserService {
     BorrowResponse updateBorrowRequest(UUID id, BorrowUpdateRequest request, UUID requesterId);
 
     /**
-     * Huỷ đơn mượn — chỉ cho phép khi status = PENDING.
+     * Huỷ đơn mượn — chỉ cho phép khi status = DRAFT và còn trong cửa sổ chỉnh sửa.
      * Giải phóng SKU/số lượng đã đặt chỗ và đặt status = CANCELLED.
      *
      * @param id          UUID của đơn mượn
      * @param requesterId UUID người dùng đang đăng nhập (trích từ JWT)
      */
     void cancelBorrowRequest(UUID id, UUID requesterId);
+
+    /**
+     * User chủ động gửi đơn DRAFT lên admin ngay lập tức, không cần đợi hết 30 phút.
+     * DRAFT → PENDING; admin được thông báo; đơn bị khóa (không sửa/hủy được nữa).
+     *
+     * @param id          UUID của đơn mượn
+     * @param requesterId UUID người dùng đang đăng nhập (trích từ JWT)
+     * @return BorrowResponse cập nhật với status = PENDING và editDeadline = null
+     */
+    BorrowResponse submitDraftRequest(UUID id, UUID requesterId);
 
     /**
      * Lấy lịch sử mượn của user — trả các đơn ở trạng thái APPROVED, BORROWED,

@@ -1,0 +1,59 @@
+package com.capstone.campus_facility_management.scheduler;
+
+import com.capstone.campus_facility_management.common.enums.BorrowStatus;
+import com.capstone.campus_facility_management.entity.BorrowRequest;
+import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
+import com.capstone.campus_facility_management.service.BorrowNotificationService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+
+/**
+ * Quét định kỳ mỗi 5 phút, chuyển các đơn mượn DRAFT đã hết cửa sổ chỉnh sửa
+ * sang trạng thái PENDING và thông báo cho admin.
+ *
+ * <p>Luồng: DRAFT (user còn 30 phút) → PENDING (admin thấy và có thể duyệt).
+ */
+@Component
+@RequiredArgsConstructor
+@Slf4j
+public class BorrowDraftPromotionScheduler {
+
+    private final BorrowRequestRepository borrowRequestRepository;
+    private final BorrowNotificationService borrowNotificationService;
+
+    @Value("${app.borrow.draft.window-minutes:30}")
+    private long draftWindowMinutes;
+
+    /** Chạy mỗi 5 phút. */
+    @Scheduled(cron = "0 */5 * * * *")
+    @Transactional
+    public void promoteDraftRequests() {
+        try {
+            OffsetDateTime cutoff = OffsetDateTime.now().minusMinutes(draftWindowMinutes);
+            List<BorrowRequest> expired = borrowRequestRepository.findDraftRequestsPastWindow(cutoff);
+
+            if (expired.isEmpty()) {
+                return;
+            }
+
+            for (BorrowRequest request : expired) {
+                request.setStatus(BorrowStatus.PENDING);
+                borrowRequestRepository.save(request);
+                // Thông báo admin về đơn mượn mới (chỉ gửi sau khi hết cửa sổ DRAFT)
+                borrowNotificationService.onRequestCreated(request);
+                log.info("DRAFT→PENDING promoted: id={}, requester={}", request.getId(), request.getRequesterId());
+            }
+
+            log.info("Draft promotion job: {} request(s) promoted to PENDING", expired.size());
+        } catch (Exception e) {
+            log.error("Draft promotion job failed", e);
+        }
+    }
+}

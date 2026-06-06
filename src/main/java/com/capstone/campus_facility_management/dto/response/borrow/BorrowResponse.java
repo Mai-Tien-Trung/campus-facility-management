@@ -32,5 +32,12 @@ public class BorrowResponse {
     private String adminNote;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
+
+    /**
+     * Thời hạn chỉnh sửa/hủy của đơn DRAFT (= createdAt + cửa sổ DRAFT).
+     * Null nếu đơn không còn ở trạng thái DRAFT.
+     */
+    private OffsetDateTime editDeadline;
+
     private List<BorrowDetailResponse> details;
 }

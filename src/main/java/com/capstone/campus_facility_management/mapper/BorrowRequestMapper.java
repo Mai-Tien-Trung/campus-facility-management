@@ -1,17 +1,23 @@
 package com.capstone.campus_facility_management.mapper;
 
+import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowAssignedSkuResponse;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowDetailResponse;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
 import com.capstone.campus_facility_management.entity.BorrowDetailSku;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 
 @Component
 public class BorrowRequestMapper {
+
+    @Value("${app.borrow.draft.window-minutes:30}")
+    private long draftWindowMinutes;
 
     /** BorrowRequest entity → BorrowResponse DTO (nested details & SKUs). */
     public BorrowResponse toResponse(BorrowRequest entity) {
@@ -21,6 +27,11 @@ public class BorrowRequestMapper {
         List<BorrowDetailResponse> detailRows = entity.getDetails() == null
                 ? List.of()
                 : entity.getDetails().stream().map(this::toDetailResponse).toList();
+
+        OffsetDateTime editDeadline = entity.getStatus() == BorrowStatus.DRAFT && entity.getCreatedAt() != null
+                ? entity.getCreatedAt().plusMinutes(draftWindowMinutes)
+                : null;
+
         return BorrowResponse.builder()
                 .id(entity.getId())
                 .requesterId(entity.getRequesterId())
@@ -34,6 +45,7 @@ public class BorrowRequestMapper {
                 .adminNote(entity.getAdminNote())
                 .createdAt(entity.getCreatedAt())
                 .updatedAt(entity.getUpdatedAt())
+                .editDeadline(editDeadline)
                 .details(detailRows)
                 .build();
     }

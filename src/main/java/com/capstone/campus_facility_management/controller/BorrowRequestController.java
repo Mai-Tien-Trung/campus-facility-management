@@ -147,6 +147,23 @@ public class BorrowRequestController {
         return ResponseEntity.ok(ApiResponse.ok(null, "Borrow request cancelled successfully."));
     }
 
+    // ── POST /api/v1/borrow-requests/{id}/submit ─────────────────────────────
+
+    /**
+     * User chủ động gửi đơn DRAFT lên admin ngay lập tức.
+     * Chuyển DRAFT → PENDING và thông báo admin mà không cần đợi hết 30 phút.
+     */
+    @PostMapping("/{id}/submit")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<BorrowResponse>> submitDraftRequest(
+            @PathVariable UUID id,
+            HttpServletRequest httpRequest) {
+
+        UUID requesterId = resolveRequesterId(httpRequest);
+        BorrowResponse result = borrowRequestService.submitDraftRequest(id, requesterId);
+        return ResponseEntity.ok(ApiResponse.ok(result, "Borrow request submitted to admin successfully."));
+    }
+
     // ── POST /api/v1/borrow-requests/{id}/return ─────────────────────────────
 
     /**
