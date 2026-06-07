@@ -46,3 +46,6 @@ build/
 **/ .DS_Store
 #**/application.properties
 *.properties
+
+### Static assets (managed by FE, not tracked in BE repo) ###
+src/main/resources/static/avatars/
