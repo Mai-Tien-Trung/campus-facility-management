@@ -30,4 +30,12 @@ public interface EmailService {
      * @param model    biến truyền vào template Thymeleaf
      */
     void sendBorrowEmail(BorrowEmailType type, String toEmail, Map<String, Object> model);
+
+    /**
+     * Gửi email kèm link đặt lại mật khẩu khi người dùng yêu cầu quên mật khẩu.
+     *
+     * @param toEmail  email người nhận
+     * @param resetUrl link đặt lại mật khẩu chứa token
+     */
+    void sendPasswordResetLink(String toEmail, String resetUrl);
 }

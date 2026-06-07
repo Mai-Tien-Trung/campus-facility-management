@@ -3,6 +3,7 @@ package com.capstone.campus_facility_management.controller;
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.dto.request.*;
 import com.capstone.campus_facility_management.dto.response.AuthResponse;
+import com.capstone.campus_facility_management.dto.response.UserResponse;
 import com.capstone.campus_facility_management.service.AuthService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -106,5 +107,31 @@ public class AuthController {
     @GetMapping("/hash-test")
     public String hashTest() {
         return new BCryptPasswordEncoder().encode("Admin@123");
+    }
+
+    // -------------------------------------------------------
+    // PROFILE SELF-SERVICE
+    // -------------------------------------------------------
+
+    @GetMapping("/me")
+    public ResponseEntity<ApiResponse<UserResponse>> getMe(
+            @AuthenticationPrincipal String email) {
+        return ResponseEntity.ok(ApiResponse.ok(authService.getMe(email), "Profile retrieved."));
+    }
+
+    @PatchMapping("/me/password")
+    public ResponseEntity<ApiResponse<?>> changePassword(
+            @AuthenticationPrincipal String email,
+            @Valid @RequestBody ChangePasswordRequest request) {
+        authService.changePassword(email, request);
+        return ResponseEntity.ok(ApiResponse.ok("Password changed successfully."));
+    }
+
+    @PatchMapping("/me/avatar")
+    public ResponseEntity<ApiResponse<?>> selectAvatar(
+            @AuthenticationPrincipal String email,
+            @Valid @RequestBody SelectAvatarRequest request) {
+        authService.selectAvatar(email, request);
+        return ResponseEntity.ok(ApiResponse.ok("Avatar updated successfully."));
     }
 }

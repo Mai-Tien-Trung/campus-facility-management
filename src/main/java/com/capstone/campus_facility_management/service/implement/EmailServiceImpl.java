@@ -77,6 +77,27 @@ public class EmailServiceImpl implements EmailService {
     }
 
     // -------------------------------------------------------
+    // GỬI EMAIL LINK QUÊN MẬT KHẨU
+    // -------------------------------------------------------
+    @Override
+    @Async
+    public void sendPasswordResetLink(String toEmail, String resetUrl) {
+        try {
+            Context ctx = new Context();
+            ctx.setVariable("recipientEmail", toEmail);
+            ctx.setVariable("resetUrl", resetUrl);
+
+            String htmlBody = templateEngine.process("email-forgot-password", ctx);
+            send(toEmail, "[Campus FM] Yêu cầu đặt lại mật khẩu của bạn", htmlBody);
+
+            log.info("[Email] sendPasswordResetLink → {} [OK]", toEmail);
+        } catch (Exception e) {
+            log.error("[Email] sendPasswordResetLink → {} [FAILED]: {}", toEmail, e.getMessage());
+        }
+    }
+
+    // -------------------------------------------------------
+
     // GỬI EMAIL WORKFLOW ĐƠN MƯỢN
     // -------------------------------------------------------
     @Override

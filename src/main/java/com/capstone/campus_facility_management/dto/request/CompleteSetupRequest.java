@@ -13,4 +13,7 @@ public class CompleteSetupRequest {
 
     @NotBlank(message = "Confirm password is required.")
     private String confirmPassword;
+
+    // "MALE" or "FEMALE" - Optional gender selection for default avatar
+    private SelectAvatarRequest.Gender gender;
 }

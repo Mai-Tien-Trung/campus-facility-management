@@ -33,6 +33,7 @@ public class PasswordResetToken {
     private OffsetDateTime usedAt;
 
     @Column(nullable = false, updatable = false)
+    @Builder.Default
     private OffsetDateTime createdAt = OffsetDateTime.now();
 
     public boolean isValid() {
