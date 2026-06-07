@@ -89,6 +89,15 @@ public class AuthServiceImpl implements AuthService {
 
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         user.setMustChangePassword(false);
+
+        // Gán default avatar theo giới tính nếu được gửi lên lúc setup
+        if (request.getGender() != null) {
+            String avatarUrl = request.getGender() == SelectAvatarRequest.Gender.MALE
+                    ? AVATAR_MALE
+                    : AVATAR_FEMALE;
+            user.setAvatarUrl(avatarUrl);
+        }
+
         userRepository.save(user);
 
         return buildFullAuthResponse(user);
