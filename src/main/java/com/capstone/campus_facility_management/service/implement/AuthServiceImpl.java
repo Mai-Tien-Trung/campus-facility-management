@@ -10,6 +10,7 @@ import com.capstone.campus_facility_management.repository.PasswordResetTokenRepo
 import com.capstone.campus_facility_management.repository.RefreshTokenRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.AuthService;
+import com.capstone.campus_facility_management.service.EmailService;
 import com.capstone.campus_facility_management.utils.JwtUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -29,9 +30,7 @@ public class AuthServiceImpl implements AuthService {
     private final PasswordResetTokenRepository passwordResetTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
-
-    // EmailService will be injected after implementing (avoid circular dependency)
-    // private final EmailService emailService;
+    private final EmailService emailService;
 
     @Value("${app.frontend.url:http://localhost:3000}")
     private String frontendUrl;
@@ -151,8 +150,8 @@ public class AuthServiceImpl implements AuthService {
                     .build();
             passwordResetTokenRepository.save(resetToken);
 
-            String resetUrl = frontendUrl + "/reset-password?token=" + token;
-            // emailService.sendPasswordResetLink(user.getEmail(), resetUrl);
+            String resetUrl = frontendUrl + "/auth/reset-password?token=" + token;
+            emailService.sendPasswordResetLink(user.getEmail(), resetUrl);
         });
     }
 
