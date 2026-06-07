@@ -2,6 +2,7 @@ package com.capstone.campus_facility_management.service;
 
 import com.capstone.campus_facility_management.dto.request.*;
 import com.capstone.campus_facility_management.dto.response.AuthResponse;
+import com.capstone.campus_facility_management.dto.response.UserResponse;
 
 public interface AuthService {
     AuthResponse login(LoginRequest request);
@@ -10,4 +11,9 @@ public interface AuthService {
     void logout(String currentUserEmail);
     void forgotPassword(ForgotPasswordRequest request);
     void resetPassword(ResetPasswordRequest request);
+
+    // Profile self-service
+    UserResponse getMe(String currentUserEmail);
+    void changePassword(String currentUserEmail, ChangePasswordRequest request);
+    void selectAvatar(String currentUserEmail, SelectAvatarRequest request);
 }

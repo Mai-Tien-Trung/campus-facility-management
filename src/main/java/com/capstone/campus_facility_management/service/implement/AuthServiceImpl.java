@@ -2,9 +2,8 @@ package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.dto.request.*;
 import com.capstone.campus_facility_management.dto.response.AuthResponse;
-import com.capstone.campus_facility_management.entity.PasswordResetToken;
-import com.capstone.campus_facility_management.entity.RefreshToken;
-import com.capstone.campus_facility_management.entity.User;
+import com.capstone.campus_facility_management.dto.response.UserResponse;
+import com.capstone.campus_facility_management.entity.*;
 import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.PasswordResetTokenRepository;
@@ -175,8 +174,78 @@ public class AuthServiceImpl implements AuthService {
     }
 
     // -------------------------------------------------------
+    // GET ME
+    // -------------------------------------------------------
+    @Override
+    public UserResponse getMe(String currentUserEmail) {
+        User user = userRepository.findByEmail(currentUserEmail)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+        return toUserResponse(user);
+    }
+
+    // -------------------------------------------------------
+    // CHANGE PASSWORD (self-service)
+    // -------------------------------------------------------
+    @Override
+    @Transactional
+    public void changePassword(String currentUserEmail, ChangePasswordRequest request) {
+        User user = userRepository.findByEmail(currentUserEmail)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+
+        if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPasswordHash())) {
+            throw new BadRequestException("Current password is incorrect.");
+        }
+
+        if (!request.getNewPassword().equals(request.getConfirmPassword())) {
+            throw new BadRequestException("Confirm password does not match.");
+        }
+
+        if (passwordEncoder.matches(request.getNewPassword(), user.getPasswordHash())) {
+            throw new BadRequestException("New password must be different from the current password.");
+        }
+
+        user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
+        userRepository.save(user);
+    }
+
+    // -------------------------------------------------------
+    // SELECT AVATAR BY GENDER (self-service)
+    // -------------------------------------------------------
+    // Avatar tĩnh phục vụ từ src/main/resources/static/avatars/
+    // Spring Boot tự serve tại: <base-url>/avatars/default_male.png
+    private static final String AVATAR_MALE   = "/avatars/default_male.png";
+    private static final String AVATAR_FEMALE = "/avatars/default_female.png";
+
+    @Override
+    @Transactional
+    public void selectAvatar(String currentUserEmail, SelectAvatarRequest request) {
+        User user = userRepository.findByEmail(currentUserEmail)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+
+        String avatarUrl = request.getGender() == SelectAvatarRequest.Gender.MALE
+                ? AVATAR_MALE
+                : AVATAR_FEMALE;
+
+        user.setAvatarUrl(avatarUrl);
+        userRepository.save(user);
+    }
+
+    // -------------------------------------------------------
     // HELPER
     // -------------------------------------------------------
+    private UserResponse toUserResponse(User user) {
+        return UserResponse.builder()
+                .id(user.getId().toString())
+                .email(user.getEmail())
+                .fullName(user.getFullName())
+                .avatarUrl(user.getAvatarUrl())
+                .role(user.getRole())
+                .isActive(user.isActive())
+                .mustChangePassword(user.isMustChangePassword())
+                .createdAt(user.getCreatedAt())
+                .build();
+    }
+
     private AuthResponse buildFullAuthResponse(User user) {
         String accessToken = jwtUtil.generateAccessToken(
                 user.getId(), user.getEmail(), user.getRole(), "full");
