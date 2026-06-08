@@ -9,6 +9,14 @@ import lombok.NoArgsConstructor;
 
 import java.time.Instant;
 
+/**
+ * Response cho mọi endpoint liên quan venue booking.
+ *
+ * <p>Các field {@code venue*} được enrich từ {@code Venue} entity để FE hiển thị
+ * đầy đủ thông tin phòng (tên, vị trí, sức chứa, ảnh, mô tả) mà KHÔNG cần
+ * round-trip thêm {@code GET /api/v1/venues/{id}} — tránh N+1 request ở
+ * danh sách booking.</p>
+ */
 @Data
 @Builder
 @NoArgsConstructor
@@ -23,4 +31,14 @@ public class VenueBookingResponse {
     private VenueBookingStatus status;
     private VenueCheckInStatus checkInStatus;
     private Instant createdAt;
+
+    // ─── Venue info (enrich từ Venue entity) ──────────────────────────────────
+    /** Vị trí phòng (vd: "Tầng 3 - Tòa A1"). Có thể null nếu venue không set. */
+    private String venueLocation;
+    /** Sức chứa tối đa. Có thể null. */
+    private Integer venueCapacity;
+    /** Ảnh đầu tiên của venue (dùng làm thumbnail trong danh sách/chi tiết). Có thể null. */
+    private String venueImageUrl;
+    /** Mô tả ngắn về phòng. Có thể null. */
+    private String venueDescription;
 }

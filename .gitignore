@@ -49,3 +49,6 @@ build/
 
 ### Static assets (managed by FE, not tracked in BE repo) ###
 src/main/resources/static/avatars/
+
+# Claude auto-backup checkpoints (KHÔNG commit — checkpoint nội bộ của Claude)
+.backups/

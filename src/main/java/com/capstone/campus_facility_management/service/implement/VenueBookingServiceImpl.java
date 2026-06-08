@@ -8,6 +8,7 @@ import com.capstone.campus_facility_management.dto.response.VenueBookingResponse
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.entity.Venue;
 import com.capstone.campus_facility_management.entity.VenueBooking;
+import com.capstone.campus_facility_management.entity.VenueImage;
 import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
@@ -32,6 +33,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
     private final VenueRepository venueRepository;
     private final UserRepository userRepository;
 
+    // ─── BUSINESS RULES ────────────────────────────────────────────────────────
     @Override
     @Transactional
     public VenueBookingResponse createBooking(String email, VenueBookingCreateRequest request) {
@@ -124,35 +126,17 @@ public class VenueBookingServiceImpl implements VenueBookingService {
                 .build();
 
         VenueBooking saved = venueBookingRepository.save(booking);
-
-        return VenueBookingResponse.builder()
-                .id(saved.getId())
-                .venueId(saved.getVenue().getId())
-                .venueName(saved.getVenue().getName())
-                .email(saved.getUser().getEmail())
-                .startTime(saved.getStartTime())
-                .endTime(saved.getEndTime())
-                .status(saved.getStatus())
-                .checkInStatus(saved.getCheckInStatus())
-                .createdAt(saved.getCreatedAt())
-                .build();
+        return toResponse(saved);
     }
+
+    // ─── READ-ONLY methods cần @Transactional(readOnly = true) để giữ Hibernate
+    // session mở khi mapper truy cập venue (LAZY) và venue.images (LAZY) ────────
     @Override
+    @Transactional(readOnly = true)
     public List<VenueBookingResponse> getActiveBookings() {
         Instant now = Instant.now();
-
         return venueBookingRepository.findActiveBookings(now).stream()
-                .map(saved -> VenueBookingResponse.builder()
-                        .id(saved.getId())
-                        .venueId(saved.getVenue().getId())
-                        .venueName(saved.getVenue().getName())
-                        .email(saved.getUser().getEmail())
-                        .startTime(saved.getStartTime())
-                        .endTime(saved.getEndTime())
-                        .status(saved.getStatus())
-                        .checkInStatus(saved.getCheckInStatus())
-                        .createdAt(saved.getCreatedAt())
-                        .build())
+                .map(this::toResponse)
                 .toList();
     }
 
@@ -183,34 +167,50 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         }
 
         VenueBooking saved = venueBookingRepository.save(booking);
-
-        return VenueBookingResponse.builder()
-                .id(saved.getId())
-                .venueId(saved.getVenue().getId())
-                .venueName(saved.getVenue().getName())
-                .email(saved.getUser().getEmail())
-                .startTime(saved.getStartTime())
-                .endTime(saved.getEndTime())
-                .status(saved.getStatus())
-                .checkInStatus(saved.getCheckInStatus())
-                .createdAt(saved.getCreatedAt())
-                .build();
+        return toResponse(saved);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<VenueBookingResponse> getAllBookingSessions() {
         return venueBookingRepository.findAllBookings().stream()
-                .map(booking -> VenueBookingResponse.builder()
-                        .id(booking.getId())
-                        .venueId(booking.getVenue().getId())
-                        .venueName(booking.getVenue().getName())
-                        .email(booking.getUser().getEmail())
-                        .startTime(booking.getStartTime())
-                        .endTime(booking.getEndTime())
-                        .status(booking.getStatus())
-                        .checkInStatus(booking.getCheckInStatus())
-                        .createdAt(booking.getCreatedAt())
-                        .build())
+                .map(this::toResponse)
                 .toList();
+    }
+
+    // ─── MAPPER ────────────────────────────────────────────────────────────────
+
+    /**
+     * Convert {@link VenueBooking} entity sang {@link VenueBookingResponse} DTO
+     * kèm theo thông tin venue (location, capacity, image, description) để FE
+     * hiển thị trực tiếp mà không cần gọi thêm {@code GET /venues/{id}}.
+     *
+     * <p>Lưu ý: gọi sau khi entity đã được load — {@code venue} và {@code user}
+     * được fetch eager trong JPA mapping (VenueBooking.venue là EAGER theo
+     * default của Spring Data JPA cho {@code @ManyToOne} không có
+     * {@code FetchType.LAZY}).</p>
+     */
+    private VenueBookingResponse toResponse(VenueBooking booking) {
+        Venue venue = booking.getVenue();
+        String firstImageUrl = (venue != null && venue.getImages() != null && !venue.getImages().isEmpty())
+                ? venue.getImages().get(0).getImageUrl()
+                : null;
+
+        return VenueBookingResponse.builder()
+                .id(booking.getId())
+                .venueId(venue != null ? venue.getId() : null)
+                .venueName(venue != null ? venue.getName() : null)
+                .email(booking.getUser() != null ? booking.getUser().getEmail() : null)
+                .startTime(booking.getStartTime())
+                .endTime(booking.getEndTime())
+                .status(booking.getStatus())
+                .checkInStatus(booking.getCheckInStatus())
+                .createdAt(booking.getCreatedAt())
+                // Venue info enrich
+                .venueLocation(venue != null ? venue.getLocation() : null)
+                .venueCapacity(venue != null ? venue.getCapacity() : null)
+                .venueImageUrl(firstImageUrl)
+                .venueDescription(venue != null ? venue.getDescription() : null)
+                .build();
     }
 }
