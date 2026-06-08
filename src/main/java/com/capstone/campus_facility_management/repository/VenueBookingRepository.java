@@ -1,6 +1,8 @@
 package com.capstone.campus_facility_management.repository;
 
 import com.capstone.campus_facility_management.entity.VenueBooking;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -57,6 +59,52 @@ public interface VenueBookingRepository extends JpaRepository<VenueBooking, Inte
             @Param("venueId") Integer venueId,
             @Param("startTime") Instant startTime,
             @Param("endTime") Instant endTime
+    );
+
+    // ─── Mới bổ sung (2026-06-08) ─────────────────────────────────────────────
+
+    /**
+     * Lấy danh sách booking của 1 user, phân trang, lọc theo status (optional).
+     * Trả về {@link Page} để Spring Data tự serialize thành JSON paginated.
+     *
+     * <p>Sắp xếp mặc định theo {@code createdAt DESC} — booking mới nhất lên đầu.</p>
+     */
+    @Query(value = """
+                select vb from VenueBooking vb
+                where vb.user.email = :email
+                  and (:status is null or vb.status = :status)
+            """,
+            countQuery = """
+                select count(vb) from VenueBooking vb
+                where vb.user.email = :email
+                  and (:status is null or vb.status = :status)
+            """)
+    Page<VenueBooking> findMyBookings(
+            @Param("email") String email,
+            @Param("status") com.capstone.campus_facility_management.common.enums.VenueBookingStatus status,
+            Pageable pageable
+    );
+
+    /**
+     * Lấy lịch đặt phòng (schedule) của 1 venue trong khoảng thời gian [from, to].
+     * Chỉ trả về các booking còn hiệu lực (status = CONFIRMED).
+     *
+     * <p>Dùng cho trang chi tiết phòng ({@code GET /api/v1/venues/{id}/schedule}) —
+     * hiển thị các khung giờ đã được book để user không pick trùng.</p>
+     */
+    @Query("""
+                select vb
+                from VenueBooking vb
+                where vb.venue.id = :venueId
+                  and vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CONFIRMED
+                  and vb.startTime < :to
+                  and vb.endTime > :from
+                order by vb.startTime asc
+            """)
+    List<VenueBooking> findVenueSchedule(
+            @Param("venueId") Integer venueId,
+            @Param("from") Instant from,
+            @Param("to") Instant to
     );
 }
 

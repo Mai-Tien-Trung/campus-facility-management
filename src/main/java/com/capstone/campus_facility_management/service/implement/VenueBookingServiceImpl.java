@@ -8,7 +8,6 @@ import com.capstone.campus_facility_management.dto.response.VenueBookingResponse
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.entity.Venue;
 import com.capstone.campus_facility_management.entity.VenueBooking;
-import com.capstone.campus_facility_management.entity.VenueImage;
 import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
@@ -18,6 +17,11 @@ import com.capstone.campus_facility_management.repository.VenueRepository;
 import com.capstone.campus_facility_management.service.VenueBookingService;
 import com.capstone.campus_facility_management.utils.Validators.VenueBookingValidator;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +36,13 @@ public class VenueBookingServiceImpl implements VenueBookingService {
     private final VenueBookingRepository venueBookingRepository;
     private final VenueRepository venueRepository;
     private final UserRepository userRepository;
+
+    /**
+     * Cửa sổ hủy booking (giờ) — BE spec mục 3.2.
+     * Sau khoảng này, booking không thể tự hủy mà phải liên hệ admin.
+     */
+    @Value("${app.booking.cancel-window-hours:2}")
+    private int cancelWindowHours;
 
     // ─── BUSINESS RULES ────────────────────────────────────────────────────────
     @Override
@@ -174,6 +185,129 @@ public class VenueBookingServiceImpl implements VenueBookingService {
     @Transactional(readOnly = true)
     public List<VenueBookingResponse> getAllBookingSessions() {
         return venueBookingRepository.findAllBookings().stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    // ─── Mới bổ sung (2026-06-08) ─────────────────────────────────────────────
+
+    /**
+     * Lấy booking của user hiện tại — phân trang, filter status optional.
+     * Sắp xếp theo createdAt DESC (mới nhất lên đầu) — phù hợp UX trang "Đặt Sảnh".
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public Page<VenueBookingResponse> getMyBookings(String email, VenueBookingStatus status, int page, int size) {
+        if (email == null || email.isBlank()) {
+            throw new BadRequestException("Email is required");
+        }
+        if (size <= 0 || size > 100) {
+            throw new BadRequestException("Size must be between 1 and 100");
+        }
+        if (page < 0) {
+            throw new BadRequestException("Page must be >= 0");
+        }
+
+        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        Page<VenueBooking> result = venueBookingRepository.findMyBookings(email, status, pageable);
+        // Map từng phần tử trong page — Hibernate vẫn giữ session vì @Transactional(readOnly=true)
+        return result.map(this::toResponse);
+    }
+
+    /**
+     * Lấy chi tiết 1 booking.
+     * - User thường: chỉ xem được booking của mình
+     * - Admin: xem được tất cả
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public VenueBookingResponse getBookingById(String email, boolean isAdmin, Integer id) {
+        if (id == null) {
+            throw new BadRequestException("Booking id is required");
+        }
+
+        VenueBooking booking = venueBookingRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Venue booking not found with id: " + id));
+
+        // Phân quyền: user thường chỉ xem booking của mình
+        if (!isAdmin) {
+            if (booking.getUser() == null || !booking.getUser().getEmail().equals(email)) {
+                throw new AccessDeniedException("You are not allowed to view this booking");
+            }
+        }
+
+        return toResponse(booking);
+    }
+
+    /**
+     * Hủy booking — theo BE spec mục 3.2:
+     * 1. Chỉ chủ booking mới được hủy
+     * 2. Status phải = CONFIRMED
+     * 3. Phải trong vòng {@code cancelWindowHours} (mặc định 2h) kể từ createdAt
+     */
+    @Override
+    @Transactional
+    public VenueBookingResponse cancelBooking(String email, Integer id) {
+        if (id == null) {
+            throw new BadRequestException("Booking id is required");
+        }
+        if (email == null || email.isBlank()) {
+            throw new BadRequestException("Email is required");
+        }
+
+        VenueBooking booking = venueBookingRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Venue booking not found with id: " + id));
+
+        // 1. Chỉ chủ booking mới được hủy
+        if (booking.getUser() == null || !booking.getUser().getEmail().equals(email)) {
+            throw new AccessDeniedException("You are not allowed to cancel this booking");
+        }
+
+        // 2. Chỉ hủy được khi còn CONFIRMED
+        if (booking.getStatus() != VenueBookingStatus.CONFIRMED) {
+            throw new BadRequestException("Only confirmed bookings can be cancelled. Current status: " + booking.getStatus());
+        }
+
+        // 3. Phải trong cancel window
+        if (booking.getCreatedAt() == null) {
+            throw new BadRequestException("Booking has no createdAt timestamp — cannot validate cancel window");
+        }
+        Instant deadline = booking.getCreatedAt().plusSeconds(cancelWindowHours * 3600L);
+        if (Instant.now().isAfter(deadline)) {
+            throw new BadRequestException(
+                    "Cancel window expired. Bookings can only be cancelled within " +
+                            cancelWindowHours + " hours of creation."
+            );
+        }
+
+        booking.setStatus(VenueBookingStatus.CANCELLED);
+        VenueBooking saved = venueBookingRepository.save(booking);
+        return toResponse(saved);
+    }
+
+    /**
+     * Lấy lịch đặt phòng (chỉ status=CONFIRMED) của 1 venue trong [from, to].
+     * Trả 404 nếu venue không tồn tại.
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public List<VenueBookingResponse> getVenueSchedule(Integer venueId, Instant from, Instant to) {
+        if (venueId == null) {
+            throw new BadRequestException("Venue id is required");
+        }
+        if (from == null || to == null) {
+            throw new BadRequestException("From and to are required");
+        }
+        if (!to.isAfter(from)) {
+            throw new BadRequestException("'to' must be after 'from'");
+        }
+
+        // Verify venue tồn tại — trả 404 thay vì empty list mơ hồ
+        if (!venueRepository.existsById(venueId)) {
+            throw new ResourceNotFoundException("Venue not found with id: " + venueId);
+        }
+
+        return venueBookingRepository.findVenueSchedule(venueId, from, to).stream()
                 .map(this::toResponse)
                 .toList();
     }

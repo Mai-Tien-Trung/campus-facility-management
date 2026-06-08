@@ -2,14 +2,20 @@ package com.capstone.campus_facility_management.controller;
 
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.dto.request.VenueRequest;
+import com.capstone.campus_facility_management.dto.response.VenueBookingResponse;
 import com.capstone.campus_facility_management.dto.response.VenueResponse;
+import com.capstone.campus_facility_management.service.VenueBookingService;
 import com.capstone.campus_facility_management.service.VenueService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+
+import java.time.Instant;
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/venues")
@@ -17,6 +23,7 @@ import org.springframework.web.bind.annotation.*;
 public class VenueController {
 
     private final VenueService venueService;
+    private final VenueBookingService venueBookingService;
 
     // -------------------------------------------------------
     // GET ALL
@@ -39,6 +46,34 @@ public class VenueController {
         VenueResponse venue = venueService.getVenueById(id);
         return ResponseEntity.ok(
                 ApiResponse.ok(venue, "Venue retrieved successfully.")
+        );
+    }
+
+    // -------------------------------------------------------
+    // GET SCHEDULE — lịch đặt phòng trong khoảng thời gian (mới bổ sung 2026-06-08)
+    // -------------------------------------------------------
+
+    /**
+     * Lấy lịch đặt phòng (chỉ status=CONFIRMED) của 1 venue trong khoảng [from, to].
+     * Dùng cho trang chi tiết phòng — hiển thị các khung giờ đã được book.
+     *
+     * <p>Query params (bắt buộc):
+     * <ul>
+     *   <li>{@code from} — ISO-8601 instant (vd: 2026-06-08T00:00:00Z)</li>
+     *   <li>{@code to}   — ISO-8601 instant (vd: 2026-06-15T23:59:59Z)</li>
+     * </ul>
+     * </p>
+     */
+    @GetMapping("/{id}/schedule")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<List<VenueBookingResponse>>> getVenueSchedule(
+            @PathVariable int id,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to
+    ) {
+        List<VenueBookingResponse> schedule = venueBookingService.getVenueSchedule(id, from, to);
+        return ResponseEntity.ok(
+                ApiResponse.ok(schedule, "Venue schedule retrieved successfully.")
         );
     }
 
