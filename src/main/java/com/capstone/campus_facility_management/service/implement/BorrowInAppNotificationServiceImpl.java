@@ -14,6 +14,7 @@ import com.capstone.campus_facility_management.service.SseNotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
@@ -38,7 +39,7 @@ public class BorrowInAppNotificationServiceImpl implements BorrowInAppNotificati
     private final SseNotificationService sseNotificationService;
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void notifyAdmins(BorrowEmailType emailType, BorrowRequest request) {
         InAppNotificationType type = InAppNotificationType.fromBorrowEmail(emailType);
         String body = buildBody(emailType, request, null);
@@ -48,7 +49,7 @@ public class BorrowInAppNotificationServiceImpl implements BorrowInAppNotificati
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void notifyAdminsReminder(BorrowEmailType emailType, BorrowRequest request, String extraContext) {
         InAppNotificationType type = InAppNotificationType.fromBorrowEmail(emailType);
         String body = buildBody(emailType, request, extraContext);
@@ -59,7 +60,7 @@ public class BorrowInAppNotificationServiceImpl implements BorrowInAppNotificati
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void notifyRequester(BorrowEmailType emailType, BorrowRequest request) {
         UUID requesterId = request.getRequesterId();
         if (!userRepository.existsById(requesterId)) {
@@ -72,7 +73,7 @@ public class BorrowInAppNotificationServiceImpl implements BorrowInAppNotificati
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void notifyRequesterReminder(BorrowEmailType emailType, BorrowRequest request, String extraContext) {
         UUID requesterId = request.getRequesterId();
         if (!userRepository.existsById(requesterId)) {
