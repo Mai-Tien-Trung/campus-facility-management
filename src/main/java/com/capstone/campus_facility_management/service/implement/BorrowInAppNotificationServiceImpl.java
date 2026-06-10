@@ -2,6 +2,8 @@ package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.BorrowEmailType;
 import com.capstone.campus_facility_management.common.enums.InAppNotificationType;
+import com.capstone.campus_facility_management.config.BorrowTimingProperties;
+import com.capstone.campus_facility_management.utils.DurationDisplayUtil;
 import com.capstone.campus_facility_management.dto.response.BorrowNotificationPayload;
 import com.capstone.campus_facility_management.dto.response.NotificationResponse;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
@@ -33,6 +35,7 @@ public class BorrowInAppNotificationServiceImpl implements BorrowInAppNotificati
             DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy", Locale.forLanguageTag("vi-VN"));
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
+    private final BorrowTimingProperties borrowTiming;
     private final InAppNotificationRepository notificationRepository;
     private final UserRepository userRepository;
     private final BorrowInAppIdempotencyService idempotencyService;
@@ -158,7 +161,8 @@ public class BorrowInAppNotificationServiceImpl implements BorrowInAppNotificati
             case USER_HANDOVER_BORROWED -> "Thiết bị cho \"" + purpose + "\" đã được bàn giao. Hạn trả: "
                     + formatDate(request.getExpectedReturnDate());
             case USER_NOT_COLLECTED -> "Đơn \"" + purpose + "\" được ghi nhận không đến nhận.";
-            case USER_NOT_COLLECTED_AUTO -> "Đơn \"" + purpose + "\" đã hết hạn nhận thiết bị (tự động sau 24h).";
+            case USER_NOT_COLLECTED_AUTO -> "Đơn \"" + purpose + "\" đã hết hạn nhận thiết bị (tự động sau "
+                    + DurationDisplayUtil.formatVietnamese(borrowTiming.getPickup().getGracePeriod()) + ").";
             case USER_RETURN_CONFIRMED -> "Đơn \"" + purpose + "\" đã hoàn tất — admin đã xác nhận trả.";
             case USER_PICKUP_REMINDER -> "Nhắc nhận thiết bị cho \"" + purpose + "\""
                     + (extra != null ? " — " + extra : "") + ".";
