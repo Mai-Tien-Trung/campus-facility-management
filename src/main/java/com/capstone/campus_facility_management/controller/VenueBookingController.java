@@ -15,8 +15,6 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.List;
-
 @RestController
 @RequestMapping("/api/v1/venue-bookings")
 @RequiredArgsConstructor
@@ -24,6 +22,11 @@ public class VenueBookingController {
 
     private final VenueBookingService venueBookingService;
 
+
+    /**
+     * Tạo booking sảnh.
+     * Actor: ADMIN, USER
+     */
     @PostMapping("/create")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<VenueBookingResponse>> createBooking(
@@ -37,15 +40,30 @@ public class VenueBookingController {
                 .body(ApiResponse.ok(response, "Venue booking confirmed successfully."));
     }
 
-    @GetMapping("/active")
+    /**
+     * Checkin sảnh.
+     * Actor: User
+     * Description: User checkin để tránh việc hệ thống chuyển lịch booking sang NO_SHOW sau 30p kể từ khi
+     * bắt đầu lịch đă đặt trước
+     */
+
+    @PostMapping("/{id}/check-in")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<ApiResponse<List<VenueBookingResponse>>> getActiveBookings() {
-        return ResponseEntity.ok(
-                ApiResponse.ok(venueBookingService.getActiveBookings(), "Active venue bookings retrieved successfully.")
-        );
+    public ResponseEntity<ApiResponse<VenueBookingResponse>> checkInBooking(
+            @PathVariable("id") Integer id,
+            Authentication authentication
+    ) {
+        String email = authentication.getName();
+        VenueBookingResponse response = venueBookingService.checkInBooking(email, id);
+        return ResponseEntity.ok(ApiResponse.ok(response, "Venue booking checked in successfully."));
     }
 
-    @PostMapping("/{id}/checkout")
+    /**
+     * Checkout sảnh.
+     * Actor: User
+     * Description: User checkout để có thể kết thúc sớm lịch đặt sãnh
+     */
+    @PostMapping("/{id}/check-out")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<VenueBookingResponse>> checkoutBooking(
             @PathVariable("id") Integer id,
@@ -57,11 +75,30 @@ public class VenueBookingController {
         return ResponseEntity.ok(ApiResponse.ok(response, "Venue booking checked out successfully."));
     }
 
+    /**
+     * Lấy tất cả booking.
+     * Actor: ADMIN
+     * <p>Query params (tất cả optional):
+     * <ul>
+     *   <li>{@code status} — filter theo trạng thái (CONFIRMED, CANCELLED, COMPLETED)</li>
+     *   <li>{@code page}   — trang bắt đầu từ 0 (default 0)</li>
+     *   <li>{@code size}   — số item / trang (default 10, max 100)</li>
+     * </ul>
+     * </p>
+     */
+
     @GetMapping("/sessions")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<ApiResponse<List<VenueBookingResponse>>> getAllBookingSessions() {
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<Page<VenueBookingResponse>>> getAllBookingSessions(
+            @RequestParam(required = false) VenueBookingStatus status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size
+    ) {
+        Page<VenueBookingResponse> result =
+                venueBookingService.getAllBookingSessions(status, page, size);
+
         return ResponseEntity.ok(
-                ApiResponse.ok(venueBookingService.getAllBookingSessions(), "All booking sessions retrieved successfully.")
+                ApiResponse.ok(result, "All venue bookings retrieved successfully.")
         );
     }
 
@@ -124,6 +161,18 @@ public class VenueBookingController {
         return ResponseEntity.ok(ApiResponse.ok(response, "Venue booking cancelled successfully."));
     }
 
+    /**
+     * Xoá booking
+     * Actor: ADMIN
+     * Description: Xoá 1 booking khỏi database.
+     * Logic:
+     */
+    @DeleteMapping("delete-record/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<Void>> deleteBooking(@PathVariable("id") Integer id) {
+        venueBookingService.deleteBooking(id);
+        return ResponseEntity.ok(ApiResponse.ok(null, "Venue booking deleted successfully."));
+    }
     // ─── Helpers ──────────────────────────────────────────────────────────────
 
     /**

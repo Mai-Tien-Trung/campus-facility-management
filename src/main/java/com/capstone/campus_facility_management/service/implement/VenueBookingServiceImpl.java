@@ -182,11 +182,28 @@ public class VenueBookingServiceImpl implements VenueBookingService {
     }
 
     @Override
-    @Transactional(readOnly = true)
-    public List<VenueBookingResponse> getAllBookingSessions() {
-        return venueBookingRepository.findAllBookings().stream()
-                .map(this::toResponse)
-                .toList();
+    public Page<VenueBookingResponse> getAllBookingSessions(
+            VenueBookingStatus status,
+            int page,
+            int size
+    ) {
+        size = Math.min(size, 100);
+
+        Pageable pageable = PageRequest.of(
+                page,
+                size,
+                Sort.by(Sort.Direction.DESC, "createdAt")
+        );
+
+        Page<VenueBooking> bookings;
+
+        if (status != null) {
+            bookings = venueBookingRepository.findByStatus(status, pageable);
+        } else {
+            bookings = venueBookingRepository.findAll(pageable);
+        }
+
+        return bookings.map(this::toResponse);
     }
 
     // ─── Mới bổ sung (2026-06-08) ─────────────────────────────────────────────
@@ -347,4 +364,54 @@ public class VenueBookingServiceImpl implements VenueBookingService {
                 .venueDescription(venue != null ? venue.getDescription() : null)
                 .build();
     }
+
+    // ─── Mới bổ sung (2026-06-10) ─────────────────────────────────────────────
+    @Override
+    @Transactional
+    public VenueBookingResponse checkInBooking(String email, Integer bookingId) {
+        if (bookingId == null) {
+            throw new BadRequestException("Booking id is required");
+        }
+        if (email == null || email.isBlank()) {
+            throw new BadRequestException("Email is required");
+        }
+
+        VenueBooking booking = venueBookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Venue booking not found with id: " + bookingId));
+
+        // Only owner can check in
+        if (booking.getUser() == null || !booking.getUser().getEmail().equals(email)) {
+            throw new AccessDeniedException("You are not allowed to check in this booking");
+        }
+
+        // Only confirmed bookings can be checked in
+        if (booking.getStatus() != VenueBookingStatus.CONFIRMED) {
+            throw new BadRequestException("Only confirmed bookings can be checked in");
+        }
+
+        // Prevent duplicate check-in
+        if (booking.getCheckInStatus() == VenueCheckInStatus.CHECKED_IN) {
+            throw new BadRequestException("Booking is already checked in");
+        }
+
+        booking.setCheckInStatus(VenueCheckInStatus.CHECKED_IN);
+        VenueBooking saved = venueBookingRepository.save(booking);
+
+        return toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public void deleteBooking(Integer bookingId) {
+        if (bookingId == null) {
+            throw new BadRequestException("Booking id is required");
+        }
+
+        VenueBooking booking = venueBookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Venue booking not found with id: " + bookingId));
+
+
+        venueBookingRepository.delete(booking);
+    }
 }
+

@@ -17,15 +17,26 @@ public interface VenueBookingService {
     List<VenueBookingResponse> getActiveBookings();
 
     /**
-     * Checkout (check-in) booking — chuyển status sang COMPLETED.
-     * Chỉ chủ booking mới được checkout.
+     * Check in a venue booking.
+     * Only the booking owner can check in, and only confirmed bookings are allowed.
+     */
+    VenueBookingResponse checkInBooking(String email, Integer bookingId);
+
+
+    /**
+     * Checkout booking — chuyển status sang COMPLETED.
+     * Chỉ chủ booking hoặc admin mới được checkout.
      */
     VenueBookingResponse checkoutBooking(String email, Integer bookingId);
 
     /**
      * Lấy tất cả booking sessions (admin) — không filter thời gian, sort createdAt DESC.
      */
-    List<VenueBookingResponse> getAllBookingSessions();
+    Page<VenueBookingResponse> getAllBookingSessions(
+            VenueBookingStatus status,
+            int page,
+            int size
+    );
 
     // ─── Mới bổ sung (2026-06-08) ─────────────────────────────────────────────
 
@@ -63,4 +74,12 @@ public interface VenueBookingService {
      * Dùng cho trang chi tiết phòng.
      */
     List<VenueBookingResponse> getVenueSchedule(Integer venueId, Instant from, Instant to);
+
+    /**
+     * Delete (admin) a venue booking by id.
+     * This implementation performs a soft delete by setting status = CANCELLED.
+     *
+     * @param bookingId id of the booking to delete
+     */
+    void deleteBooking(Integer bookingId);
 }

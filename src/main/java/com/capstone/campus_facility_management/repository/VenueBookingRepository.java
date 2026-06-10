@@ -1,5 +1,6 @@
 package com.capstone.campus_facility_management.repository;
 
+import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
 import com.capstone.campus_facility_management.entity.VenueBooking;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -105,6 +106,11 @@ public interface VenueBookingRepository extends JpaRepository<VenueBooking, Inte
             @Param("venueId") Integer venueId,
             @Param("from") Instant from,
             @Param("to") Instant to
+    );
+
+    Page<VenueBooking> findByStatus(
+            VenueBookingStatus status,
+            Pageable pageable
     );
 }
 
