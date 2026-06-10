@@ -7,6 +7,7 @@ import com.capstone.campus_facility_management.dto.response.VenueBookingResponse
 import com.capstone.campus_facility_management.service.VenueBookingService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.apache.xmlbeans.impl.xb.xsdschema.Public;
 import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -173,6 +174,21 @@ public class VenueBookingController {
         venueBookingService.deleteBooking(id);
         return ResponseEntity.ok(ApiResponse.ok(null, "Venue booking deleted successfully."));
     }
+
+    /**
+     * Lấy booking đang diễn ra của 1 venue
+     * Actors: Admin/User
+     * Description: Người dùng sẽ nhìn thấy được session đang diễn ra của 1 venue nào đó
+     * Usage: trang chi tiết phòng, embed cho dashboard
+     */
+    @GetMapping("/{venueId}/active-booking")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<VenueBookingResponse>> getActiveBookingByVenueId(
+            @PathVariable Integer venueId) {
+        VenueBookingResponse response = venueBookingService.getActiveBookingByVenueId(venueId);
+        return ResponseEntity.ok(ApiResponse.ok(response, "Venue active booking retrieved successfully."));
+    }
+
     // ─── Helpers ──────────────────────────────────────────────────────────────
 
     /**

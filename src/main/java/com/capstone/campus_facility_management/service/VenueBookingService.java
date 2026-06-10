@@ -3,6 +3,7 @@ package com.capstone.campus_facility_management.service;
 import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
 import com.capstone.campus_facility_management.dto.request.VenueBookingCreateRequest;
 import com.capstone.campus_facility_management.dto.response.VenueBookingResponse;
+import com.capstone.campus_facility_management.entity.Venue;
 import org.springframework.data.domain.Page;
 
 import java.time.Instant;
@@ -15,6 +16,8 @@ public interface VenueBookingService {
      * Lấy danh sách booking ACTIVE (status=CONFIRMED, endTime > now) — public cho calendar view.
      */
     List<VenueBookingResponse> getActiveBookings();
+
+    VenueBookingResponse getActiveBookingByVenueId(Integer venueId);
 
     /**
      * Check in a venue booking.

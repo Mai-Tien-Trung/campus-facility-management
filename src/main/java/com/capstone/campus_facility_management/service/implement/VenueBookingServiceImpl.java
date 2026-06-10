@@ -29,6 +29,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.List;
 
+import static org.springframework.data.jpa.domain.AbstractPersistable_.id;
+
 @Service
 @RequiredArgsConstructor
 public class VenueBookingServiceImpl implements VenueBookingService {
@@ -412,6 +414,18 @@ public class VenueBookingServiceImpl implements VenueBookingService {
 
 
         venueBookingRepository.delete(booking);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public VenueBookingResponse getActiveBookingByVenueId(Integer venueId) {
+        if (venueId == null) {
+            throw new BadRequestException("Venue id is required");
+        }
+        VenueBooking booking = venueBookingRepository.findActiveBookingByVenueId(venueId, Instant.now())
+                .orElseThrow(() -> new ResourceNotFoundException("No active booking found for venue id: " + venueId));
+
+         return toResponse(booking);
     }
 }
 
