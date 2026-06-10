@@ -1,6 +1,8 @@
 package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
+import com.capstone.campus_facility_management.config.BorrowTimingProperties;
+import com.capstone.campus_facility_management.utils.DurationDisplayUtil;
 import com.capstone.campus_facility_management.common.enums.ItemCondition;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
@@ -27,7 +29,6 @@ import com.capstone.campus_facility_management.service.CloudinaryService;
 import com.capstone.campus_facility_management.service.BorrowUserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -54,9 +55,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     private final CloudinaryService cloudinaryService;
     private final BorrowInventoryHelper inventoryHelper;
     private final BorrowNotificationService borrowNotificationService;
-
-    @Value("${app.borrow.draft.window-minutes:30}")
-    private long draftWindowMinutes;
+    private final BorrowTimingProperties borrowTiming;
 
     private static final List<BorrowStatus> HISTORY_STATUSES = List.of(
             BorrowStatus.APPROVED,
@@ -76,7 +75,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     public BorrowResponse createBorrowRequest(BorrowCreateRequest request, UUID requesterId) {
         validateBorrowDates(request);
 
-        // Đơn bắt đầu ở DRAFT — user có draftWindowMinutes phút để sửa/hủy.
+        // Đơn bắt đầu ở DRAFT — user có cửa sổ chỉnh sửa (app.borrow.draft.window-period) để sửa/hủy.
         // Admin không thấy DRAFT; scheduler tự chuyển sang PENDING sau khi hết cửa sổ.
         BorrowRequest borrowRequest = BorrowRequest.builder()
                 .requesterId(requesterId)
@@ -92,7 +91,8 @@ public class BorrowUserServiceImpl implements BorrowUserService {
         BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
         log.info("Borrow request created as DRAFT: id={}, requester={}, items={}, editDeadline={}",
                 saved.getId(), requesterId, saved.getDetails().size(),
-                saved.getCreatedAt() != null ? saved.getCreatedAt().plusMinutes(draftWindowMinutes) : "unknown");
+                saved.getCreatedAt() != null
+                        ? saved.getCreatedAt().plus(borrowTiming.getDraft().getWindowPeriod()) : "unknown");
         return borrowRequestMapper.toResponse(saved);
     }
 
@@ -391,17 +391,20 @@ public class BorrowUserServiceImpl implements BorrowUserService {
             throw new ResourceNotFoundException("Borrow request not found: " + id);
         }
 
+        var draftWindow = borrowTiming.getDraft().getWindowPeriod();
+        String draftWindowLabel = DurationDisplayUtil.formatVietnamese(draftWindow);
+
         if (request.getStatus() != BorrowStatus.DRAFT) {
             throw new BadRequestException(
-                    "Chỉ có thể sửa/hủy đơn trong vòng " + draftWindowMinutes
-                            + " phút sau khi tạo. Trạng thái hiện tại: " + request.getStatus());
+                    "Chỉ có thể sửa/hủy đơn trong vòng " + draftWindowLabel
+                            + " sau khi tạo. Trạng thái hiện tại: " + request.getStatus());
         }
 
-        OffsetDateTime editDeadline = request.getCreatedAt().plusMinutes(draftWindowMinutes);
+        OffsetDateTime editDeadline = request.getCreatedAt().plus(draftWindow);
         if (OffsetDateTime.now().isAfter(editDeadline)) {
             throw new BadRequestException(
                     "Đã hết thời gian chỉnh sửa. Đơn chỉ có thể được sửa hoặc hủy trong vòng "
-                            + draftWindowMinutes + " phút sau khi tạo.");
+                            + draftWindowLabel + " sau khi tạo.");
         }
 
         return request;

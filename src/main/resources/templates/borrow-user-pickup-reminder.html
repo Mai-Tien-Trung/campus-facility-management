@@ -65,14 +65,14 @@
       </div>
       <div class="row">
         <span class="row-label">Còn lại</span>
-        <span class="row-value" th:text="${hoursLeftDisplay}">khoảng 12 giờ</span>
+        <span class="row-value" th:text="${timeLeftDisplay}">khoảng 12 giờ</span>
       </div>
     </div>
 
     <div class="info">
       <span class="info-icon">⚠️</span>
       <span class="info-text">
-        Sau <strong th:text="${gracePeriodHours}">24</strong> giờ kể từ thời điểm nhận dự kiến,
+        Sau <strong th:text="${gracePeriodDisplay}">24 giờ</strong> kể từ thời điểm nhận dự kiến,
         nếu chưa được bàn giao, hệ thống sẽ tự huỷ đơn của bạn.
       </span>
     </div>
