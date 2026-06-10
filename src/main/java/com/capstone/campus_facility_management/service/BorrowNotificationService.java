@@ -48,5 +48,5 @@ public interface BorrowNotificationService {
     void remindAdminStalePending(BorrowRequest request, long staleHours);
 
     /** Reminder cho user về lịch nhận thiết bị sắp tới (U7). */
-    void remindUserPickup(BorrowRequest request, long hoursUntilDeadline);
+    void remindUserPickup(BorrowRequest request, java.time.Duration timeUntilDeadline);
 }

@@ -1,6 +1,8 @@
 package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
+import com.capstone.campus_facility_management.config.BorrowTimingProperties;
+import com.capstone.campus_facility_management.utils.DurationDisplayUtil;
 import com.capstone.campus_facility_management.common.enums.ItemCondition;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowDisapproveDetailRequest;
@@ -37,10 +39,6 @@ import java.util.stream.Collectors;
 @Slf4j
 public class BorrowAdminServiceImpl implements BorrowAdminService {
 
-    private static final int PICKUP_GRACE_HOURS = 24;
-    private static final String AUTO_NOT_COLLECTED_NOTE =
-            "Auto: not collected within 24 hours after expected borrow date.";
-
     private static final List<BorrowStatus> ADMIN_HISTORY_STATUSES = List.of(
             BorrowStatus.NOT_COLLECTED,
             BorrowStatus.BORROWED,
@@ -54,6 +52,7 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
     private final BorrowRequestMapper borrowRequestMapper;
     private final BorrowInventoryHelper inventoryHelper;
     private final BorrowNotificationService borrowNotificationService;
+    private final BorrowTimingProperties borrowTiming;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Admin — lấy tất cả đơn mượn
@@ -173,15 +172,18 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
     @Override
     @Transactional
     public int expireApprovedNotCollected() {
-        OffsetDateTime cutoff = OffsetDateTime.now().minusHours(PICKUP_GRACE_HOURS);
+        var gracePeriod = borrowTiming.getPickup().getGracePeriod();
+        OffsetDateTime cutoff = OffsetDateTime.now().minus(gracePeriod);
         List<BorrowRequest> expired = borrowRequestRepository.findApprovedPastPickupDeadline(cutoff);
+        String autoNote = "Auto: not collected within "
+                + DurationDisplayUtil.formatVietnamese(gracePeriod) + " after expected borrow date.";
 
         List<BorrowRequest> updated = new java.util.ArrayList<>();
         for (BorrowRequest borrowRequest : expired) {
             if (borrowRequest.getStatus() != BorrowStatus.APPROVED) {
                 continue;
             }
-            finalizeHandover(borrowRequest, false, AUTO_NOT_COLLECTED_NOTE);
+            finalizeHandover(borrowRequest, false, autoNote);
             updated.add(borrowRequest);
         }
 

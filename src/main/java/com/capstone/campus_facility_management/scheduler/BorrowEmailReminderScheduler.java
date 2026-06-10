@@ -1,11 +1,11 @@
 package com.capstone.campus_facility_management.scheduler;
 
+import com.capstone.campus_facility_management.config.BorrowTimingProperties;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,19 +31,15 @@ public class BorrowEmailReminderScheduler {
 
     private final BorrowRequestRepository borrowRequestRepository;
     private final BorrowNotificationService borrowNotificationService;
-
-    @Value("${app.borrow.email.reminder.pending-hours:24}")
-    private long stalePendingHours;
-
-    @Value("${app.borrow.email.reminder.pickup-hours-before:24}")
-    private long pickupHoursBefore;
+    private final BorrowTimingProperties borrowTiming;
 
     /** Quét đơn PENDING quá hạn và nhắc admin — mỗi giờ. */
     @Scheduled(cron = "0 0 * * * *")
     @Transactional(readOnly = true)
     public void remindStalePendingRequests() {
         try {
-            OffsetDateTime cutoff = OffsetDateTime.now().minusHours(stalePendingHours);
+            Duration stalePendingPeriod = borrowTiming.getEmail().getReminder().getPendingPeriod();
+            OffsetDateTime cutoff = OffsetDateTime.now().minus(stalePendingPeriod);
             List<BorrowRequest> stale = borrowRequestRepository.findStalePendingRequests(cutoff);
             if (stale.isEmpty()) {
                 return;
@@ -52,30 +48,37 @@ public class BorrowEmailReminderScheduler {
                 long hoursOld = Duration.between(request.getCreatedAt(), OffsetDateTime.now()).toHours();
                 borrowNotificationService.remindAdminStalePending(request, hoursOld);
             }
-            log.info("Stale PENDING reminder dispatched for {} request(s) (>= {}h old)",
-                    stale.size(), stalePendingHours);
+            log.info("Stale PENDING reminder dispatched for {} request(s) (>= {} old)",
+                    stale.size(), stalePendingPeriod);
         } catch (Exception e) {
             log.error("Stale PENDING reminder job failed", e);
         }
     }
 
-    /** Nhắc user về lịch nhận thiết bị sắp tới — mỗi giờ. */
-    @Scheduled(cron = "0 30 * * * *")
-    @Transactional(readOnly = true)
+    /**
+     * Nhắc user về lịch nhận thiết bị sắp tới.
+     * Poll 30s — pickupBefore phải &gt;= interval này (mặc định 24h) để không lỡ cửa sổ.
+     */
+    @Scheduled(fixedRate = 30_000)
     public void remindUpcomingPickups() {
         try {
+            Duration pickupBefore = borrowTiming.getEmail().getReminder().getPickupBefore();
             OffsetDateTime now = OffsetDateTime.now();
-            OffsetDateTime upper = now.plusHours(pickupHoursBefore);
-            List<BorrowRequest> upcoming = borrowRequestRepository.findApprovedDueWithin(now, upper);
+            OffsetDateTime reminderUpper = now.plus(pickupBefore);
+            List<BorrowRequest> upcoming = borrowRequestRepository.findApprovedNeedingPickupReminder(
+                    reminderUpper);
             if (upcoming.isEmpty()) {
                 return;
             }
             for (BorrowRequest request : upcoming) {
-                long hoursLeft = Duration.between(now, request.getExpectedBorrowDate()).toHours();
-                borrowNotificationService.remindUserPickup(request, Math.max(0, hoursLeft));
+                Duration timeLeft = Duration.between(now, request.getExpectedBorrowDate());
+                if (timeLeft.isNegative()) {
+                    timeLeft = Duration.ZERO;
+                }
+                borrowNotificationService.remindUserPickup(request, timeLeft);
             }
-            log.info("Pickup reminder dispatched for {} request(s) (window {}h)",
-                    upcoming.size(), pickupHoursBefore);
+            log.info("Pickup reminder dispatched for {} request(s) (upper={})",
+                    upcoming.size(), reminderUpper);
         } catch (Exception e) {
             log.error("Pickup reminder job failed", e);
         }

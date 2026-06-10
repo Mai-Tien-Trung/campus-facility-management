@@ -2,6 +2,8 @@ package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.BorrowEmailType;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
+import com.capstone.campus_facility_management.config.BorrowTimingProperties;
+import com.capstone.campus_facility_management.utils.DurationDisplayUtil;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.repository.UserRepository;
@@ -15,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -34,12 +37,12 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
     private static final DateTimeFormatter DATE_BUCKET_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
-    private static final int PICKUP_GRACE_HOURS = 24;
 
     private final EmailService emailService;
     private final UserRepository userRepository;
     private final BorrowEmailIdempotencyService idempotencyService;
     private final BorrowInAppNotificationService inAppNotificationService;
+    private final BorrowTimingProperties borrowTiming;
 
     @Value("${app.frontend.url:http://localhost:3000}")
     private String frontendUrl;
@@ -83,6 +86,7 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
             BorrowEmailType type = BorrowEmailType.USER_APPROVED;
             sendUser(type, request, userApprovedModel(request));
             deferInApp(() -> inAppNotificationService.notifyRequester(type, request));
+            deferAfterCommit(() -> maybeRemindPickupIfDueSoon(request));
         } else if (current == BorrowStatus.REJECTED) {
             BorrowEmailType type = BorrowEmailType.USER_REJECTED;
             sendUser(type, request, userRejectedModel(request));
@@ -129,19 +133,43 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
     }
 
     @Override
-    public void remindUserPickup(BorrowRequest request, long hoursUntilDeadline) {
+    public void remindUserPickup(BorrowRequest request, Duration timeUntilDeadline) {
         BorrowEmailType type = BorrowEmailType.USER_PICKUP_REMINDER;
         Map<String, Object> model = baseUserModel(request);
-        model.put("hoursLeftDisplay", formatHoursLeft(hoursUntilDeadline));
-        model.put("gracePeriodHours", PICKUP_GRACE_HOURS);
+        String timeLeftDisplay = formatTimeLeft(timeUntilDeadline);
+        String gracePeriodDisplay = DurationDisplayUtil.formatVietnamese(
+                borrowTiming.getPickup().getGracePeriod());
+        model.put("timeLeftDisplay", timeLeftDisplay);
+        model.put("gracePeriodDisplay", gracePeriodDisplay);
         sendUserReminder(type, request, model);
-        String extra = "còn " + formatHoursLeft(hoursUntilDeadline);
+        String extra = "còn " + timeLeftDisplay;
         deferInApp(() -> inAppNotificationService.notifyRequesterReminder(type, request, extra));
     }
 
     // ─────────────────────────────────────────────────────────────────────────
     // Recipient routing
     // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Gửi U7 ngay khi đơn APPROVED và expectedBorrowDate nằm trong cửa sổ pickupBefore.
+     * Bổ sung cho scheduler — tránh lỡ nhắc khi cron interval lớn hơn pickupBefore.
+     */
+    private void maybeRemindPickupIfDueSoon(BorrowRequest request) {
+        if (request.getExpectedBorrowDate() == null) {
+            return;
+        }
+        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime expected = request.getExpectedBorrowDate();
+        Duration pickupBefore = borrowTiming.getEmail().getReminder().getPickupBefore();
+        OffsetDateTime reminderUpper = now.plus(pickupBefore);
+
+        if (expected.isAfter(reminderUpper)) {
+            return;
+        }
+
+        Duration timeLeft = expected.isAfter(now) ? Duration.between(now, expected) : Duration.ZERO;
+        remindUserPickup(request, timeLeft);
+    }
 
     private void broadcastAdmin(BorrowEmailType type, BorrowRequest request, Map<String, Object> model) {
         List<User> admins = userRepository.findActiveAdmins();
@@ -306,7 +334,8 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
 
     private Map<String, Object> userNotCollectedAutoModel(BorrowRequest request) {
         Map<String, Object> model = baseUserModel(request);
-        model.put("gracePeriodHours", PICKUP_GRACE_HOURS);
+        model.put("gracePeriodDisplay", DurationDisplayUtil.formatVietnamese(
+                borrowTiming.getPickup().getGracePeriod()));
         // CTA hợp lý hơn là dẫn về trang tạo đơn mới.
         model.put("actionUrl", frontendUrl + "/user/borrows/new");
         return model;
@@ -384,14 +413,11 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
         return DATE_TIME_FORMATTER.format(date.atZoneSameInstant(VN_ZONE));
     }
 
-    private String formatHoursLeft(long hours) {
-        if (hours <= 0) {
+    private String formatTimeLeft(Duration timeLeft) {
+        if (timeLeft == null || timeLeft.isZero() || timeLeft.isNegative()) {
             return "đã đến hạn";
         }
-        if (hours == 1) {
-            return "khoảng 1 giờ";
-        }
-        return "khoảng " + hours + " giờ";
+        return "khoảng " + DurationDisplayUtil.formatVietnamese(timeLeft);
     }
 
     private String dateBucket() {

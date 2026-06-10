@@ -1,0 +1,48 @@
+package com.capstone.campus_facility_management.config;
+
+import lombok.Data;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.stereotype.Component;
+
+import java.time.Duration;
+
+/**
+ * Cấu hình thời gian workflow đơn mượn.
+ * Hỗ trợ hậu tố Spring Boot: {@code 30s}, {@code 5m}, {@code 24h}, {@code 1d}.
+ */
+@Data
+@Component
+@ConfigurationProperties(prefix = "app.borrow")
+public class BorrowTimingProperties {
+
+    private Draft draft = new Draft();
+    private Pickup pickup = new Pickup();
+    private Email email = new Email();
+
+    @Data
+    public static class Draft {
+        /** Cửa sổ user được sửa/hủy đơn DRAFT. Mặc định: 30 phút. */
+        private Duration windowPeriod = Duration.ofMinutes(30);
+    }
+
+    @Data
+    public static class Pickup {
+        /** Sau expectedBorrowDate + gracePeriod mà chưa bàn giao → NOT_COLLECTED. Mặc định: 24 giờ. */
+        private Duration gracePeriod = Duration.ofHours(24);
+        /** Tần suất job quét auto NOT_COLLECTED (ms). Nên <= gracePeriod khi test dev. Mặc định: 10 giây. */
+        private long expiryPollIntervalMs = 10_000;
+    }
+
+    @Data
+    public static class Email {
+        private Reminder reminder = new Reminder();
+    }
+
+    @Data
+    public static class Reminder {
+        /** Đơn PENDING chờ duyệt quá lâu → nhắc admin. Mặc định: 24 giờ. */
+        private Duration pendingPeriod = Duration.ofHours(24);
+        /** Nhắc user trước ngày nhận thiết bị. Mặc định: 24 giờ. */
+        private Duration pickupBefore = Duration.ofHours(24);
+    }
+}
