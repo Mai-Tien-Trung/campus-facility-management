@@ -422,10 +422,13 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         if (venueId == null) {
             throw new BadRequestException("Venue id is required");
         }
-        VenueBooking booking = venueBookingRepository.findActiveBookingByVenueId(venueId, Instant.now())
-                .orElseThrow(() -> new ResourceNotFoundException("No active booking found for venue id: " + venueId));
-
-         return toResponse(booking);
+        // Theo yêu cầu FE: khi venue không có active booking nào, trả về null
+        // (HTTP 200 + data=null) thay vì ném ResourceNotFoundException (HTTP 404).
+        // Lý do: endpoint này dùng cho UI "venue detail page" — nếu không có
+        // booking active thì vẫn là 1 kết quả hợp lệ, không phải lỗi.
+        return venueBookingRepository.findActiveBookingByVenueId(venueId, Instant.now())
+                .map(this::toResponse)
+                .orElse(null);
     }
 }
 
