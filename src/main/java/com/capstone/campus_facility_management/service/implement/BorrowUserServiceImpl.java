@@ -267,10 +267,19 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     // ─────────────────────────────────────────────────────────────────────────
 
     /**
-     * Validates that expectedBorrowDate is strictly before expectedReturnDate.
+     * Validates borrow dates:
+     * <ol>
+     *   <li>{@code expectedBorrowDate} phải ở tương lai (không được trong quá khứ) — tránh
+     *       scheduler pickup/email reminder fire ngay lập tức với đơn có ngày mượn đã qua.</li>
+     *   <li>{@code expectedBorrowDate} phải trước {@code expectedReturnDate}.</li>
+     * </ol>
      * Accepts the abstract payload so it works for both create and update.
      */
     private void validateBorrowDates(BorrowRequestPayload payload) {
+        OffsetDateTime now = OffsetDateTime.now();
+        if (payload.getExpectedBorrowDate().isBefore(now)) {
+            throw new BadRequestException("Expected borrow date cannot be in the past.");
+        }
         if (!payload.getExpectedBorrowDate().isBefore(payload.getExpectedReturnDate())) {
             throw new BadRequestException("Expected borrow date must be before expected return date.");
         }
