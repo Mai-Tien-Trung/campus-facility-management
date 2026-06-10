@@ -1,5 +1,6 @@
 package com.capstone.campus_facility_management.repository;
 
+import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
 import com.capstone.campus_facility_management.entity.VenueBooking;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -10,6 +11,7 @@ import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 public interface VenueBookingRepository extends JpaRepository<VenueBooking, Integer> {
@@ -36,6 +38,8 @@ public interface VenueBookingRepository extends JpaRepository<VenueBooking, Inte
                 order by vb.startTime asc
             """)
     List<VenueBooking> findActiveBookings(@Param("now") Instant now);
+
+
 
     @Query("""
                 select vb
@@ -106,7 +110,26 @@ public interface VenueBookingRepository extends JpaRepository<VenueBooking, Inte
             @Param("from") Instant from,
             @Param("to") Instant to
     );
+
+    Page<VenueBooking> findByStatus(
+            VenueBookingStatus status,
+            Pageable pageable
+    );
+
+    /**
+     * Lấy lịch đặt phòng đang diễn ra (active) của 1 venue tại thời điểm hiện tại.
+     */
+    @Query("""
+        select vb
+        from VenueBooking vb
+        where vb.venue.id = :venueId
+          and vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CONFIRMED
+          and vb.startTime <= :now
+          and vb.endTime > :now
+       """)
+    Optional<VenueBooking> findActiveBookingByVenueId(
+            @Param("venueId") Integer venueId,
+            @Param("now") Instant now
+    );
 }
 
-//      and vb.endTime > :now //for future booking
-//      and vb.startTime <= :now and vb.endTime > :now //for current booking
