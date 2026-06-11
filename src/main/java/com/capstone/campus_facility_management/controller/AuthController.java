@@ -104,6 +104,20 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.ok(
                 "Password reset successfully. Please log in again."));
     }
+    @GetMapping("/me")
+    public ResponseEntity<ApiResponse<UserResponse>> getMe(
+            @AuthenticationPrincipal String email) {
+        return ResponseEntity.ok(ApiResponse.ok(authService.getMe(email), "Profile retrieved."));
+    }
+
+    @PatchMapping("/me/avatar")
+    public ResponseEntity<ApiResponse<?>> selectAvatar(
+            @AuthenticationPrincipal String email,
+            @Valid @RequestBody SelectAvatarRequest request) {
+        authService.selectAvatar(email, request);
+        return ResponseEntity.ok(ApiResponse.ok("Avatar updated successfully."));
+    }
+
     @GetMapping("/hash-test")
     public String hashTest() {
         return new BCryptPasswordEncoder().encode("Admin@123");
