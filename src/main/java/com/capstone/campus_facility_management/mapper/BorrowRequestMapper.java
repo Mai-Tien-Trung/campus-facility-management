@@ -5,9 +5,11 @@ import com.capstone.campus_facility_management.config.BorrowTimingProperties;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowAssignedSkuResponse;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowDetailResponse;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
+import com.capstone.campus_facility_management.dto.response.borrow.QuantityBreakdownResponse;
 import com.capstone.campus_facility_management.entity.BorrowDetailSku;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
+import com.capstone.campus_facility_management.entity.BorrowReturnQuantityBreakdown;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -58,10 +60,14 @@ public class BorrowRequestMapper {
         List<BorrowAssignedSkuResponse> skuRows = detail.getAssignedSkus() == null
                 ? List.of()
                 : detail.getAssignedSkus().stream().map(this::toAssignedSkuResponse).toList();
+        List<QuantityBreakdownResponse> breakdownRows = detail.getQuantityBreakdown() == null
+                ? List.of()
+                : detail.getQuantityBreakdown().stream().map(this::toBreakdownResponse).toList();
         return BorrowDetailResponse.builder()
                 .id(detail.getId())
                 .equipmentId(detail.getEquipment() != null ? detail.getEquipment().getId() : null)
                 .equipmentName(detail.getEquipment() != null ? detail.getEquipment().getName() : null)
+                .managementType(detail.getEquipment() != null ? detail.getEquipment().getManagementType() : null)
                 .requestedQuantity(detail.getRequestedQuantity())
                 .confirmedByAdmin(detail.isConfirmedByAdmin())
                 .disapprovedByAdmin(detail.isDisapprovedByAdmin())
@@ -71,6 +77,15 @@ public class BorrowRequestMapper {
                 .returnNote(detail.getReturnNote())
                 .returnCondition(detail.getReturnCondition())
                 .assignedSkus(skuRows)
+                .quantityBreakdown(breakdownRows)
+                .build();
+    }
+
+    public QuantityBreakdownResponse toBreakdownResponse(BorrowReturnQuantityBreakdown b) {
+        if (b == null) return null;
+        return QuantityBreakdownResponse.builder()
+                .condition(b.getCondition())
+                .quantity(b.getQuantity())
                 .build();
     }
 

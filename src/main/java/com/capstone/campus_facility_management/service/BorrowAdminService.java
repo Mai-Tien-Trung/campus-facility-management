@@ -81,10 +81,10 @@ public interface BorrowAdminService {
      *
      * <ul>
      *   <li>Đơn phải ở trạng thái RETURNING.</li>
-     *   <li>Admin có thể ghi đè tình trạng user báo cáo (finalCondition / skuConditions).</li>
+     *   <li>Admin có thể ghi đè tình trạng user báo cáo (quantityBreakdown / skuConditions).</li>
      *   <li>Giải phóng inventory của dòng vừa xác nhận:
      *       BY_SERIAL → SKU chuyển sang AVAILABLE / DAMAGED / LOST tuỳ condition;
-     *       BY_QUANTITY → cộng lại available_quantity.</li>
+     *       BY_QUANTITY → cộng lại available_quantity chỉ phần GOOD trong breakdown.</li>
      *   <li>Khi TẤT CẢ các dòng confirmed đều đã returnConfirmedByAdmin → đơn → RETURNED.</li>
      * </ul>
      *

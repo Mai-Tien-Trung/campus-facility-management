@@ -10,6 +10,7 @@ import com.capstone.campus_facility_management.dto.request.borrow.BorrowCreateRe
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowRequestLine;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowRequestPayload;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowUpdateRequest;
+import com.capstone.campus_facility_management.dto.request.returnEquipments.QuantityBreakdownRequest;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.ReturnEquipmentRequest;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
 import com.capstone.campus_facility_management.entity.BorrowDetailSku;
@@ -237,12 +238,20 @@ public class BorrowUserServiceImpl implements BorrowUserService {
 
             Equipment equipment = detail.getEquipment();
             if (equipment.getManagementType() == ManagementType.BY_QUANTITY) {
-                if (item.getReturnCondition() == null) {
+                List<QuantityBreakdownRequest> breakdown = item.getQuantityBreakdown();
+                if (breakdown == null || breakdown.isEmpty()) {
                     throw new BadRequestException(
-                            "returnCondition là bắt buộc với thiết bị BY_QUANTITY: "
+                            "quantityBreakdown là bắt buộc với thiết bị BY_QUANTITY: "
                                     + equipment.getName());
                 }
-                detail.setReturnCondition(item.getReturnCondition());
+                int total = breakdown.stream().mapToInt(QuantityBreakdownRequest::getQuantity).sum();
+                if (total != detail.getRequestedQuantity()) {
+                    throw new BadRequestException(
+                            "Tổng quantity breakdown (" + total + ") phải bằng số lượng mượn ("
+                                    + detail.getRequestedQuantity() + ") cho thiết bị: "
+                                    + equipment.getName());
+                }
+                applyQuantityBreakdown(detail, breakdown);
             } else {
                 // BY_SERIAL — cập nhật tình trạng từng SKU nếu caller cung cấp
                 if (item.getSkuConditions() != null && !item.getSkuConditions().isEmpty()) {
@@ -408,5 +417,14 @@ public class BorrowUserServiceImpl implements BorrowUserService {
         }
 
         return request;
+    }
+
+    /**
+     * Ghi đè toàn bộ quantityBreakdown của một dòng BY_QUANTITY.
+     * Xoá rows cũ (orphanRemoval), thêm rows mới từ request.
+     */
+    private void applyQuantityBreakdown(BorrowRequestDetail detail,
+                                        List<QuantityBreakdownRequest> breakdown) {
+        inventoryHelper.replaceQuantityBreakdown(detail, breakdown);
     }
 }

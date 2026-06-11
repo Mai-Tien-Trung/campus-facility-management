@@ -1,6 +1,5 @@
 package com.capstone.campus_facility_management.dto.request.returnEquipments;
 
-import com.capstone.campus_facility_management.common.enums.ItemCondition;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -41,10 +40,12 @@ public class ReturnEquipmentRequest {
         private UUID detailId;
 
         /**
-         * Tình trạng khi trả — bắt buộc với thiết bị BY_QUANTITY.
+         * Phân bổ số lượng theo tình trạng — bắt buộc với thiết bị BY_QUANTITY.
+         * Tổng quantity phải bằng requestedQuantity của dòng thiết bị.
          * Với BY_SERIAL: bỏ qua field này, dùng skuConditions.
          */
-        private ItemCondition returnCondition;
+        @Valid
+        private List<QuantityBreakdownRequest> quantityBreakdown;
 
         /** Ghi chú tùy chọn của user khi trả dòng thiết bị này. */
         private String note;

@@ -4,14 +4,18 @@ import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.common.enums.ItemCondition;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
+import com.capstone.campus_facility_management.dto.request.returnEquipments.QuantityBreakdownRequest;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.SkuConditionRequest;
 import com.capstone.campus_facility_management.entity.BorrowDetailSku;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
+import com.capstone.campus_facility_management.entity.BorrowReturnQuantityBreakdown;
 import com.capstone.campus_facility_management.entity.Equipment;
 import com.capstone.campus_facility_management.entity.EquipmentSku;
 import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -37,6 +41,9 @@ public class BorrowInventoryHelper {
 
     private final BorrowRequestRepository borrowRequestRepository;
     private final BorrowNotificationService borrowNotificationService;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Inventory release
@@ -118,16 +125,25 @@ public class BorrowInventoryHelper {
                 equipment.setAvailableQuantity(equipment.getAvailableQuantity() + restored);
             }
         } else {
-            // BY_QUANTITY: chỉ hoàn tồn kho khi thiết bị còn dùng được (GOOD hoặc chưa ghi nhận).
-            // DAMAGED hoặc LOST → giữ nguyên availableQuantity vì đồ không còn khả dụng.
-            ItemCondition cond = detail.getReturnCondition();
-            if (cond != ItemCondition.DAMAGED && cond != ItemCondition.LOST) {
-                equipment.setAvailableQuantity(
-                        equipment.getAvailableQuantity() + detail.getRequestedQuantity());
+            // BY_QUANTITY: chỉ hoàn tồn kho theo số lượng GOOD trong breakdown.
+            // DAMAGED / LOST → không tăng availableQuantity (đồ không còn dùng được).
+            int goodQty = detail.getQuantityBreakdown().stream()
+                    .filter(b -> b.getCondition() == ItemCondition.GOOD)
+                    .mapToInt(BorrowReturnQuantityBreakdown::getQuantity)
+                    .sum();
+            if (goodQty > 0) {
+                equipment.setAvailableQuantity(equipment.getAvailableQuantity() + goodQty);
             }
-            log.info("BY_QUANTITY confirm-return: equipment={}, qty={}, condition={}, availableRestored={}",
-                    equipment.getId(), detail.getRequestedQuantity(), cond,
-                    cond != ItemCondition.DAMAGED && cond != ItemCondition.LOST);
+            int damagedQty = detail.getQuantityBreakdown().stream()
+                    .filter(b -> b.getCondition() == ItemCondition.DAMAGED)
+                    .mapToInt(BorrowReturnQuantityBreakdown::getQuantity)
+                    .sum();
+            int lostQty = detail.getQuantityBreakdown().stream()
+                    .filter(b -> b.getCondition() == ItemCondition.LOST)
+                    .mapToInt(BorrowReturnQuantityBreakdown::getQuantity)
+                    .sum();
+            log.info("BY_QUANTITY confirm-return: equipment={}, good={}, damaged={}, lost={}, availableRestored={}",
+                    equipment.getId(), goodQty, damagedQty, lostQty, goodQty);
         }
     }
 
@@ -216,6 +232,25 @@ public class BorrowInventoryHelper {
             if (skuId != null && conditionMap.containsKey(skuId)) {
                 detailSku.setReturnCondition(conditionMap.get(skuId));
             }
+        }
+    }
+
+    /**
+     * Ghi đè toàn bộ quantityBreakdown của một dòng BY_QUANTITY.
+     * Flush trước khi insert để tránh vi phạm unique (line_id, condition) khi Hibernate
+     * chưa kịp DELETE các row orphan sau clear().
+     */
+    public void replaceQuantityBreakdown(BorrowRequestDetail detail,
+                                         List<QuantityBreakdownRequest> breakdown) {
+        detail.getQuantityBreakdown().clear();
+        entityManager.flush();
+        for (QuantityBreakdownRequest b : breakdown) {
+            detail.getQuantityBreakdown().add(
+                    BorrowReturnQuantityBreakdown.builder()
+                            .borrowRequestDetail(detail)
+                            .condition(b.getCondition())
+                            .quantity(b.getQuantity())
+                            .build());
         }
     }
 }

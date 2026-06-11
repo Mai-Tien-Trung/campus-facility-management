@@ -112,7 +112,7 @@ public class BorrowAdminRequestController {
      *
      * <ul>
      *   <li>Đơn phải ở trạng thái RETURNING.</li>
-     *   <li>Admin có thể ghi đè tình trạng user báo cáo qua {@code finalCondition} (BY_QUANTITY)
+     *   <li>Admin có thể ghi đè phân bổ số lượng qua {@code quantityBreakdown} (BY_QUANTITY)
      *       hoặc {@code skuConditions} (BY_SERIAL).</li>
      *   <li>Inventory được giải phóng ngay sau khi admin xác nhận.</li>
      *   <li>Khi tất cả dòng confirmed đã được return-confirm → đơn chuyển sang RETURNED.</li>

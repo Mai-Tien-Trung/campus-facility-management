@@ -1,6 +1,7 @@
 package com.capstone.campus_facility_management.dto.response.borrow;
 
 import com.capstone.campus_facility_management.common.enums.ItemCondition;
+import com.capstone.campus_facility_management.common.enums.ManagementType;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -24,6 +25,7 @@ public class BorrowDetailResponse {
     private UUID id;
     private UUID equipmentId;
     private String equipmentName;
+    private ManagementType managementType;
     private int requestedQuantity;
     private boolean confirmedByAdmin;
     private boolean disapprovedByAdmin;
@@ -33,4 +35,7 @@ public class BorrowDetailResponse {
     private String returnNote;
     private ItemCondition returnCondition;
     private List<BorrowAssignedSkuResponse> assignedSkus;
+
+    /** Phân bổ số lượng theo tình trạng — chỉ có giá trị với thiết bị BY_QUANTITY. */
+    private List<QuantityBreakdownResponse> quantityBreakdown;
 }

@@ -228,8 +228,16 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
 
         Equipment equipment = detail.getEquipment();
         if (equipment.getManagementType() == ManagementType.BY_QUANTITY) {
-            if (request.getFinalCondition() != null) {
-                detail.setReturnCondition(request.getFinalCondition());
+            if (request.getQuantityBreakdown() != null && !request.getQuantityBreakdown().isEmpty()) {
+                int total = request.getQuantityBreakdown().stream()
+                        .mapToInt(b -> b.getQuantity()).sum();
+                if (total != detail.getRequestedQuantity()) {
+                    throw new BadRequestException(
+                            "Tổng quantity breakdown admin (" + total + ") phải bằng số lượng mượn ("
+                                    + detail.getRequestedQuantity() + ") cho thiết bị: "
+                                    + equipment.getName());
+                }
+                inventoryHelper.replaceQuantityBreakdown(detail, request.getQuantityBreakdown());
             }
         } else {
             // BY_SERIAL — ghi đè tình trạng từng SKU nếu admin cung cấp
