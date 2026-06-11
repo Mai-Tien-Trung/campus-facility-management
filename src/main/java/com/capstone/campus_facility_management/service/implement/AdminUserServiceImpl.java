@@ -163,6 +163,14 @@ public class AdminUserServiceImpl implements AdminUserService {
                 .toList();
     }
 
+    @Override
+    public List<UserResponse> searchUsers(String keyword) {
+        return userRepository.searchActiveUsers(keyword == null ? "" : keyword.trim())
+                .stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
     // -------------------------------------------------------
     // KHOÁ / MỞ KHOÁ TÀI KHOẢN
     // -------------------------------------------------------

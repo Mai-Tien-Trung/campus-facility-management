@@ -2,17 +2,22 @@ package com.capstone.campus_facility_management.controller;
 
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
+import com.capstone.campus_facility_management.config.JwtAuthFilter;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowDisapproveDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.ConfirmHandoverRequest;
+import com.capstone.campus_facility_management.dto.request.borrow.UrgentBorrowRequest;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.ConfirmReturnDetailRequest;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
+import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.service.BorrowAdminService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -26,6 +31,22 @@ import java.util.UUID;
 public class BorrowAdminRequestController {
 
     private final BorrowAdminService borrowRequestService;
+
+    /**
+     * Tạo đơn mượn khẩn cấp (admin only).
+     * Bỏ qua toàn bộ quy trình DRAFT/PENDING/APPROVED — đơn được tạo trực tiếp ở trạng thái BORROWED.
+     * Tất cả dòng thiết bị được xác nhận và inventory được trừ ngay lập tức.
+     */
+    @PostMapping("/urgent")
+    public ResponseEntity<ApiResponse<BorrowResponse>> createUrgentBorrowRequest(
+            @Valid @RequestBody UrgentBorrowRequest request,
+            HttpServletRequest httpRequest) {
+
+        UUID adminId = resolveAdminId(httpRequest);
+        BorrowResponse result = borrowRequestService.createUrgentBorrowRequest(request, adminId);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok(result, "Urgent borrow request created successfully."));
+    }
 
     /**
      * Lấy tất cả đơn mượn trong hệ thống (admin only).
@@ -149,5 +170,13 @@ public class BorrowAdminRequestController {
 
         BorrowResponse result = borrowRequestService.disapproveBorrowDetail(requestId, detailId, request);
         return ResponseEntity.ok(ApiResponse.ok(result, "Equipment line disapproved successfully."));
+    }
+
+    private UUID resolveAdminId(HttpServletRequest httpRequest) {
+        UUID id = (UUID) httpRequest.getAttribute(JwtAuthFilter.JWT_USER_ID_ATTRIBUTE);
+        if (id == null) {
+            throw new BadRequestException("Unable to resolve authenticated admin.");
+        }
+        return id;
     }
 }

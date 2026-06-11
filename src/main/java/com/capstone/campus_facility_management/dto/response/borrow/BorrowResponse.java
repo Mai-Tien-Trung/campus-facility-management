@@ -23,6 +23,7 @@ public class BorrowResponse {
     private String requesterName;
     private String requesterEmail;
     private BorrowStatus status;
+    private boolean isUrgent;
     private String eventPurpose;
     private String eventLocation;
     private OffsetDateTime expectedBorrowDate;

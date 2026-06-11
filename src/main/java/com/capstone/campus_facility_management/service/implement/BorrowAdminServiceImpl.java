@@ -1,34 +1,44 @@
 package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
+import com.capstone.campus_facility_management.common.enums.ManagementType;
+import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import com.capstone.campus_facility_management.config.BorrowTimingProperties;
 import com.capstone.campus_facility_management.utils.DurationDisplayUtil;
 import com.capstone.campus_facility_management.common.enums.ItemCondition;
-import com.capstone.campus_facility_management.common.enums.ManagementType;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowDisapproveDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.ConfirmHandoverRequest;
+import com.capstone.campus_facility_management.dto.request.borrow.UrgentBorrowRequest;
+import com.capstone.campus_facility_management.dto.request.borrow.BorrowRequestLine;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.ConfirmReturnDetailRequest;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
+import com.capstone.campus_facility_management.entity.BorrowDetailSku;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
 import com.capstone.campus_facility_management.entity.Equipment;
+import com.capstone.campus_facility_management.entity.EquipmentSku;
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.exception.BadRequestException;
+import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.mapper.BorrowRequestMapper;
 import com.capstone.campus_facility_management.repository.BorrowRequestDetailRepository;
 import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
+import com.capstone.campus_facility_management.repository.EquipmentRepository;
+import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.BorrowAdminService;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -49,6 +59,8 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
     private final BorrowRequestRepository borrowRequestRepository;
     private final BorrowRequestDetailRepository borrowRequestDetailRepository;
     private final UserRepository userRepository;
+    private final EquipmentRepository equipmentRepository;
+    private final EquipmentSkuRepository skuRepository;
     private final BorrowRequestMapper borrowRequestMapper;
     private final BorrowInventoryHelper inventoryHelper;
     private final BorrowNotificationService borrowNotificationService;
@@ -81,6 +93,52 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
 
         Page<BorrowRequest> page = borrowRequestRepository.findAdminHistory(statuses, requesterIds, pageable);
         return mapToResponsePage(page);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Admin — tạo đơn mượn khẩn cấp (bỏ qua DRAFT/PENDING/APPROVED)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    @Override
+    @Transactional
+    public BorrowResponse createUrgentBorrowRequest(UrgentBorrowRequest request, UUID adminId) {
+        if (!request.getExpectedBorrowDate().isBefore(request.getExpectedReturnDate())) {
+            throw new BadRequestException("Expected borrow date must be before expected return date.");
+        }
+
+        User requester = userRepository.findById(request.getRequesterId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "User not found: " + request.getRequesterId()));
+
+        if (!requester.isActive()) {
+            throw new BadRequestException("Selected user account is inactive.");
+        }
+
+        if (!"user".equals(requester.getRole())) {
+            throw new BadRequestException("Only lecturer accounts can be set as requester.");
+        }
+
+        BorrowRequest borrowRequest = BorrowRequest.builder()
+                .requesterId(requester.getId())
+                .status(BorrowStatus.BORROWED)
+                .isUrgent(true)
+                .eventPurpose(request.getEventPurpose())
+                .eventLocation(request.getEventLocation().trim())
+                .expectedBorrowDate(request.getExpectedBorrowDate())
+                .expectedReturnDate(request.getExpectedReturnDate())
+                .adminNote(request.getAdminNote() != null ? request.getAdminNote().trim() : null)
+                .build();
+
+        processUrgentBorrowItems(request, borrowRequest);
+
+        BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
+        log.info("Urgent borrow request created as BORROWED: id={}, requester={}, createdByAdmin={}, items={}",
+                saved.getId(), requester.getId(), adminId, saved.getDetails().size());
+
+        BorrowResponse response = borrowRequestMapper.toResponse(saved);
+        response.setRequesterName(requester.getFullName());
+        response.setRequesterEmail(requester.getEmail());
+        return response;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -341,5 +399,103 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                 .findFirst()
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Equipment line not found in this request: " + detailId));
+    }
+
+    /**
+     * Xử lý từng dòng thiết bị cho đơn mượn khẩn cấp.
+     * Khác với luồng thông thường: SKU được đặt thẳng sang BORROWED (không qua RESERVED).
+     * Tất cả dòng được đánh dấu {@code confirmedByAdmin = true} ngay lập tức.
+     */
+    private void processUrgentBorrowItems(UrgentBorrowRequest request, BorrowRequest borrowRequest) {
+        for (BorrowRequestLine item : request.getItems()) {
+            Equipment equipment = equipmentRepository.findById(item.getEquipmentId())
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Equipment not found with id: " + item.getEquipmentId()));
+
+            BorrowRequestDetail detail = BorrowRequestDetail.builder()
+                    .borrowRequest(borrowRequest)
+                    .equipment(equipment)
+                    .requestedQuantity(item.getQuantity())
+                    .confirmedByAdmin(true)
+                    .build();
+
+            if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
+                processUrgentSerialItem(item, equipment, detail);
+            } else {
+                processUrgentQuantityItem(item, equipment);
+            }
+
+            borrowRequest.getDetails().add(detail);
+        }
+    }
+
+    /**
+     * Xử lý thiết bị BY_SERIAL cho đơn mượn khẩn cấp.
+     * Tự động chọn SKU (FIFO) hoặc validate danh sách được chỉ định;
+     * trạng thái SKU được đặt thẳng sang BORROWED.
+     */
+    private void processUrgentSerialItem(BorrowRequestLine item,
+                                         Equipment equipment,
+                                         BorrowRequestDetail detail) {
+        List<UUID> selectedIds = item.getSelectedSkuIds() == null
+                ? Collections.emptyList()
+                : item.getSelectedSkuIds();
+
+        List<EquipmentSku> lockedSkus;
+
+        if (selectedIds.isEmpty()) {
+            lockedSkus = skuRepository.findTopNAvailableWithLock(
+                    equipment.getId(),
+                    SkuStatus.AVAILABLE,
+                    PageRequest.of(0, item.getQuantity()));
+
+            if (lockedSkus.size() < item.getQuantity()) {
+                throw new ConflictException(
+                        "Not enough available units for equipment: " + equipment.getName()
+                                + ". Available: " + lockedSkus.size()
+                                + ", requested: " + item.getQuantity() + ".");
+            }
+        } else {
+            if (selectedIds.size() != item.getQuantity()) {
+                throw new BadRequestException(
+                        "Number of selected SKU IDs must exactly match requested quantity for: "
+                                + equipment.getName()
+                                + ". Expected " + item.getQuantity()
+                                + ", got " + selectedIds.size() + ".");
+            }
+
+            lockedSkus = skuRepository.findByIdIn(selectedIds);
+
+            boolean allAvailableAndPresent = lockedSkus.size() == selectedIds.size()
+                    && lockedSkus.stream().allMatch(s -> s.getStatus() == SkuStatus.AVAILABLE);
+
+            if (!allAvailableAndPresent) {
+                throw new ConflictException("One or more selected items are no longer available.");
+            }
+        }
+
+        for (EquipmentSku sku : lockedSkus) {
+            sku.setStatus(SkuStatus.BORROWED);
+            BorrowDetailSku detailSku = BorrowDetailSku.builder()
+                    .borrowRequestDetail(detail)
+                    .equipmentSku(sku)
+                    .build();
+            detail.getAssignedSkus().add(detailSku);
+        }
+        equipment.setAvailableQuantity(equipment.getAvailableQuantity() - lockedSkus.size());
+    }
+
+    /**
+     * Xử lý thiết bị BY_QUANTITY cho đơn mượn khẩn cấp.
+     * Kiểm tra tồn kho và trừ available_quantity ngay lập tức.
+     */
+    private void processUrgentQuantityItem(BorrowRequestLine item, Equipment equipment) {
+        if (equipment.getAvailableQuantity() < item.getQuantity()) {
+            throw new ConflictException(
+                    "Insufficient stock for equipment: " + equipment.getName()
+                            + ". Available: " + equipment.getAvailableQuantity()
+                            + ", requested: " + item.getQuantity() + ".");
+        }
+        equipment.setAvailableQuantity(equipment.getAvailableQuantity() - item.getQuantity());
     }
 }

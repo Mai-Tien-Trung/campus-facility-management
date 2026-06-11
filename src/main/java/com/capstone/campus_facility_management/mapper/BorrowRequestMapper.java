@@ -39,6 +39,7 @@ public class BorrowRequestMapper {
                 .id(entity.getId())
                 .requesterId(entity.getRequesterId())
                 .status(entity.getStatus())
+                .isUrgent(entity.isUrgent())
                 .eventPurpose(entity.getEventPurpose())
                 .eventLocation(entity.getEventLocation())
                 .expectedBorrowDate(entity.getExpectedBorrowDate())
