@@ -50,6 +50,10 @@ public class BorrowRequest extends BaseEntity {
     @Column(name = "admin_note", columnDefinition = "TEXT")
     private String adminNote;
 
+    @Column(name = "is_urgent", nullable = false)
+    @Builder.Default
+    private boolean isUrgent = false;
+
     @Column(name = "deleted_at")
     private OffsetDateTime deletedAt;
 

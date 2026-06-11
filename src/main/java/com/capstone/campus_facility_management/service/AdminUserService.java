@@ -16,6 +16,14 @@ public interface AdminUserService {
 
     List<UserResponse> getAllUsers();
 
+    /**
+     * Tìm kiếm giảng viên đang hoạt động theo tên hoặc email.
+     *
+     * @param keyword từ khoá tìm kiếm (null hoặc blank = trả về tối đa 10 kết quả đầu)
+     * @return danh sách tối đa 10 giảng viên khớp
+     */
+    List<UserResponse> searchUsers(String keyword);
+
     UserResponse toggleActive(UUID userId);
 
     UserResponse resetPassword(UUID userId);

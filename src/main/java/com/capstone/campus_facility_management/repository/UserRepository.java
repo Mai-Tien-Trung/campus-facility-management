@@ -23,4 +23,20 @@ public interface UserRepository extends JpaRepository<User, UUID> {
               AND LOWER(u.role) = 'admin'
             """)
     List<User> findActiveAdmins();
+
+    /**
+     * Tìm kiếm giảng viên đang hoạt động theo tên hoặc email (case-insensitive).
+     * :keyword = null hoặc blank → trả về tất cả, giới hạn 10 kết quả.
+     */
+    @Query("""
+            SELECT u FROM User u
+            WHERE LOWER(u.role) = 'user'
+              AND u.isActive = true
+              AND (:keyword IS NULL OR :keyword = ''
+                   OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                   OR LOWER(u.email)    LIKE LOWER(CONCAT('%', :keyword, '%')))
+            ORDER BY u.fullName ASC
+            LIMIT 10
+            """)
+    List<User> searchActiveUsers(@org.springframework.data.repository.query.Param("keyword") String keyword);
 }

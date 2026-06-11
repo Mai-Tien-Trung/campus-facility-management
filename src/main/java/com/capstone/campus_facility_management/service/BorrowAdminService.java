@@ -4,6 +4,7 @@ import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.controller.BorrowAdminRequestController;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowDisapproveDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.ConfirmHandoverRequest;
+import com.capstone.campus_facility_management.dto.request.borrow.UrgentBorrowRequest;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.ConfirmReturnDetailRequest;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
 import org.springframework.data.domain.Page;
@@ -70,6 +71,16 @@ public interface BorrowAdminService {
     BorrowResponse confirmHandover(UUID requestId, ConfirmHandoverRequest request);
 
     /**
+     * Admin — tạo đơn mượn khẩn cấp, bỏ qua toàn bộ quy trình DRAFT/PENDING/APPROVED.
+     * Đơn được tạo trực tiếp ở trạng thái BORROWED với tất cả dòng đã xác nhận.
+     * Người mượn được chọn qua {@code request.requesterId}; inventory được trừ ngay lập tức.
+     *
+     * @param request  thông tin đơn mượn khẩn cấp (gồm requesterId)
+     * @param adminId  UUID của admin đang thực hiện thao tác (audit log)
+     */
+    BorrowResponse createUrgentBorrowRequest(UrgentBorrowRequest request, UUID adminId);
+
+    /**
      * Tự động đánh dấu NOT_COLLECTED cho đơn APPROVED quá hạn nhận (expectedBorrowDate + 24h).
      *
      * @return số đơn đã cập nhật
@@ -81,10 +92,10 @@ public interface BorrowAdminService {
      *
      * <ul>
      *   <li>Đơn phải ở trạng thái RETURNING.</li>
-     *   <li>Admin có thể ghi đè tình trạng user báo cáo (finalCondition / skuConditions).</li>
+     *   <li>Admin có thể ghi đè tình trạng user báo cáo (quantityBreakdown / skuConditions).</li>
      *   <li>Giải phóng inventory của dòng vừa xác nhận:
      *       BY_SERIAL → SKU chuyển sang AVAILABLE / DAMAGED / LOST tuỳ condition;
-     *       BY_QUANTITY → cộng lại available_quantity.</li>
+     *       BY_QUANTITY → cộng lại available_quantity chỉ phần GOOD trong breakdown.</li>
      *   <li>Khi TẤT CẢ các dòng confirmed đều đã returnConfirmedByAdmin → đơn → RETURNED.</li>
      * </ul>
      *

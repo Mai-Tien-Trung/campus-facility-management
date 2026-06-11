@@ -9,6 +9,8 @@ import org.hibernate.annotations.SQLRestriction;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Entity
 @Table(name = "borrow_request_lines")
@@ -62,4 +64,23 @@ public class BorrowRequestDetail extends BaseEntity {
     @OneToMany(mappedBy = "borrowRequestDetail", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default
     private List<BorrowDetailSku> assignedSkus = new ArrayList<>();
+
+    /**
+     * Phân bổ số lượng theo tình trạng — chỉ dùng cho BY_QUANTITY.
+     * Tổng quantity = requestedQuantity khi người dùng báo cáo đầy đủ.
+     */
+    @OneToMany(mappedBy = "borrowRequestDetail", cascade = CascadeType.ALL, orphanRemoval = true)
+    @Builder.Default
+    private List<BorrowReturnQuantityBreakdown> quantityBreakdown = new ArrayList<>();
+
+    /**
+     * Trả về map condition → quantity từ breakdown hiện tại (BY_QUANTITY).
+     * Trả về empty map nếu chưa có breakdown.
+     */
+    public Map<ItemCondition, Integer> getQuantityBreakdownMap() {
+        return quantityBreakdown.stream()
+                .collect(Collectors.toMap(
+                        BorrowReturnQuantityBreakdown::getCondition,
+                        BorrowReturnQuantityBreakdown::getQuantity));
+    }
 }

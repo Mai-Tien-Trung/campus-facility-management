@@ -28,12 +28,14 @@ public class AdminUserController {
 
     private final AdminUserService adminUserService;
 
-    // Lấy danh sách tất cả giảng viên
+    // Lấy danh sách tất cả giảng viên; hỗ trợ tìm kiếm theo tên/email qua keyword
     @GetMapping
-    public ResponseEntity<ApiResponse<List<UserResponse>>> getAllUsers() {
-        return ResponseEntity.ok(
-                ApiResponse.ok(adminUserService.getAllUsers(), "Users retrieved successfully.")
-        );
+    public ResponseEntity<ApiResponse<List<UserResponse>>> getAllUsers(
+            @RequestParam(required = false) String keyword) {
+        List<UserResponse> users = (keyword != null && !keyword.isBlank())
+                ? adminUserService.searchUsers(keyword)
+                : adminUserService.getAllUsers();
+        return ResponseEntity.ok(ApiResponse.ok(users, "Users retrieved successfully."));
     }
 
     // Tạo 1 tài khoản giảng viên
