@@ -7,6 +7,7 @@ import com.capstone.campus_facility_management.dto.request.ImportStockRequest;
 import com.capstone.campus_facility_management.dto.request.PrintLabelsRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateEquipmentRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateSkuStatusRequest;
+import com.capstone.campus_facility_management.dto.request.UpdateSkuWarrantyRequest;
 import com.capstone.campus_facility_management.dto.response.BrandResponse;
 import com.capstone.campus_facility_management.dto.response.CategoryResponse;
 import com.capstone.campus_facility_management.dto.response.EquipmentResponse;
@@ -34,6 +35,9 @@ import com.capstone.campus_facility_management.entity.User;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.poi.ss.usermodel.*;
+import org.apache.poi.ss.util.CellRangeAddressList;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
@@ -42,6 +46,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -302,6 +308,8 @@ public class EquipmentServiceImpl implements EquipmentService {
                 .status(s.getStatus())
                 .notes(s.getNotes())
                 .updatedAt(s.getUpdatedAt())
+                .warrantyExpiresAt(s.getWarrantyExpiresAt())
+                .warrantyDocUrl(s.getWarrantyDocUrl())
                 .build();
     }
 
@@ -355,6 +363,7 @@ public class EquipmentServiceImpl implements EquipmentService {
                         .equipment(equipment)
                         .skuCode(skuCode)
                         .status(SkuStatus.AVAILABLE)
+                        .warrantyExpiresAt(request.getWarrantyExpiresAt())
                         .build();
                 skuRepository.save(sku);
                 // Truyền entity trực tiếp — REQUIRES_NEW không cần findById nữa.
@@ -673,5 +682,199 @@ public class EquipmentServiceImpl implements EquipmentService {
     private String csvEscape(String value) {
         if (value == null) return "";
         return value.replace("\"", "\"\"");
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // W1 — PATCH /equipments/items/{itemId}/warranty
+    // ─────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public EquipmentSkuResponse updateSkuWarranty(UUID itemId, UpdateSkuWarrantyRequest request, MultipartFile file) {
+        EquipmentSku sku = skuRepository.findByIdWithActiveEquipment(itemId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "SKU not found or equipment deleted: " + itemId));
+
+        // Priority 1: xóa PDF nếu request.isDeletePdf() = true
+        if (request.isDeletePdf()) {
+            String oldUrl = sku.getWarrantyDocUrl();
+            if (oldUrl != null && !oldUrl.isBlank()) {
+                String oldPublicId = cloudinaryService.extractPublicId(oldUrl);
+                cloudinaryService.deleteFile(oldPublicId);
+            }
+            sku.setWarrantyDocUrl(null);
+            log.info("Deleted warranty PDF for SKU [{}]", sku.getSkuCode());
+        } else if (file != null && !file.isEmpty()) {
+            // Priority 2: upload PDF mới (xóa file cũ trước nếu có)
+            validatePdfFile(file);
+            String oldUrl = sku.getWarrantyDocUrl();
+            if (oldUrl != null && !oldUrl.isBlank()) {
+                cloudinaryService.deleteFile(cloudinaryService.extractPublicId(oldUrl));
+            }
+            String newUrl = cloudinaryService.uploadFile(file, "warranty-docs");
+            sku.setWarrantyDocUrl(newUrl);
+            log.info("Uploaded warranty PDF for SKU [{}]: {}", sku.getSkuCode(), newUrl);
+        }
+
+        // Cập nhật ngày hết hạn nếu có giá trị mới
+        if (request.getWarrantyExpiresAt() != null) {
+            sku.setWarrantyExpiresAt(request.getWarrantyExpiresAt());
+        }
+
+        skuRepository.save(sku);
+        log.info("Updated warranty info for SKU [{}]", sku.getSkuCode());
+        return toSkuResponse(sku);
+    }
+
+    /**
+     * Validate file PDF: chỉ chấp nhận application/pdf, tối đa 10 MB.
+     */
+    private void validatePdfFile(MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("File PDF không được để trống.");
+        }
+        String contentType = file.getContentType();
+        if (contentType == null || !contentType.equals("application/pdf")) {
+            throw new IllegalArgumentException("Chỉ chấp nhận file PDF (application/pdf).");
+        }
+        if (file.getSize() > 10L * 1024 * 1024) {
+            throw new IllegalArgumentException("Kích thước file PDF không được vượt quá 10 MB.");
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // T1 — GET /equipments/import-template
+    // ─────────────────────────────────────────────────────────
+    @Override
+    @Transactional(readOnly = true)
+    public byte[] downloadImportTemplate() {
+        try (XSSFWorkbook workbook = new XSSFWorkbook();
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+
+            Sheet sheet = workbook.createSheet("Danh sach thiet bi");
+
+            // ── Style: Header ──
+            CellStyle headerStyle = workbook.createCellStyle();
+            Font headerFont = workbook.createFont();
+            headerFont.setBold(true);
+            headerFont.setColor(IndexedColors.WHITE.getIndex());
+            headerStyle.setFont(headerFont);
+            headerStyle.setFillForegroundColor(IndexedColors.DARK_BLUE.getIndex());
+            headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            headerStyle.setAlignment(HorizontalAlignment.CENTER);
+            headerStyle.setBorderBottom(BorderStyle.THIN);
+            headerStyle.setBorderTop(BorderStyle.THIN);
+            headerStyle.setBorderLeft(BorderStyle.THIN);
+            headerStyle.setBorderRight(BorderStyle.THIN);
+
+            // ── Style: Example rows ──
+            CellStyle exampleStyle = workbook.createCellStyle();
+            exampleStyle.setBorderBottom(BorderStyle.THIN);
+            exampleStyle.setBorderTop(BorderStyle.THIN);
+            exampleStyle.setBorderLeft(BorderStyle.THIN);
+            exampleStyle.setBorderRight(BorderStyle.THIN);
+
+            // ── Style: Required mark ──
+            CellStyle requiredStyle = workbook.createCellStyle();
+            Font requiredFont = workbook.createFont();
+            requiredFont.setColor(IndexedColors.RED.getIndex());
+            requiredFont.setBold(true);
+            requiredStyle.setFont(requiredFont);
+            requiredStyle.setFillForegroundColor(IndexedColors.LIGHT_YELLOW.getIndex());
+            requiredStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            requiredStyle.setBorderBottom(BorderStyle.THIN);
+            requiredStyle.setBorderTop(BorderStyle.THIN);
+            requiredStyle.setBorderLeft(BorderStyle.THIN);
+            requiredStyle.setBorderRight(BorderStyle.THIN);
+
+            // ── Header row (Row 0) ──
+            String[] headers = {
+                "Tên thiết bị (*)",
+                "Danh mục (*)",
+                "Thương hiệu",
+                "Loại quản lý (*)",
+                "Số lượng nhập (*)",
+                "Ngày hết bảo hành (*)",
+                "Nhà cung cấp",
+                "Ghi chú",
+                "Mô tả thiết bị"
+            };
+            Row headerRow = sheet.createRow(0);
+            for (int i = 0; i < headers.length; i++) {
+                Cell cell = headerRow.createCell(i);
+                cell.setCellValue(headers[i]);
+                cell.setCellStyle(headerStyle);
+                sheet.setColumnWidth(i, 6000);
+            }
+
+            // ── Hướng dẫn (Row 1) ──
+            String[] guides = {
+                "Tối đa 150 ký tự",
+                "Phải trùng tên danh mục trong hệ thống",
+                "Có thể để trống",
+                "BY_SERIAL hoặc BY_QUANTITY",
+                "Số nguyên dương (VD: 3)",
+                "DD/MM/YYYY (VD: 31/12/2027)",
+                "Có thể để trống",
+                "Có thể để trống",
+                "Có thể để trống"
+            };
+            CellStyle guideStyle = workbook.createCellStyle();
+            Font guideFont = workbook.createFont();
+            guideFont.setItalic(true);
+            guideFont.setColor(IndexedColors.GREY_50_PERCENT.getIndex());
+            guideStyle.setFont(guideFont);
+            guideStyle.setFillForegroundColor(IndexedColors.GREY_25_PERCENT.getIndex());
+            guideStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            guideStyle.setBorderBottom(BorderStyle.THIN);
+            guideStyle.setBorderTop(BorderStyle.THIN);
+            guideStyle.setBorderLeft(BorderStyle.THIN);
+            guideStyle.setBorderRight(BorderStyle.THIN);
+            Row guideRow = sheet.createRow(1);
+            for (int i = 0; i < guides.length; i++) {
+                Cell cell = guideRow.createCell(i);
+                cell.setCellValue(guides[i]);
+                cell.setCellStyle(guideStyle);
+            }
+
+            // ── Dữ liệu mẫu (Row 2 & 3) ──
+            Object[][] examples = {
+                { "TV Samsung 55\"",  "Màn hình",   "Samsung", "BY_SERIAL",   3, "31/12/2027", "Công ty ABC", "Mua lô 1",  "TV phòng họp" },
+                { "Ghế xếp văn phòng", "Bàn ghế",   "",        "BY_QUANTITY", 50, "31/12/2026", "",            "Mua lưu",   "" }
+            };
+            for (int r = 0; r < examples.length; r++) {
+                Row row = sheet.createRow(r + 2);
+                for (int c = 0; c < examples[r].length; c++) {
+                    Cell cell = row.createCell(c);
+                    Object val = examples[r][c];
+                    if (val instanceof Integer) {
+                        cell.setCellValue((Integer) val);
+                    } else {
+                        cell.setCellValue(val.toString());
+                    }
+                    cell.setCellStyle(exampleStyle);
+                }
+            }
+
+            // ── Dropdown validation cho cột Loại quản lý (cột D = index 3) ──
+            DataValidationHelper validationHelper = sheet.getDataValidationHelper();
+            CellRangeAddressList addressList = new CellRangeAddressList(2, 1000, 3, 3);
+            DataValidationConstraint constraint = validationHelper.createExplicitListConstraint(
+                    new String[]{"BY_SERIAL", "BY_QUANTITY"});
+            DataValidation validation = validationHelper.createValidation(constraint, addressList);
+            validation.setShowErrorBox(true);
+            validation.createErrorBox("Giá trị không hợp lệ", "Chỉ được nhập BY_SERIAL hoặc BY_QUANTITY");
+            sheet.addValidationData(validation);
+
+            // ── Freeze header row ──
+            sheet.createFreezePane(0, 2);
+
+            workbook.write(out);
+            log.info("Generated import template Excel");
+            return out.toByteArray();
+
+        } catch (IOException e) {
+            log.error("Failed to generate import template", e);
+            throw new RuntimeException("Không thể tạo file Excel mẫu: " + e.getMessage(), e);
+        }
     }
 }

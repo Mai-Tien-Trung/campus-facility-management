@@ -5,6 +5,7 @@ import com.capstone.campus_facility_management.dto.request.ImportStockRequest;
 import com.capstone.campus_facility_management.dto.request.PrintLabelsRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateEquipmentRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateSkuStatusRequest;
+import com.capstone.campus_facility_management.dto.request.UpdateSkuWarrantyRequest;
 import com.capstone.campus_facility_management.dto.response.EquipmentResponse;
 import com.capstone.campus_facility_management.dto.response.EquipmentSkuResponse;
 import com.capstone.campus_facility_management.dto.response.ImportStockResponse;
@@ -120,4 +121,19 @@ public interface EquipmentService {
      * Throw ResourceNotFoundException nếu equipment không tồn tại.
      */
     byte[] exportEquipmentSkusCsv(UUID equipmentId, SkuStatus status);
+
+    /**
+     * W1 — Cập nhật thông tin bảo hành của 1 SKU.
+     * - warrantyExpiresAt != null → cập nhật ngày hết hạn
+     * - file != null             → upload PDF mới lên Cloudinary, xóa file cũ
+     * - request.isDeletePdf()   → xóa PDF (set null + xóa Cloudinary)
+     * Throw ResourceNotFoundException (404) nếu SKU không tồn tại hoặc equipment đã bị xóa.
+     */
+    EquipmentSkuResponse updateSkuWarranty(UUID itemId, UpdateSkuWarrantyRequest request, MultipartFile file);
+
+    /**
+     * T1 — Tải file Excel mẫu import kho.
+     * Trả về file .xlsx với header đúng chuẩn và 2 dòng ví dụ để Admin biết cách điền.
+     */
+    byte[] downloadImportTemplate();
 }

@@ -15,4 +15,10 @@ public class EquipmentSkuResponse {
     private SkuStatus status;
     private String notes;
     private OffsetDateTime updatedAt;
+
+    /** Ngày hết hạn bảo hành — null nếu chưa có thông tin */
+    private OffsetDateTime warrantyExpiresAt;
+
+    /** URL file PDF giấy bảo hành trên Cloudinary — null nếu chưa upload */
+    private String warrantyDocUrl;
 }

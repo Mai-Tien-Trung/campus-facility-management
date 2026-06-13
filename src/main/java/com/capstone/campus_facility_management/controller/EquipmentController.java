@@ -8,6 +8,7 @@ import com.capstone.campus_facility_management.dto.request.ImportStockRequest;
 import com.capstone.campus_facility_management.dto.request.PrintLabelsRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateEquipmentRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateSkuStatusRequest;
+import com.capstone.campus_facility_management.dto.request.UpdateSkuWarrantyRequest;
 import com.capstone.campus_facility_management.dto.response.EquipmentResponse;
 import com.capstone.campus_facility_management.dto.response.EquipmentSkuResponse;
 import com.capstone.campus_facility_management.dto.response.ImportStockResponse;
@@ -281,5 +282,52 @@ public class EquipmentController {
                         "attachment; filename=\"" + filename + "\"")
                 .contentType(org.springframework.http.MediaType.parseMediaType("text/csv; charset=UTF-8"))
                 .body(csv);
+    }
+
+    // ── W1: PATCH /api/v1/equipments/items/{itemId}/warranty ──────
+    /**
+     * Cập nhật thông tin bảo hành của 1 SKU.
+     * Content-Type: multipart/form-data
+     * Form fields:
+     *   - warrantyExpiresAt (optional): ngày hết hạn mới (ISO-8601)
+     *   - deletePdf (optional, default false): xóa file PDF hiện tại
+     *   - file (optional): file PDF bảo hành mới (application/pdf, tối đa 10 MB)
+     * Yêu cầu role ADMIN.
+     */
+    @PatchMapping(value = "/items/{itemId}/warranty", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<EquipmentSkuResponse>> updateSkuWarranty(
+            @PathVariable UUID itemId,
+            @RequestParam(required = false) java.time.OffsetDateTime warrantyExpiresAt,
+            @RequestParam(defaultValue = "false") boolean deletePdf,
+            @RequestParam(required = false) MultipartFile file) {
+
+        UpdateSkuWarrantyRequest request = new UpdateSkuWarrantyRequest();
+        request.setWarrantyExpiresAt(warrantyExpiresAt);
+        request.setDeletePdf(deletePdf);
+
+        EquipmentSkuResponse response = equipmentService.updateSkuWarranty(itemId, request, file);
+        return ResponseEntity.ok(ApiResponse.ok(response, "Warranty info updated successfully."));
+    }
+
+    // ── T1: GET /api/v1/equipments/import-template ──────────
+    /**
+     * Tải file Excel mẫu nhập kho.
+     * Trả về file .xlsx với header đúng chuẩn, dòng hướng dẫn và 2 dòng dữ liệu mẫu.
+     * Admin tải về, điền dữ liệu vào rồi gọi API import bulk.
+     * Yêu cầu role ADMIN.
+     */
+    @GetMapping("/import-template")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<byte[]> downloadImportTemplate() {
+        byte[] xlsx = equipmentService.downloadImportTemplate();
+        String filename = "mau_nhap_kho_thiet_bi.xlsx";
+
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + filename + "\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType(
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(xlsx);
     }
 }
