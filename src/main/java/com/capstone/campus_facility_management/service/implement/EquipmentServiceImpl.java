@@ -30,6 +30,7 @@ import com.capstone.campus_facility_management.repository.EquipmentSkuLogReposit
 import com.capstone.campus_facility_management.service.CloudinaryService;
 import com.capstone.campus_facility_management.service.EquipmentService;
 import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
+import com.capstone.campus_facility_management.service.SupabaseStorageService;
 import com.capstone.campus_facility_management.common.enums.SkuLogSource;
 import com.capstone.campus_facility_management.entity.User;
 import jakarta.persistence.criteria.Predicate;
@@ -41,6 +42,7 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -64,9 +66,13 @@ public class EquipmentServiceImpl implements EquipmentService {
     private final EquipmentSkuRepository skuRepository;
     private final EquipmentAuditRepository auditRepository;
     private final CloudinaryService cloudinaryService;
+    private final SupabaseStorageService supabaseStorageService;
     private final EquipmentSkuLogService skuLogService;
     private final UserRepository userRepository;
     private final EquipmentSkuLogRepository skuLogRepository;
+
+    @Value("${supabase.bucket.warranty:warranty-docs}")
+    private String warrantyBucket;
 
     // ─────────────────────────────────────────────────────────
     // API #11 — GET ALL (filter + page + sort)
@@ -698,19 +704,21 @@ public class EquipmentServiceImpl implements EquipmentService {
         if (request.isDeletePdf()) {
             String oldUrl = sku.getWarrantyDocUrl();
             if (oldUrl != null && !oldUrl.isBlank()) {
-                String oldPublicId = cloudinaryService.extractPublicId(oldUrl);
-                cloudinaryService.deleteFile(oldPublicId);
+                String path = supabaseStorageService.extractPathFromUrl(oldUrl, warrantyBucket);
+                supabaseStorageService.deleteFile(warrantyBucket, path);
             }
             sku.setWarrantyDocUrl(null);
             log.info("Deleted warranty PDF for SKU [{}]", sku.getSkuCode());
+
         } else if (file != null && !file.isEmpty()) {
-            // Priority 2: upload PDF mới (xóa file cũ trước nếu có)
-            validatePdfFile(file);
+            // Priority 2: upload PDF mới — validate + xóa cũ + upload mới
+            // (validate được thực hiện bên trong SupabaseStorageServiceImpl.uploadFile)
             String oldUrl = sku.getWarrantyDocUrl();
             if (oldUrl != null && !oldUrl.isBlank()) {
-                cloudinaryService.deleteFile(cloudinaryService.extractPublicId(oldUrl));
+                String oldPath = supabaseStorageService.extractPathFromUrl(oldUrl, warrantyBucket);
+                supabaseStorageService.deleteFile(warrantyBucket, oldPath);
             }
-            String newUrl = cloudinaryService.uploadFile(file, "warranty-docs");
+            String newUrl = supabaseStorageService.uploadFile(file, warrantyBucket, "equipment-skus");
             sku.setWarrantyDocUrl(newUrl);
             log.info("Uploaded warranty PDF for SKU [{}]: {}", sku.getSkuCode(), newUrl);
         }
@@ -723,22 +731,6 @@ public class EquipmentServiceImpl implements EquipmentService {
         skuRepository.save(sku);
         log.info("Updated warranty info for SKU [{}]", sku.getSkuCode());
         return toSkuResponse(sku);
-    }
-
-    /**
-     * Validate file PDF: chỉ chấp nhận application/pdf, tối đa 10 MB.
-     */
-    private void validatePdfFile(MultipartFile file) {
-        if (file == null || file.isEmpty()) {
-            throw new IllegalArgumentException("File PDF không được để trống.");
-        }
-        String contentType = file.getContentType();
-        if (contentType == null || !contentType.equals("application/pdf")) {
-            throw new IllegalArgumentException("Chỉ chấp nhận file PDF (application/pdf).");
-        }
-        if (file.getSize() > 10L * 1024 * 1024) {
-            throw new IllegalArgumentException("Kích thước file PDF không được vượt quá 10 MB.");
-        }
     }
 
     // ─────────────────────────────────────────────────────────
@@ -772,6 +764,18 @@ public class EquipmentServiceImpl implements EquipmentService {
             exampleStyle.setBorderTop(BorderStyle.THIN);
             exampleStyle.setBorderLeft(BorderStyle.THIN);
             exampleStyle.setBorderRight(BorderStyle.THIN);
+
+            // ── Style: Date cell ── (hiển thị dạng DD/MM/YYYY, kích hoạt date picker trong Excel)
+            CellStyle dateStyle = workbook.createCellStyle();
+            CreationHelper creationHelper = workbook.getCreationHelper();
+            dateStyle.setDataFormat(creationHelper.createDataFormat().getFormat("DD/MM/YYYY"));
+            dateStyle.setBorderBottom(BorderStyle.THIN);
+            dateStyle.setBorderTop(BorderStyle.THIN);
+            dateStyle.setBorderLeft(BorderStyle.THIN);
+            dateStyle.setBorderRight(BorderStyle.THIN);
+            dateStyle.setFillForegroundColor(IndexedColors.LIGHT_TURQUOISE.getIndex());
+            dateStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            dateStyle.setAlignment(HorizontalAlignment.CENTER);
 
             // ── Style: Required mark ──
             CellStyle requiredStyle = workbook.createCellStyle();
@@ -837,9 +841,13 @@ public class EquipmentServiceImpl implements EquipmentService {
             }
 
             // ── Dữ liệu mẫu (Row 2 & 3) ──
+            // Cột F (index 5) — ngày bảo hành — dùng Date cell thật (không phải string)
+            java.time.LocalDate warrantyEx1 = java.time.LocalDate.of(2027, 12, 31);
+            java.time.LocalDate warrantyEx2 = java.time.LocalDate.of(2026, 12, 31);
+
             Object[][] examples = {
-                { "TV Samsung 55\"",  "Màn hình",   "Samsung", "BY_SERIAL",   3, "31/12/2027", "Công ty ABC", "Mua lô 1",  "TV phòng họp" },
-                { "Ghế xếp văn phòng", "Bàn ghế",   "",        "BY_QUANTITY", 50, "31/12/2026", "",            "Mua lưu",   "" }
+                { "TV Samsung 55\"",       "Màn hình", "Samsung", "BY_SERIAL",   3, warrantyEx1, "Công ty ABC", "Mua lô 1",   "TV phòng họp" },
+                { "Ghế xếp văn phòng", "Bàn ghế", "",        "BY_QUANTITY", 50, warrantyEx2, "",            "Mua lưu",    "" }
             };
             for (int r = 0; r < examples.length; r++) {
                 Row row = sheet.createRow(r + 2);
@@ -848,22 +856,40 @@ public class EquipmentServiceImpl implements EquipmentService {
                     Object val = examples[r][c];
                     if (val instanceof Integer) {
                         cell.setCellValue((Integer) val);
+                        cell.setCellStyle(exampleStyle);
+                    } else if (val instanceof java.time.LocalDate ld) {
+                        // Ghi giá trị ngày thật — Excel sẽ hiển thị dạng DD/MM/YYYY và có date picker
+                        cell.setCellValue(java.util.Date.from(
+                            ld.atStartOfDay(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toInstant()));
+                        cell.setCellStyle(dateStyle);
                     } else {
                         cell.setCellValue(val.toString());
+                        cell.setCellStyle(exampleStyle);
                     }
-                    cell.setCellStyle(exampleStyle);
                 }
             }
 
             // ── Dropdown validation cho cột Loại quản lý (cột D = index 3) ──
             DataValidationHelper validationHelper = sheet.getDataValidationHelper();
-            CellRangeAddressList addressList = new CellRangeAddressList(2, 1000, 3, 3);
-            DataValidationConstraint constraint = validationHelper.createExplicitListConstraint(
-                    new String[]{"BY_SERIAL", "BY_QUANTITY"});
-            DataValidation validation = validationHelper.createValidation(constraint, addressList);
-            validation.setShowErrorBox(true);
-            validation.createErrorBox("Giá trị không hợp lệ", "Chỉ được nhập BY_SERIAL hoặc BY_QUANTITY");
-            sheet.addValidationData(validation);
+
+            CellRangeAddressList managementTypeRange = new CellRangeAddressList(2, 1000, 3, 3);
+            DataValidationConstraint managementTypeConstraint = validationHelper
+                    .createExplicitListConstraint(new String[]{"BY_SERIAL", "BY_QUANTITY"});
+            DataValidation managementTypeValidation = validationHelper
+                    .createValidation(managementTypeConstraint, managementTypeRange);
+            managementTypeValidation.setShowErrorBox(true);
+            managementTypeValidation.createErrorBox("Giá trị không hợp lệ", "Chỉ được chọn BY_SERIAL hoặc BY_QUANTITY");
+            managementTypeValidation.setShowDropDown(false); // false = hiển thị mũi tên dropdown
+            sheet.addValidationData(managementTypeValidation);
+
+            // ── Date format cho toàn bộ cột Ngày bảo hành (cột F = index 5) từ row 2 trở đi ──
+            // Áp dateStyle cho các ô trống trong cột F để khi Admin click vào sẽ có date picker
+            for (int blankRow = 4; blankRow <= 201; blankRow++) {
+                Row r = sheet.getRow(blankRow);
+                if (r == null) r = sheet.createRow(blankRow);
+                Cell dateCell = r.createCell(5);
+                dateCell.setCellStyle(dateStyle);
+            }
 
             // ── Freeze header row ──
             sheet.createFreezePane(0, 2);
