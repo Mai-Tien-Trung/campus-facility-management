@@ -53,4 +53,8 @@ public class EquipmentSku extends BaseEntity {
      */
     @Column(name = "updated_by")
     private UUID updatedBy;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "batch_id")
+    private ImportBatch batch;
 }

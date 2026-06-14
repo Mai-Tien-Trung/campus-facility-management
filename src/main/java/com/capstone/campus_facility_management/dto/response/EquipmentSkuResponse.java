@@ -21,4 +21,7 @@ public class EquipmentSkuResponse {
 
     /** URL file PDF giấy bảo hành trên Cloudinary — null nếu chưa upload */
     private String warrantyDocUrl;
+
+    private UUID batchId;
+    private String batchCode;
 }

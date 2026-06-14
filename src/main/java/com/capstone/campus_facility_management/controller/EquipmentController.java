@@ -3,6 +3,7 @@ package com.capstone.campus_facility_management.controller;
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
+import com.capstone.campus_facility_management.dto.response.ImportBatchResponse;
 import com.capstone.campus_facility_management.dto.request.CreateEquipmentRequest;
 import com.capstone.campus_facility_management.dto.request.ImportStockRequest;
 import com.capstone.campus_facility_management.dto.request.PrintLabelsRequest;
@@ -179,12 +180,27 @@ public class EquipmentController {
      * - BY_QUANTITY: trả [] (không throw lỗi)
      */
     @GetMapping("/{id}/items")
-    @PreAuthorize("hasRole('ADMIN'/'USER')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'USER')")
     public ResponseEntity<ApiResponse<List<EquipmentSkuResponse>>> getSkusByEquipment(
             @PathVariable UUID id,
-            @RequestParam(required = false) SkuStatus status) {
-        List<EquipmentSkuResponse> skus = equipmentService.getSkusByEquipment(id, status);
+            @RequestParam(required = false) SkuStatus status,
+            @RequestParam(required = false) UUID batchId,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME) java.time.OffsetDateTime warrantyFrom,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME) java.time.OffsetDateTime warrantyTo) {
+        List<EquipmentSkuResponse> skus = equipmentService.getSkusByEquipment(id, status, batchId, warrantyFrom, warrantyTo);
         return ResponseEntity.ok(ApiResponse.ok(skus, "SKUs retrieved successfully."));
+    }
+
+    // ── API B1: GET /api/v1/equipments/{id}/batches ────────────
+    /**
+     * Lấy danh sách tất cả lô nhập kho của 1 thiết bị, sắp xếp mới nhất trước.
+     */
+    @GetMapping("/{id}/batches")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<List<ImportBatchResponse>>> getImportBatches(
+            @PathVariable UUID id) {
+        List<ImportBatchResponse> batches = equipmentService.getImportBatches(id);
+        return ResponseEntity.ok(ApiResponse.ok(batches, "Import batches retrieved successfully."));
     }
 
     // ── API #20: PUT /api/v1/equipments/items/{itemId}/status ──────────
