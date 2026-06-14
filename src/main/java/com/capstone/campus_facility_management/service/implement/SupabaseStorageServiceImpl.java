@@ -25,9 +25,17 @@ public class SupabaseStorageServiceImpl implements SupabaseStorageService {
             WebClient.Builder webClientBuilder,
             @Value("${supabase.url}") String supabaseUrl,
             @Value("${supabase.service-key}") String serviceKey) {
-        this.supabaseUrl = supabaseUrl;
+        // Chuẩn hóa supabaseUrl: loại bỏ trailing slash và suffix '/rest/v1' nếu có
+        String normalizedUrl = supabaseUrl.trim();
+        if (normalizedUrl.endsWith("/")) {
+            normalizedUrl = normalizedUrl.substring(0, normalizedUrl.length() - 1);
+        }
+        if (normalizedUrl.endsWith("/rest/v1")) {
+            normalizedUrl = normalizedUrl.substring(0, normalizedUrl.length() - "/rest/v1".length());
+        }
+        this.supabaseUrl = normalizedUrl;
         this.webClient   = webClientBuilder
-                .baseUrl(supabaseUrl + "/storage/v1")
+                .baseUrl(this.supabaseUrl + "/storage/v1")
                 .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + serviceKey)
                 .defaultHeader("apikey", serviceKey)
                 .build();

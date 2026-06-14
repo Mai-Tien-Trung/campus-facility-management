@@ -879,7 +879,7 @@ public class EquipmentServiceImpl implements EquipmentService {
                     .createValidation(managementTypeConstraint, managementTypeRange);
             managementTypeValidation.setShowErrorBox(true);
             managementTypeValidation.createErrorBox("Giá trị không hợp lệ", "Chỉ được chọn BY_SERIAL hoặc BY_QUANTITY");
-            managementTypeValidation.setShowDropDown(false); // false = hiển thị mũi tên dropdown
+            // setShowDropDown không có trên interface DataValidation — dropdown arrow hiển thị mặc định
             sheet.addValidationData(managementTypeValidation);
 
             // ── Date format cho toàn bộ cột Ngày bảo hành (cột F = index 5) từ row 2 trở đi ──

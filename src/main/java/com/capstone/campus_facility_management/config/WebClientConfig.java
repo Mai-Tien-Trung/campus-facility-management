@@ -7,11 +7,22 @@ import org.springframework.web.reactive.function.client.WebClient;
 @Configuration
 public class WebClientConfig {
 
+    /**
+     * Builder bean — dùng cho các service cần tự cấu hình WebClient
+     * với base URL và headers riêng (VD: SupabaseStorageServiceImpl).
+     */
     @Bean
-    public WebClient webClient() {
+    public WebClient.Builder webClientBuilder() {
         return WebClient.builder()
-                .codecs(c -> c.defaultCodecs().maxInMemorySize(10 * 1024 * 1024))
-                .build();
+                .codecs(c -> c.defaultCodecs().maxInMemorySize(10 * 1024 * 1024));
+    }
+
+    /**
+     * Pre-built WebClient không có base URL — dùng cho các service gọi nhiều domain khác nhau.
+     */
+    @Bean
+    public WebClient webClient(WebClient.Builder webClientBuilder) {
+        return webClientBuilder.build();
     }
 
     @Bean
