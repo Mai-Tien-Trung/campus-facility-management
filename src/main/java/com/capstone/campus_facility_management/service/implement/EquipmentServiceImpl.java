@@ -488,11 +488,16 @@ public class EquipmentServiceImpl implements EquipmentService {
     }
 
     @Override
-    public List<ImportBatchResponse> getImportBatches(UUID equipmentId) {
+    public List<ImportBatchResponse> getImportBatches(
+            UUID equipmentId,
+            UUID batchId,
+            OffsetDateTime warrantyFrom,
+            OffsetDateTime warrantyTo
+    ) {
         if (!equipmentRepository.existsById(equipmentId)) {
             throw new ResourceNotFoundException("Equipment not found with id: " + equipmentId);
         }
-        return importBatchRepository.findByEquipmentIdOrderByCreatedAtDesc(equipmentId)
+        return importBatchRepository.findByEquipmentIdWithFilters(equipmentId, batchId, warrantyFrom, warrantyTo)
                 .stream()
                 .map(this::toImportBatchResponse)
                 .toList();

@@ -1,6 +1,6 @@
 CREATE TABLE import_batches (
     id                  UUID        NOT NULL DEFAULT uuid_generate_v4(),
-    equipment_id        UUID        NOT NULL REFERENCES equipments(id) ON DELETE CASCADE,
+    equipment_id        UUID        NOT NULL REFERENCES equipment(id) ON DELETE CASCADE,
     batch_code          VARCHAR(50) NOT NULL,
     quantity            INT         NOT NULL,
     warranty_expires_at TIMESTAMPTZ,

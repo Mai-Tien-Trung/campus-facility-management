@@ -193,13 +193,25 @@ public class EquipmentController {
 
     // ── API B1: GET /api/v1/equipments/{id}/batches ────────────
     /**
-     * Lấy danh sách tất cả lô nhập kho của 1 thiết bị, sắp xếp mới nhất trước.
+     * Lấy danh sách lô nhập kho của 1 thiết bị, hỗ trợ filter.
+     * Query params (tất cả optional):
+     *   - batchId      : UUID   — lấy đúng 1 lô cụ thể
+     *   - warrantyFrom : ISO DateTime — bảo hành hết hạn từ ngày này
+     *   - warrantyTo   : ISO DateTime — bảo hành hết hạn đến ngày này
+     * Dùng chung cho cả BY_SERIAL và BY_QUANTITY.
      */
     @GetMapping("/{id}/batches")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<List<ImportBatchResponse>>> getImportBatches(
-            @PathVariable UUID id) {
-        List<ImportBatchResponse> batches = equipmentService.getImportBatches(id);
+            @PathVariable UUID id,
+            @RequestParam(required = false) UUID batchId,
+            @RequestParam(required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME)
+            java.time.OffsetDateTime warrantyFrom,
+            @RequestParam(required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME)
+            java.time.OffsetDateTime warrantyTo) {
+        List<ImportBatchResponse> batches = equipmentService.getImportBatches(id, batchId, warrantyFrom, warrantyTo);
         return ResponseEntity.ok(ApiResponse.ok(batches, "Import batches retrieved successfully."));
     }
 

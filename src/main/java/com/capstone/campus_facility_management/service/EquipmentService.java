@@ -95,9 +95,17 @@ public interface EquipmentService {
     );
 
     /**
-     * Lấy danh sách tất cả lô nhập kho của 1 thiết bị, sắp xếp mới nhất trước.
+     * Lấy danh sách lô nhập kho của 1 thiết bị, hỗ trợ filter.
+     * - batchId = null → trả tất cả lô
+     * - batchId != null → trả đúng 1 lô đó (list 1 phần tử hoặc rỗng)
+     * - warrantyFrom/To = null → bỏ qua filter ngày bảo hành
      */
-    List<com.capstone.campus_facility_management.dto.response.ImportBatchResponse> getImportBatches(UUID equipmentId);
+    List<com.capstone.campus_facility_management.dto.response.ImportBatchResponse> getImportBatches(
+            UUID equipmentId,
+            UUID batchId,
+            OffsetDateTime warrantyFrom,
+            OffsetDateTime warrantyTo
+    );
 
     /**
      * API #20 — Cập nhật trạng thái 1 mã SKU.
