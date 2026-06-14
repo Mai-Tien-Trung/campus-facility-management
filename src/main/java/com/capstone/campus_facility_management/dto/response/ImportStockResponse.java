@@ -17,4 +17,6 @@ public class ImportStockResponse {
      * Luôn trả về list (không bao giờ null), trả [] khi BY_QUANTITY.
      */
     private List<EquipmentSkuResponse> createdSkus;
+
+    private ImportBatchResponse batch;
 }

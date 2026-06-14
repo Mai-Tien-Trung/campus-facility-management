@@ -33,6 +33,9 @@ import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
 import com.capstone.campus_facility_management.service.SupabaseStorageService;
 import com.capstone.campus_facility_management.common.enums.SkuLogSource;
 import com.capstone.campus_facility_management.entity.User;
+import com.capstone.campus_facility_management.entity.ImportBatch;
+import com.capstone.campus_facility_management.repository.ImportBatchRepository;
+import com.capstone.campus_facility_management.dto.response.ImportBatchResponse;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -70,6 +73,7 @@ public class EquipmentServiceImpl implements EquipmentService {
     private final EquipmentSkuLogService skuLogService;
     private final UserRepository userRepository;
     private final EquipmentSkuLogRepository skuLogRepository;
+    private final ImportBatchRepository importBatchRepository;
 
     @Value("${supabase.bucket.warranty:warranty-docs}")
     private String warrantyBucket;
@@ -316,6 +320,22 @@ public class EquipmentServiceImpl implements EquipmentService {
                 .updatedAt(s.getUpdatedAt())
                 .warrantyExpiresAt(s.getWarrantyExpiresAt())
                 .warrantyDocUrl(s.getWarrantyDocUrl())
+                .batchId(s.getBatch() != null ? s.getBatch().getId() : null)
+                .batchCode(s.getBatch() != null ? s.getBatch().getBatchCode() : null)
+                .build();
+    }
+
+    private ImportBatchResponse toImportBatchResponse(ImportBatch b) {
+        if (b == null) return null;
+        return ImportBatchResponse.builder()
+                .id(b.getId())
+                .batchCode(b.getBatchCode())
+                .quantity(b.getQuantity())
+                .warrantyExpiresAt(b.getWarrantyExpiresAt())
+                .supplier(b.getSupplier())
+                .note(b.getNote())
+                .importedByName(b.getImportedBy() != null ? b.getImportedBy().getFullName() : null)
+                .createdAt(b.getCreatedAt())
                 .build();
     }
 
@@ -355,6 +375,36 @@ public class EquipmentServiceImpl implements EquipmentService {
         equipment.setAvailableQuantity(equipment.getAvailableQuantity() + qty);
         equipmentRepository.save(equipment);
 
+        // 1. Lấy user thực hiện
+        User importedBy = null;
+        UUID userId = getCurrentUserId();
+        if (userId != null) {
+            importedBy = userRepository.findById(userId).orElse(null);
+        }
+
+        // 2. Tạo mã lô tự sinh
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+        String dateStr = today.format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd"));
+        String letters = equipment.getName().replaceAll("[^a-zA-Z]", "").toUpperCase();
+        String prefix = letters.substring(0, Math.min(3, letters.length()));
+        if (prefix.isEmpty()) {
+            prefix = "EQP";
+        }
+        long seqToday = importBatchRepository.countBatchesByEquipmentAndDate(id, today) + 1;
+        String batchCode = String.format("IMP-%s-%s-%03d", prefix, dateStr, seqToday);
+
+        // 3. Tạo ImportBatch
+        ImportBatch batch = ImportBatch.builder()
+                .equipment(equipment)
+                .batchCode(batchCode)
+                .quantity(qty)
+                .warrantyExpiresAt(request.getWarrantyExpiresAt())
+                .supplier(request.getSupplier())
+                .note(request.getNote())
+                .importedBy(importedBy)
+                .build();
+        importBatchRepository.save(batch);
+
         List<EquipmentSku> createdSkus = new ArrayList<>();
 
         if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
@@ -370,30 +420,29 @@ public class EquipmentServiceImpl implements EquipmentService {
                         .skuCode(skuCode)
                         .status(SkuStatus.AVAILABLE)
                         .warrantyExpiresAt(request.getWarrantyExpiresAt())
+                        .batch(batch)
                         .build();
                 skuRepository.save(sku);
-                // Truyền entity trực tiếp — REQUIRES_NEW không cần findById nữa.
-                // (flush() trước đây không giải quyết được vì READ COMMITTED của PostgreSQL
-                // chỉ đọc data đã COMMIT, không phải đã flush.)
                 createdSkus.add(sku);
 
                 skuLogService.logStatusChange(
                         sku,
                         null,
                         SkuStatus.AVAILABLE,
-                        getCurrentUserId(),
+                        userId,
                         SkuLogSource.STOCK_IMPORT,
-                        "Nhập kho lô " + qty + " chiếc");
+                        "Nhập kho lô " + batchCode);
             }
         }
 
-        log.info("Imported {} units into equipment [{}] ({})",
-                qty, equipment.getName(), equipment.getManagementType());
+        log.info("Imported {} units into equipment [{}] ({}) in batch {}",
+                qty, equipment.getName(), equipment.getManagementType(), batchCode);
 
         return ImportStockResponse.builder()
                 .equipmentId(id)
                 .importedQuantity(qty)
                 .createdSkus(createdSkus.stream().map(this::toSkuResponse).toList())
+                .batch(toImportBatchResponse(batch))
                 .build();
     }
 
@@ -420,15 +469,37 @@ public class EquipmentServiceImpl implements EquipmentService {
     // API #19 — GET /equipments/{id}/items
     // ─────────────────────────────────────────────────────────
     @Override
-    public List<EquipmentSkuResponse> getSkusByEquipment(UUID id, SkuStatus status) {
+    public List<EquipmentSkuResponse> getSkusByEquipment(
+            UUID id,
+            SkuStatus status,
+            UUID batchId,
+            OffsetDateTime warrantyFrom,
+            OffsetDateTime warrantyTo
+    ) {
         // Validate equipment tồn tại và chưa bị soft delete
         if (!equipmentRepository.existsById(id)) {
             throw new ResourceNotFoundException("Equipment not found with id: " + id);
         }
         // BY_QUANTITY không có SKU → trả [] (không throw lỗi, hành vi đã document)
-        return skuRepository.findByEquipmentIdAndStatus(id, status)
+        return skuRepository.findByEquipmentIdAndStatusAndFilters(id, status, batchId, warrantyFrom, warrantyTo)
                 .stream()
                 .map(this::toSkuResponse)
+                .toList();
+    }
+
+    @Override
+    public List<ImportBatchResponse> getImportBatches(
+            UUID equipmentId,
+            UUID batchId,
+            OffsetDateTime warrantyFrom,
+            OffsetDateTime warrantyTo
+    ) {
+        if (!equipmentRepository.existsById(equipmentId)) {
+            throw new ResourceNotFoundException("Equipment not found with id: " + equipmentId);
+        }
+        return importBatchRepository.findByEquipmentIdWithFilters(equipmentId, batchId, warrantyFrom, warrantyTo)
+                .stream()
+                .map(this::toImportBatchResponse)
                 .toList();
     }
 

@@ -30,6 +30,25 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
             WHERE e.id = :equipmentId
               AND e.deletedAt IS NULL
               AND (:status IS NULL OR s.status = :status)
+              AND (:batchId IS NULL OR s.batch.id = :batchId)
+              AND (CAST(:warrantyFrom AS timestamp) IS NULL OR s.warrantyExpiresAt >= :warrantyFrom)
+              AND (CAST(:warrantyTo AS timestamp) IS NULL OR s.warrantyExpiresAt <= :warrantyTo)
+            ORDER BY s.createdAt ASC
+            """)
+    List<EquipmentSku> findByEquipmentIdAndStatusAndFilters(
+            @Param("equipmentId") UUID equipmentId,
+            @Param("status") SkuStatus status,
+            @Param("batchId") UUID batchId,
+            @Param("warrantyFrom") java.time.OffsetDateTime warrantyFrom,
+            @Param("warrantyTo") java.time.OffsetDateTime warrantyTo
+    );
+
+    @Query("""
+            SELECT s FROM EquipmentSku s
+            JOIN s.equipment e
+            WHERE e.id = :equipmentId
+              AND e.deletedAt IS NULL
+              AND (:status IS NULL OR s.status = :status)
             ORDER BY s.createdAt ASC
             """)
     List<EquipmentSku> findByEquipmentIdAndStatus(

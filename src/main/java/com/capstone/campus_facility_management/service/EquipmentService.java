@@ -16,6 +16,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -85,7 +86,26 @@ public interface EquipmentService {
      * status = null → trả tất cả.
      * BY_QUANTITY → trả [] (không throw lỗi).
      */
-    List<EquipmentSkuResponse> getSkusByEquipment(UUID id, SkuStatus status);
+    List<EquipmentSkuResponse> getSkusByEquipment(
+            UUID id,
+            SkuStatus status,
+            UUID batchId,
+            OffsetDateTime warrantyFrom,
+            OffsetDateTime warrantyTo
+    );
+
+    /**
+     * Lấy danh sách lô nhập kho của 1 thiết bị, hỗ trợ filter.
+     * - batchId = null → trả tất cả lô
+     * - batchId != null → trả đúng 1 lô đó (list 1 phần tử hoặc rỗng)
+     * - warrantyFrom/To = null → bỏ qua filter ngày bảo hành
+     */
+    List<com.capstone.campus_facility_management.dto.response.ImportBatchResponse> getImportBatches(
+            UUID equipmentId,
+            UUID batchId,
+            OffsetDateTime warrantyFrom,
+            OffsetDateTime warrantyTo
+    );
 
     /**
      * API #20 — Cập nhật trạng thái 1 mã SKU.
