@@ -151,6 +151,17 @@
 			<artifactId>sendgrid-java</artifactId>
 			<version>4.10.2</version>
 		</dependency>
+
+		<!-- springboot4-dotenv — tự động load file .env vào System properties lúc startup.
+		     Fix lỗi "Could not resolve placeholder 'SUPABASE_URL'" khi không chạy từ IntelliJ
+		     (plugin ru.adelf.idea.dotenv chỉ inject env vào Run Config của IDE,
+		     KHÔNG hoạt động với mvn spring-boot:run / java -jar / Docker).
+		     Spring Boot 4 phải dùng artifactId 'springboot4-dotenv' (không phải 'springboot-dotenv'). -->
+		<dependency>
+			<groupId>me.paulschwarz</groupId>
+			<artifactId>springboot4-dotenv</artifactId>
+			<version>5.1.0</version>
+		</dependency>
 	</dependencies>
 
 	<build>
