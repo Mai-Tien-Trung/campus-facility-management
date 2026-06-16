@@ -1,10 +1,9 @@
 package com.capstone.campus_facility_management.service;
 
 import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
-import com.capstone.campus_facility_management.dto.request.VenueBookingCreateRequest;
-import com.capstone.campus_facility_management.dto.request.VenueBookingUpdateRequest;
-import com.capstone.campus_facility_management.dto.response.VenueBookingResponse;
-import com.capstone.campus_facility_management.entity.Venue;
+import com.capstone.campus_facility_management.dto.request.venueBooking.VenueBookingCreateRequest;
+import com.capstone.campus_facility_management.dto.request.venueBooking.VenueBookingUpdateRequest;
+import com.capstone.campus_facility_management.dto.response.venueBooking.VenueBookingResponse;
 import org.springframework.data.domain.Page;
 
 import java.time.Instant;

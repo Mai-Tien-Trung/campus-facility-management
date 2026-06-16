@@ -1,4 +1,4 @@
-package com.capstone.campus_facility_management.dto.response;
+package com.capstone.campus_facility_management.dto.response.venueBooking;
 
 import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
 import com.capstone.campus_facility_management.common.enums.VenueCheckInStatus;

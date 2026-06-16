@@ -2,13 +2,12 @@ package com.capstone.campus_facility_management.controller;
 
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
-import com.capstone.campus_facility_management.dto.request.VenueBookingCreateRequest;
-import com.capstone.campus_facility_management.dto.request.VenueBookingUpdateRequest;
-import com.capstone.campus_facility_management.dto.response.VenueBookingResponse;
+import com.capstone.campus_facility_management.dto.request.venueBooking.VenueBookingCreateRequest;
+import com.capstone.campus_facility_management.dto.request.venueBooking.VenueBookingUpdateRequest;
+import com.capstone.campus_facility_management.dto.response.venueBooking.VenueBookingResponse;
 import com.capstone.campus_facility_management.service.VenueBookingService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.apache.xmlbeans.impl.xb.xsdschema.Public;
 import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;

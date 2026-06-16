@@ -1,4 +1,4 @@
-package com.capstone.campus_facility_management.dto.request;
+package com.capstone.campus_facility_management.dto.request.venueBooking;
 
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -11,7 +11,7 @@ import java.time.Instant;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class VenueBookingUpdateRequest {
+public class VenueBookingCreateRequest {
     private Integer venueId;
     private Instant startTime;
     private Instant endTime;

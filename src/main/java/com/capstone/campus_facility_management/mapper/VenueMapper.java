@@ -1,6 +1,6 @@
 package com.capstone.campus_facility_management.mapper;
 
-import com.capstone.campus_facility_management.dto.request.VenueRequest;
+import com.capstone.campus_facility_management.dto.request.venue.VenueRequest;
 import com.capstone.campus_facility_management.dto.response.VenueResponse;
 import com.capstone.campus_facility_management.entity.Venue;
 import org.springframework.stereotype.Component;
