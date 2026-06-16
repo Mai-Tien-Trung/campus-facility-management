@@ -42,6 +42,16 @@ public class NotificationServiceImpl implements NotificationService {
 
     @Override
     @Transactional
+    public void markAsUnread(UUID userId, UUID notificationId) {
+        // Tìm notification theo id VÀ userId để đảm bảo ownership — user chỉ mark unread được notif của chính mình
+        InAppNotification notification = notificationRepository.findByIdAndUserId(notificationId, userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Notification not found: " + notificationId));
+        // Set is_read = false (chuyển từ đã đọc sang chưa đọc)
+        notification.setRead(false);
+    }
+
+    @Override
+    @Transactional
     public void markAllAsRead(UUID userId) {
         notificationRepository.markAllReadForUser(userId);
     }

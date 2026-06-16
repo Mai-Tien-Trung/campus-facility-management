@@ -36,6 +36,10 @@ build/
 .env
 !.env.example
 
+### Node (project dùng Maven, KHÔNG dùng npm — bỏ qua file rác nếu IDE lỡ tạo) ###
+package-lock.json
+node_modules/
+
 ### Logs ###
 *.log
 .cursorrules

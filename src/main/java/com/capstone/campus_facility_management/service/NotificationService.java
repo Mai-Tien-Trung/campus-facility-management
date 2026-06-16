@@ -14,5 +14,7 @@ public interface NotificationService {
 
     void markAsRead(UUID userId, UUID notificationId);
 
+    void markAsUnread(UUID userId, UUID notificationId);
+
     void markAllAsRead(UUID userId);
 }

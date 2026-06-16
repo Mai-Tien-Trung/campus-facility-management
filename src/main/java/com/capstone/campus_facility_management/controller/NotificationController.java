@@ -52,6 +52,16 @@ public class NotificationController {
         return ResponseEntity.ok(ApiResponse.ok("Notification marked as read."));
     }
 
+    @PatchMapping("/{id}/unread")
+    public ResponseEntity<ApiResponse<Void>> markAsUnread(
+            @PathVariable UUID id,
+            HttpServletRequest request) {
+        UUID userId = requireUserId(request);
+        // Đánh dấu notification là chưa đọc (set is_read = false)
+        notificationService.markAsUnread(userId, id);
+        return ResponseEntity.ok(ApiResponse.ok("Notification marked as unread."));
+    }
+
     @PatchMapping("/my/read-all")
     public ResponseEntity<ApiResponse<Void>> markAllAsRead(HttpServletRequest request) {
         UUID userId = requireUserId(request);
