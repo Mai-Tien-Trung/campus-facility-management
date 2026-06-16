@@ -40,7 +40,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -169,6 +168,10 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
         }
 
         BorrowRequestDetail detail = findDetail(borrowRequest, detailId);
+
+        // Lock kho vật lý tại đây — đây là thời điểm DUY NHẤT inventory bị trừ.
+        // Nếu không đủ hàng, ném ConflictException → admin phải disapprove dòng này.
+        inventoryHelper.reserveDetailInventoryOnConfirm(detail);
 
         detail.setConfirmedByAdmin(true);
         detail.setDisapprovedByAdmin(false);
@@ -515,7 +518,9 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
      */
     private void enrichWithConflictFlags(List<BorrowResponse> responses) {
         if (responses.isEmpty()) return;
-        Set<UUID> conflictIds = new HashSet<>(borrowRequestDetailRepository.findAllConflictingDetailIds());
+        Set<UUID> conflictIds = borrowRequestDetailRepository.findAllConflictingDetailIds().stream()
+                .map(UUID::fromString)
+                .collect(java.util.stream.Collectors.toSet());
         if (conflictIds.isEmpty()) return;
         for (BorrowResponse resp : responses) {
             if (resp.getDetails() == null) continue;

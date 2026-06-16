@@ -1,6 +1,7 @@
 package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
+import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowDisapproveDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.ResolveConflictRequest;
 import com.capstone.campus_facility_management.dto.response.borrow.ConflictGroupResponse;
@@ -36,9 +37,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @Slf4j
 public class BorrowConflictServiceImpl implements BorrowConflictService {
-
-    private static final List<BorrowStatus> COMMITTED_STATUSES =
-            List.of(BorrowStatus.APPROVED, BorrowStatus.BORROWED);
 
     private final BorrowRequestDetailRepository detailRepository;
     private final UserRepository userRepository;
@@ -163,7 +161,9 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
                     .mapToInt(BorrowRequestDetail::getRequestedQuantity)
                     .sum();
             int committed = detailRepository.sumCommittedQuantityOverlapping(
-                    equipment.getId(), windowStart, windowEnd, COMMITTED_STATUSES);
+                    equipment.getId(),
+                    BorrowTimeWindowUtil.truncateToMinute(windowStart),
+                    BorrowTimeWindowUtil.truncateToMinute(windowEnd));
             int effectiveSupply = Math.max(0, equipment.getTotalQuantity() - committed);
 
             if (totalDemand <= effectiveSupply) continue; // enough stock — not a conflict
@@ -218,7 +218,8 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
             for (BorrowRequestDetail other : all) {
                 if (inCluster.contains(other.getId())) continue;
                 BorrowRequest otherReq = other.getBorrowRequest();
-                if (overlaps(req.getExpectedBorrowDate(), req.getExpectedReturnDate(),
+                if (BorrowTimeWindowUtil.overlapsByMinute(
+                        req.getExpectedBorrowDate(), req.getExpectedReturnDate(),
                         otherReq.getExpectedBorrowDate(), otherReq.getExpectedReturnDate())) {
                     queue.add(other);
                     inCluster.add(other.getId());
@@ -227,11 +228,6 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
         }
 
         return cluster;
-    }
-
-    private boolean overlaps(OffsetDateTime aStart, OffsetDateTime aEnd,
-                              OffsetDateTime bStart, OffsetDateTime bEnd) {
-        return aStart.isBefore(bEnd) && bStart.isBefore(aEnd);
     }
 
     private ConflictGroupResponse.ConflictLineResponse buildLineResponse(

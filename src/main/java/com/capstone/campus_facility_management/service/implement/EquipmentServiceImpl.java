@@ -7,7 +7,6 @@ import com.capstone.campus_facility_management.dto.request.ImportStockRequest;
 import com.capstone.campus_facility_management.dto.request.PrintLabelsRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateEquipmentRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateSkuStatusRequest;
-import com.capstone.campus_facility_management.dto.request.UpdateSkuWarrantyRequest;
 import com.capstone.campus_facility_management.dto.response.BrandResponse;
 import com.capstone.campus_facility_management.dto.response.CategoryResponse;
 import com.capstone.campus_facility_management.dto.response.EquipmentResponse;
@@ -20,6 +19,8 @@ import com.capstone.campus_facility_management.entity.EquipmentBrand;
 import com.capstone.campus_facility_management.entity.EquipmentCategory;
 import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
+import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
+import com.capstone.campus_facility_management.repository.BorrowRequestDetailRepository;
 import com.capstone.campus_facility_management.repository.EquipmentAuditRepository;
 import com.capstone.campus_facility_management.repository.EquipmentBrandRepository;
 import com.capstone.campus_facility_management.repository.EquipmentCategoryRepository;
@@ -30,29 +31,19 @@ import com.capstone.campus_facility_management.repository.EquipmentSkuLogReposit
 import com.capstone.campus_facility_management.service.CloudinaryService;
 import com.capstone.campus_facility_management.service.EquipmentService;
 import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
-import com.capstone.campus_facility_management.service.SupabaseStorageService;
 import com.capstone.campus_facility_management.common.enums.SkuLogSource;
 import com.capstone.campus_facility_management.entity.User;
-import com.capstone.campus_facility_management.entity.ImportBatch;
-import com.capstone.campus_facility_management.repository.ImportBatchRepository;
-import com.capstone.campus_facility_management.dto.response.ImportBatchResponse;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.poi.ss.usermodel.*;
-import org.apache.poi.ss.util.CellRangeAddressList;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -69,14 +60,10 @@ public class EquipmentServiceImpl implements EquipmentService {
     private final EquipmentSkuRepository skuRepository;
     private final EquipmentAuditRepository auditRepository;
     private final CloudinaryService cloudinaryService;
-    private final SupabaseStorageService supabaseStorageService;
     private final EquipmentSkuLogService skuLogService;
     private final UserRepository userRepository;
     private final EquipmentSkuLogRepository skuLogRepository;
-    private final ImportBatchRepository importBatchRepository;
-
-    @Value("${supabase.bucket.warranty:warranty-docs}")
-    private String warrantyBucket;
+    private final BorrowRequestDetailRepository borrowRequestDetailRepository;
 
     // ─────────────────────────────────────────────────────────
     // API #11 — GET ALL (filter + page + sort)
@@ -116,6 +103,40 @@ public class EquipmentServiceImpl implements EquipmentService {
         };
 
         return equipmentRepository.findAll(spec, pageable).map(this::toResponse);
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // GET /availability — danh sách thiết bị kèm remainingInWindow
+    // ─────────────────────────────────────────────────────────
+    @Override
+    public Page<EquipmentResponse> getEquipmentsAvailability(
+            UUID categoryId,
+            UUID brandId,
+            String keyword,
+            ManagementType managementType,
+            OffsetDateTime borrowDate,
+            OffsetDateTime returnDate,
+            Pageable pageable) {
+
+        Specification<Equipment> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (categoryId != null) predicates.add(cb.equal(root.get("category").get("id"), categoryId));
+            if (brandId != null) predicates.add(cb.equal(root.get("brand").get("id"), brandId));
+            if (keyword != null && !keyword.isBlank()) {
+                predicates.add(cb.like(cb.lower(root.get("name")), "%" + keyword.toLowerCase() + "%"));
+            }
+            if (managementType != null) predicates.add(cb.equal(root.get("managementType"), managementType));
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+
+        return equipmentRepository.findAll(spec, pageable).map(equipment -> {
+            OffsetDateTime borrowMinute = BorrowTimeWindowUtil.truncateToMinute(borrowDate);
+            OffsetDateTime returnMinute = BorrowTimeWindowUtil.truncateToMinute(returnDate);
+            int overlapping = borrowRequestDetailRepository.sumOverlappingDemand(
+                    equipment.getId(), borrowMinute, returnMinute, null);
+            int remaining = Math.max(0, equipment.getTotalQuantity() - overlapping);
+            return toResponseWithAvailability(equipment, remaining);
+        });
     }
 
     // ─────────────────────────────────────────────────────────
@@ -270,12 +291,7 @@ public class EquipmentServiceImpl implements EquipmentService {
 
     /** Map Equipment entity → EquipmentResponse DTO */
     private EquipmentResponse toResponse(Equipment e) {
-        // lastAuditedAt: MAX(created_at) trong equipment_audits cho equipment này.
-        // null nếu chưa từng kiểm kê.
-        var lastAuditedAt = auditRepository
-                .findLastAuditedAtByEquipmentId(e.getId())
-                .orElse(null);
-
+        var lastAuditedAt = auditRepository.findLastAuditedAtByEquipmentId(e.getId()).orElse(null);
         return EquipmentResponse.builder()
                 .id(e.getId())
                 .name(e.getName())
@@ -289,6 +305,25 @@ public class EquipmentServiceImpl implements EquipmentService {
                 .createdAt(e.getCreatedAt())
                 .updatedAt(e.getUpdatedAt())
                 .lastAuditedAt(lastAuditedAt)
+                .build();
+    }
+
+    private EquipmentResponse toResponseWithAvailability(Equipment e, int remainingInWindow) {
+        var lastAuditedAt = auditRepository.findLastAuditedAtByEquipmentId(e.getId()).orElse(null);
+        return EquipmentResponse.builder()
+                .id(e.getId())
+                .name(e.getName())
+                .description(e.getDescription())
+                .imageUrl(e.getImageUrl())
+                .category(e.getCategory() != null ? toCategoryResponse(e.getCategory()) : null)
+                .brand(e.getBrand() != null ? toBrandResponse(e.getBrand()) : null)
+                .managementType(e.getManagementType())
+                .totalQuantity(e.getTotalQuantity())
+                .availableQuantity(e.getAvailableQuantity())
+                .createdAt(e.getCreatedAt())
+                .updatedAt(e.getUpdatedAt())
+                .lastAuditedAt(lastAuditedAt)
+                .remainingInWindow(remainingInWindow)
                 .build();
     }
 
@@ -318,24 +353,6 @@ public class EquipmentServiceImpl implements EquipmentService {
                 .status(s.getStatus())
                 .notes(s.getNotes())
                 .updatedAt(s.getUpdatedAt())
-                .warrantyExpiresAt(s.getWarrantyExpiresAt())
-                .warrantyDocUrl(s.getWarrantyDocUrl())
-                .batchId(s.getBatch() != null ? s.getBatch().getId() : null)
-                .batchCode(s.getBatch() != null ? s.getBatch().getBatchCode() : null)
-                .build();
-    }
-
-    private ImportBatchResponse toImportBatchResponse(ImportBatch b) {
-        if (b == null) return null;
-        return ImportBatchResponse.builder()
-                .id(b.getId())
-                .batchCode(b.getBatchCode())
-                .quantity(b.getQuantity())
-                .warrantyExpiresAt(b.getWarrantyExpiresAt())
-                .supplier(b.getSupplier())
-                .note(b.getNote())
-                .importedByName(b.getImportedBy() != null ? b.getImportedBy().getFullName() : null)
-                .createdAt(b.getCreatedAt())
                 .build();
     }
 
@@ -375,36 +392,6 @@ public class EquipmentServiceImpl implements EquipmentService {
         equipment.setAvailableQuantity(equipment.getAvailableQuantity() + qty);
         equipmentRepository.save(equipment);
 
-        // 1. Lấy user thực hiện
-        User importedBy = null;
-        UUID userId = getCurrentUserId();
-        if (userId != null) {
-            importedBy = userRepository.findById(userId).orElse(null);
-        }
-
-        // 2. Tạo mã lô tự sinh
-        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
-        String dateStr = today.format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd"));
-        String letters = equipment.getName().replaceAll("[^a-zA-Z]", "").toUpperCase();
-        String prefix = letters.substring(0, Math.min(3, letters.length()));
-        if (prefix.isEmpty()) {
-            prefix = "EQP";
-        }
-        long seqToday = importBatchRepository.countBatchesByEquipmentAndDate(id, today) + 1;
-        String batchCode = String.format("IMP-%s-%s-%03d", prefix, dateStr, seqToday);
-
-        // 3. Tạo ImportBatch
-        ImportBatch batch = ImportBatch.builder()
-                .equipment(equipment)
-                .batchCode(batchCode)
-                .quantity(qty)
-                .warrantyExpiresAt(request.getWarrantyExpiresAt())
-                .supplier(request.getSupplier())
-                .note(request.getNote())
-                .importedBy(importedBy)
-                .build();
-        importBatchRepository.save(batch);
-
         List<EquipmentSku> createdSkus = new ArrayList<>();
 
         if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
@@ -419,30 +406,30 @@ public class EquipmentServiceImpl implements EquipmentService {
                         .equipment(equipment)
                         .skuCode(skuCode)
                         .status(SkuStatus.AVAILABLE)
-                        .warrantyExpiresAt(request.getWarrantyExpiresAt())
-                        .batch(batch)
                         .build();
                 skuRepository.save(sku);
+                // Truyền entity trực tiếp — REQUIRES_NEW không cần findById nữa.
+                // (flush() trước đây không giải quyết được vì READ COMMITTED của PostgreSQL
+                // chỉ đọc data đã COMMIT, không phải đã flush.)
                 createdSkus.add(sku);
 
                 skuLogService.logStatusChange(
                         sku,
                         null,
                         SkuStatus.AVAILABLE,
-                        userId,
+                        getCurrentUserId(),
                         SkuLogSource.STOCK_IMPORT,
-                        "Nhập kho lô " + batchCode);
+                        "Nhập kho lô " + qty + " chiếc");
             }
         }
 
-        log.info("Imported {} units into equipment [{}] ({}) in batch {}",
-                qty, equipment.getName(), equipment.getManagementType(), batchCode);
+        log.info("Imported {} units into equipment [{}] ({})",
+                qty, equipment.getName(), equipment.getManagementType());
 
         return ImportStockResponse.builder()
                 .equipmentId(id)
                 .importedQuantity(qty)
                 .createdSkus(createdSkus.stream().map(this::toSkuResponse).toList())
-                .batch(toImportBatchResponse(batch))
                 .build();
     }
 
@@ -469,37 +456,15 @@ public class EquipmentServiceImpl implements EquipmentService {
     // API #19 — GET /equipments/{id}/items
     // ─────────────────────────────────────────────────────────
     @Override
-    public List<EquipmentSkuResponse> getSkusByEquipment(
-            UUID id,
-            SkuStatus status,
-            UUID batchId,
-            OffsetDateTime warrantyFrom,
-            OffsetDateTime warrantyTo
-    ) {
+    public List<EquipmentSkuResponse> getSkusByEquipment(UUID id, SkuStatus status) {
         // Validate equipment tồn tại và chưa bị soft delete
         if (!equipmentRepository.existsById(id)) {
             throw new ResourceNotFoundException("Equipment not found with id: " + id);
         }
         // BY_QUANTITY không có SKU → trả [] (không throw lỗi, hành vi đã document)
-        return skuRepository.findByEquipmentIdAndStatusAndFilters(id, status, batchId, warrantyFrom, warrantyTo)
+        return skuRepository.findByEquipmentIdAndStatus(id, status)
                 .stream()
                 .map(this::toSkuResponse)
-                .toList();
-    }
-
-    @Override
-    public List<ImportBatchResponse> getImportBatches(
-            UUID equipmentId,
-            UUID batchId,
-            OffsetDateTime warrantyFrom,
-            OffsetDateTime warrantyTo
-    ) {
-        if (!equipmentRepository.existsById(equipmentId)) {
-            throw new ResourceNotFoundException("Equipment not found with id: " + equipmentId);
-        }
-        return importBatchRepository.findByEquipmentIdWithFilters(equipmentId, batchId, warrantyFrom, warrantyTo)
-                .stream()
-                .map(this::toImportBatchResponse)
                 .toList();
     }
 
@@ -759,219 +724,5 @@ public class EquipmentServiceImpl implements EquipmentService {
     private String csvEscape(String value) {
         if (value == null) return "";
         return value.replace("\"", "\"\"");
-    }
-
-    // ─────────────────────────────────────────────────────────
-    // W1 — PATCH /equipments/items/{itemId}/warranty
-    // ─────────────────────────────────────────────────────────
-    @Override
-    @Transactional
-    public EquipmentSkuResponse updateSkuWarranty(UUID itemId, UpdateSkuWarrantyRequest request, MultipartFile file) {
-        EquipmentSku sku = skuRepository.findByIdWithActiveEquipment(itemId)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "SKU not found or equipment deleted: " + itemId));
-
-        // Priority 1: xóa PDF nếu request.isDeletePdf() = true
-        if (request.isDeletePdf()) {
-            String oldUrl = sku.getWarrantyDocUrl();
-            if (oldUrl != null && !oldUrl.isBlank()) {
-                String path = supabaseStorageService.extractPathFromUrl(oldUrl, warrantyBucket);
-                supabaseStorageService.deleteFile(warrantyBucket, path);
-            }
-            sku.setWarrantyDocUrl(null);
-            log.info("Deleted warranty PDF for SKU [{}]", sku.getSkuCode());
-
-        } else if (file != null && !file.isEmpty()) {
-            // Priority 2: upload PDF mới — validate + xóa cũ + upload mới
-            // (validate được thực hiện bên trong SupabaseStorageServiceImpl.uploadFile)
-            String oldUrl = sku.getWarrantyDocUrl();
-            if (oldUrl != null && !oldUrl.isBlank()) {
-                String oldPath = supabaseStorageService.extractPathFromUrl(oldUrl, warrantyBucket);
-                supabaseStorageService.deleteFile(warrantyBucket, oldPath);
-            }
-            String newUrl = supabaseStorageService.uploadFile(file, warrantyBucket, "equipment-skus");
-            sku.setWarrantyDocUrl(newUrl);
-            log.info("Uploaded warranty PDF for SKU [{}]: {}", sku.getSkuCode(), newUrl);
-        }
-
-        // Cập nhật ngày hết hạn nếu có giá trị mới
-        if (request.getWarrantyExpiresAt() != null) {
-            sku.setWarrantyExpiresAt(request.getWarrantyExpiresAt());
-        }
-
-        skuRepository.save(sku);
-        log.info("Updated warranty info for SKU [{}]", sku.getSkuCode());
-        return toSkuResponse(sku);
-    }
-
-    // ─────────────────────────────────────────────────────────
-    // T1 — GET /equipments/import-template
-    // ─────────────────────────────────────────────────────────
-    @Override
-    @Transactional(readOnly = true)
-    public byte[] downloadImportTemplate() {
-        try (XSSFWorkbook workbook = new XSSFWorkbook();
-             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-
-            Sheet sheet = workbook.createSheet("Danh sach thiet bi");
-
-            // ── Style: Header ──
-            CellStyle headerStyle = workbook.createCellStyle();
-            Font headerFont = workbook.createFont();
-            headerFont.setBold(true);
-            headerFont.setColor(IndexedColors.WHITE.getIndex());
-            headerStyle.setFont(headerFont);
-            headerStyle.setFillForegroundColor(IndexedColors.DARK_BLUE.getIndex());
-            headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            headerStyle.setAlignment(HorizontalAlignment.CENTER);
-            headerStyle.setBorderBottom(BorderStyle.THIN);
-            headerStyle.setBorderTop(BorderStyle.THIN);
-            headerStyle.setBorderLeft(BorderStyle.THIN);
-            headerStyle.setBorderRight(BorderStyle.THIN);
-
-            // ── Style: Example rows ──
-            CellStyle exampleStyle = workbook.createCellStyle();
-            exampleStyle.setBorderBottom(BorderStyle.THIN);
-            exampleStyle.setBorderTop(BorderStyle.THIN);
-            exampleStyle.setBorderLeft(BorderStyle.THIN);
-            exampleStyle.setBorderRight(BorderStyle.THIN);
-
-            // ── Style: Date cell ── (hiển thị dạng DD/MM/YYYY, kích hoạt date picker trong Excel)
-            CellStyle dateStyle = workbook.createCellStyle();
-            CreationHelper creationHelper = workbook.getCreationHelper();
-            dateStyle.setDataFormat(creationHelper.createDataFormat().getFormat("DD/MM/YYYY"));
-            dateStyle.setBorderBottom(BorderStyle.THIN);
-            dateStyle.setBorderTop(BorderStyle.THIN);
-            dateStyle.setBorderLeft(BorderStyle.THIN);
-            dateStyle.setBorderRight(BorderStyle.THIN);
-            dateStyle.setFillForegroundColor(IndexedColors.LIGHT_TURQUOISE.getIndex());
-            dateStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            dateStyle.setAlignment(HorizontalAlignment.CENTER);
-
-            // ── Style: Required mark ──
-            CellStyle requiredStyle = workbook.createCellStyle();
-            Font requiredFont = workbook.createFont();
-            requiredFont.setColor(IndexedColors.RED.getIndex());
-            requiredFont.setBold(true);
-            requiredStyle.setFont(requiredFont);
-            requiredStyle.setFillForegroundColor(IndexedColors.LIGHT_YELLOW.getIndex());
-            requiredStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            requiredStyle.setBorderBottom(BorderStyle.THIN);
-            requiredStyle.setBorderTop(BorderStyle.THIN);
-            requiredStyle.setBorderLeft(BorderStyle.THIN);
-            requiredStyle.setBorderRight(BorderStyle.THIN);
-
-            // ── Header row (Row 0) ──
-            String[] headers = {
-                "Tên thiết bị (*)",
-                "Danh mục (*)",
-                "Thương hiệu",
-                "Loại quản lý (*)",
-                "Số lượng nhập (*)",
-                "Ngày hết bảo hành (*)",
-                "Nhà cung cấp",
-                "Ghi chú",
-                "Mô tả thiết bị"
-            };
-            Row headerRow = sheet.createRow(0);
-            for (int i = 0; i < headers.length; i++) {
-                Cell cell = headerRow.createCell(i);
-                cell.setCellValue(headers[i]);
-                cell.setCellStyle(headerStyle);
-                sheet.setColumnWidth(i, 6000);
-            }
-
-            // ── Hướng dẫn (Row 1) ──
-            String[] guides = {
-                "Tối đa 150 ký tự",
-                "Phải trùng tên danh mục trong hệ thống",
-                "Có thể để trống",
-                "BY_SERIAL hoặc BY_QUANTITY",
-                "Số nguyên dương (VD: 3)",
-                "DD/MM/YYYY (VD: 31/12/2027)",
-                "Có thể để trống",
-                "Có thể để trống",
-                "Có thể để trống"
-            };
-            CellStyle guideStyle = workbook.createCellStyle();
-            Font guideFont = workbook.createFont();
-            guideFont.setItalic(true);
-            guideFont.setColor(IndexedColors.GREY_50_PERCENT.getIndex());
-            guideStyle.setFont(guideFont);
-            guideStyle.setFillForegroundColor(IndexedColors.GREY_25_PERCENT.getIndex());
-            guideStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            guideStyle.setBorderBottom(BorderStyle.THIN);
-            guideStyle.setBorderTop(BorderStyle.THIN);
-            guideStyle.setBorderLeft(BorderStyle.THIN);
-            guideStyle.setBorderRight(BorderStyle.THIN);
-            Row guideRow = sheet.createRow(1);
-            for (int i = 0; i < guides.length; i++) {
-                Cell cell = guideRow.createCell(i);
-                cell.setCellValue(guides[i]);
-                cell.setCellStyle(guideStyle);
-            }
-
-            // ── Dữ liệu mẫu (Row 2 & 3) ──
-            // Cột F (index 5) — ngày bảo hành — dùng Date cell thật (không phải string)
-            java.time.LocalDate warrantyEx1 = java.time.LocalDate.of(2027, 12, 31);
-            java.time.LocalDate warrantyEx2 = java.time.LocalDate.of(2026, 12, 31);
-
-            Object[][] examples = {
-                { "TV Samsung 55\"",       "Màn hình", "Samsung", "BY_SERIAL",   3, warrantyEx1, "Công ty ABC", "Mua lô 1",   "TV phòng họp" },
-                { "Ghế xếp văn phòng", "Bàn ghế", "",        "BY_QUANTITY", 50, warrantyEx2, "",            "Mua lưu",    "" }
-            };
-            for (int r = 0; r < examples.length; r++) {
-                Row row = sheet.createRow(r + 2);
-                for (int c = 0; c < examples[r].length; c++) {
-                    Cell cell = row.createCell(c);
-                    Object val = examples[r][c];
-                    if (val instanceof Integer) {
-                        cell.setCellValue((Integer) val);
-                        cell.setCellStyle(exampleStyle);
-                    } else if (val instanceof java.time.LocalDate ld) {
-                        // Ghi giá trị ngày thật — Excel sẽ hiển thị dạng DD/MM/YYYY và có date picker
-                        cell.setCellValue(java.util.Date.from(
-                            ld.atStartOfDay(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toInstant()));
-                        cell.setCellStyle(dateStyle);
-                    } else {
-                        cell.setCellValue(val.toString());
-                        cell.setCellStyle(exampleStyle);
-                    }
-                }
-            }
-
-            // ── Dropdown validation cho cột Loại quản lý (cột D = index 3) ──
-            DataValidationHelper validationHelper = sheet.getDataValidationHelper();
-
-            CellRangeAddressList managementTypeRange = new CellRangeAddressList(2, 1000, 3, 3);
-            DataValidationConstraint managementTypeConstraint = validationHelper
-                    .createExplicitListConstraint(new String[]{"BY_SERIAL", "BY_QUANTITY"});
-            DataValidation managementTypeValidation = validationHelper
-                    .createValidation(managementTypeConstraint, managementTypeRange);
-            managementTypeValidation.setShowErrorBox(true);
-            managementTypeValidation.createErrorBox("Giá trị không hợp lệ", "Chỉ được chọn BY_SERIAL hoặc BY_QUANTITY");
-            // setShowDropDown không có trên interface DataValidation — dropdown arrow hiển thị mặc định
-            sheet.addValidationData(managementTypeValidation);
-
-            // ── Date format cho toàn bộ cột Ngày bảo hành (cột F = index 5) từ row 2 trở đi ──
-            // Áp dateStyle cho các ô trống trong cột F để khi Admin click vào sẽ có date picker
-            for (int blankRow = 4; blankRow <= 201; blankRow++) {
-                Row r = sheet.getRow(blankRow);
-                if (r == null) r = sheet.createRow(blankRow);
-                Cell dateCell = r.createCell(5);
-                dateCell.setCellStyle(dateStyle);
-            }
-
-            // ── Freeze header row ──
-            sheet.createFreezePane(0, 2);
-
-            workbook.write(out);
-            log.info("Generated import template Excel");
-            return out.toByteArray();
-
-        } catch (IOException e) {
-            log.error("Failed to generate import template", e);
-            throw new RuntimeException("Không thể tạo file Excel mẫu: " + e.getMessage(), e);
-        }
     }
 }

@@ -35,6 +35,24 @@ public interface EquipmentService {
     );
 
     /**
+     * Lấy danh sách thiết bị kèm {@code remainingInWindow} — số lượng còn khả dụng
+     * trong khung thời gian mượn được chọn.
+     * Tính bằng: {@code totalQuantity - sumOverlappingDemand(DRAFT|PENDING|APPROVED|BORROWED)}.
+     *
+     * @param borrowDate ngày/giờ bắt đầu mượn
+     * @param returnDate ngày/giờ kết thúc mượn (exclusive)
+     */
+    Page<EquipmentResponse> getEquipmentsAvailability(
+            UUID categoryId,
+            UUID brandId,
+            String keyword,
+            ManagementType managementType,
+            OffsetDateTime borrowDate,
+            OffsetDateTime returnDate,
+            Pageable pageable
+    );
+
+    /**
      * API #12 — Xem chi tiết 1 thiết bị theo ID.
      */
     EquipmentResponse getEquipmentById(UUID id);

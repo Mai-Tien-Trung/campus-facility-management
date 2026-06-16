@@ -31,45 +31,115 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
     List<BorrowRequestDetail> findAllUndecidedByRequestStatus(@Param("status") BorrowStatus status);
 
     /**
-     * Tổng quantity đã được cam kết (confirmed lines) trong khoảng thời gian overlap.
-     * Dùng để tính effective supply cho một conflict cluster.
-     * "Cam kết" = APPROVED hoặc BORROWED và dòng đã được confirmedByAdmin.
+     * Tổng quantity đã cam kết (confirmed) overlap theo <strong>phút</strong>.
      */
-    @Query("""
-            SELECT COALESCE(SUM(d.requestedQuantity), 0)
-            FROM BorrowRequestDetail d
-            JOIN d.borrowRequest r
-            WHERE d.equipment.id = :equipmentId
-              AND r.status IN :statuses
-              AND d.confirmedByAdmin = true
-              AND r.expectedBorrowDate < :windowEnd
-              AND r.expectedReturnDate > :windowStart
-            """)
+    @Query(value = """
+            SELECT COALESCE(SUM(d.quantity), 0)
+            FROM borrow_request_lines d
+            JOIN borrow_requests r ON r.id = d.request_id
+            WHERE d.equipment_id = :equipmentId
+              AND r.status IN ('APPROVED', 'BORROWED')
+              AND d.confirmed_by_admin = true
+              AND d.deleted_at IS NULL
+              AND r.deleted_at IS NULL
+              AND date_trunc('minute', r.borrow_date) < date_trunc('minute', CAST(:windowEnd AS timestamptz))
+              AND date_trunc('minute', r.expected_return_date) > date_trunc('minute', CAST(:windowStart AS timestamptz))
+            """, nativeQuery = true)
     int sumCommittedQuantityOverlapping(
             @Param("equipmentId") UUID equipmentId,
             @Param("windowStart") OffsetDateTime windowStart,
-            @Param("windowEnd") OffsetDateTime windowEnd,
-            @Param("statuses") List<BorrowStatus> statuses
+            @Param("windowEnd") OffsetDateTime windowEnd
     );
 
     /**
-     * Trả về tập ID của các dòng PENDING đang xung đột (có ít nhất 1 dòng PENDING khác
-     * cùng thiết bị với khung thời gian trùng lặp và chưa có quyết định).
-     * Dùng để đánh dấu nhanh cờ {@code isConflict} trong response của admin.
+     * Tổng SUM(quantity) chiếm slot overlap theo <strong>phút</strong>.
+     * Status: DRAFT, PENDING, APPROVED, BORROWED.
      */
-    @Query("""
-            SELECT DISTINCT d1.id FROM BorrowRequestDetail d1
-            JOIN d1.borrowRequest r1
-            JOIN BorrowRequestDetail d2 ON d2.equipment = d1.equipment AND d2.id <> d1.id
-            JOIN d2.borrowRequest r2
-            WHERE r1.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.PENDING
-              AND r2.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.PENDING
-              AND d1.confirmedByAdmin = false
-              AND d1.disapprovedByAdmin = false
-              AND d2.confirmedByAdmin = false
-              AND d2.disapprovedByAdmin = false
-              AND r1.expectedBorrowDate < r2.expectedReturnDate
-              AND r2.expectedBorrowDate < r1.expectedReturnDate
-            """)
-    List<UUID> findAllConflictingDetailIds();
+    @Query(value = """
+            SELECT COALESCE(SUM(d.quantity), 0)
+            FROM borrow_request_lines d
+            JOIN borrow_requests r ON r.id = d.request_id
+            WHERE d.equipment_id = :equipmentId
+              AND r.status IN ('DRAFT', 'PENDING', 'APPROVED', 'BORROWED')
+              AND d.deleted_at IS NULL
+              AND r.deleted_at IS NULL
+              AND date_trunc('minute', r.borrow_date) < date_trunc('minute', CAST(:returnDate AS timestamptz))
+              AND date_trunc('minute', r.expected_return_date) > date_trunc('minute', CAST(:borrowDate AS timestamptz))
+              AND (CAST(:excludeRequestId AS uuid) IS NULL OR r.id <> CAST(:excludeRequestId AS uuid))
+            """, nativeQuery = true)
+    int sumOverlappingDemand(
+            @Param("equipmentId") UUID equipmentId,
+            @Param("borrowDate") OffsetDateTime borrowDate,
+            @Param("returnDate") OffsetDateTime returnDate,
+            @Param("excludeRequestId") UUID excludeRequestId
+    );
+
+    /**
+     * Có đơn overlap khung mượn VÀ được tạo ({@code created_at}) trong cùng phút với {@code creationMinute}.
+     * Dùng để cho phép race: nhiều user bấm tạo trong cùng phút → bypass hard-block slot.
+     */
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM borrow_request_lines d
+                JOIN borrow_requests r ON r.id = d.request_id
+                WHERE d.equipment_id = :equipmentId
+                  AND r.status IN ('DRAFT', 'PENDING', 'APPROVED', 'BORROWED')
+                  AND d.deleted_at IS NULL
+                  AND r.deleted_at IS NULL
+                  AND date_trunc('minute', r.borrow_date) < date_trunc('minute', CAST(:returnDate AS timestamptz))
+                  AND date_trunc('minute', r.expected_return_date) > date_trunc('minute', CAST(:borrowDate AS timestamptz))
+                  AND date_trunc('minute', r.created_at) = date_trunc('minute', CAST(:creationMinute AS timestamptz))
+                  AND (CAST(:excludeRequestId AS uuid) IS NULL OR r.id <> CAST(:excludeRequestId AS uuid))
+            )
+            """, nativeQuery = true)
+    boolean existsOverlappingInSameCreationMinute(
+            @Param("equipmentId") UUID equipmentId,
+            @Param("borrowDate") OffsetDateTime borrowDate,
+            @Param("returnDate") OffsetDateTime returnDate,
+            @Param("creationMinute") OffsetDateTime creationMinute,
+            @Param("excludeRequestId") UUID excludeRequestId
+    );
+
+    /**
+     * Dòng PENDING xung đột thật (SUM demand > effective supply), overlap theo phút.
+     */
+    @Query(value = """
+            SELECT DISTINCT CAST(d1.id AS VARCHAR)
+            FROM borrow_request_lines d1
+            JOIN borrow_requests r1 ON r1.id = d1.request_id
+            JOIN equipment e ON e.id = d1.equipment_id
+            WHERE r1.status = 'PENDING'
+              AND d1.confirmed_by_admin = false
+              AND d1.disapproved_by_admin = false
+              AND d1.deleted_at IS NULL
+              AND r1.deleted_at IS NULL
+              AND (
+                SELECT COALESCE(SUM(d2.quantity), 0)
+                FROM borrow_request_lines d2
+                JOIN borrow_requests r2 ON r2.id = d2.request_id
+                WHERE d2.equipment_id = d1.equipment_id
+                  AND r2.status = 'PENDING'
+                  AND d2.confirmed_by_admin = false
+                  AND d2.disapproved_by_admin = false
+                  AND d2.deleted_at IS NULL
+                  AND r2.deleted_at IS NULL
+                  AND date_trunc('minute', r2.borrow_date) < date_trunc('minute', r1.expected_return_date)
+                  AND date_trunc('minute', r2.expected_return_date) > date_trunc('minute', r1.borrow_date)
+              ) > (
+                e.total_quantity - COALESCE((
+                  SELECT SUM(d3.quantity)
+                  FROM borrow_request_lines d3
+                  JOIN borrow_requests r3 ON r3.id = d3.request_id
+                  WHERE d3.equipment_id = d1.equipment_id
+                    AND r3.status IN ('APPROVED', 'BORROWED')
+                    AND d3.confirmed_by_admin = true
+                    AND d3.deleted_at IS NULL
+                    AND r3.deleted_at IS NULL
+                    AND date_trunc('minute', r3.borrow_date) < date_trunc('minute', r1.expected_return_date)
+                    AND date_trunc('minute', r3.expected_return_date) > date_trunc('minute', r1.borrow_date)
+                ), 0)
+              )
+            """, nativeQuery = true)
+    List<String> findAllConflictingDetailIds();
 }

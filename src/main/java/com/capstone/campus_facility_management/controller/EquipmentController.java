@@ -27,6 +27,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -73,6 +74,42 @@ public class EquipmentController {
                 categoryId, brandId, keyword, managementType, pageable);
 
         return ResponseEntity.ok(ApiResponse.ok(result, "Equipments retrieved successfully."));
+    }
+
+    // ── GET /api/v1/equipments/availability — danh sách kèm remainingInWindow ──
+    /**
+     * Lấy danh sách thiết bị kèm số lượng còn khả dụng trong khung thời gian mượn.
+     * {@code remainingInWindow = totalQuantity - sum(demand của DRAFT/PENDING/APPROVED/BORROWED trong khung giờ)}.
+     *
+     * Query params bắt buộc: borrowDate, returnDate (ISO-8601 offset).
+     * Params optional: categoryId, brandId, keyword, managementType, page, size, sort.
+     */
+    @GetMapping("/availability")
+    public ResponseEntity<ApiResponse<Page<EquipmentResponse>>> getEquipmentsAvailability(
+            @RequestParam OffsetDateTime borrowDate,
+            @RequestParam OffsetDateTime returnDate,
+            @RequestParam(required = false) UUID categoryId,
+            @RequestParam(required = false) UUID brandId,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) ManagementType managementType,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(defaultValue = "name,asc") String sort) {
+
+        if (!borrowDate.isBefore(returnDate)) {
+            throw new com.capstone.campus_facility_management.exception.BadRequestException(
+                    "borrowDate phải trước returnDate.");
+        }
+
+        String[] sortParts = sort.split(",");
+        Sort.Direction direction = sortParts.length > 1 && sortParts[1].equalsIgnoreCase("asc")
+                ? Sort.Direction.ASC : Sort.Direction.DESC;
+        Pageable pageable = PageRequest.of(page, size, Sort.by(direction, sortParts[0]));
+
+        Page<EquipmentResponse> result = equipmentService.getEquipmentsAvailability(
+                categoryId, brandId, keyword, managementType, borrowDate, returnDate, pageable);
+
+        return ResponseEntity.ok(ApiResponse.ok(result, "Equipment availability retrieved."));
     }
 
     // ── API #12: GET /api/v1/equipments/{id} ──────────────────
