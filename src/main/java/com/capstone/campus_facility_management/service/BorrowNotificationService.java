@@ -20,7 +20,7 @@ public interface BorrowNotificationService {
     /** Sau khi user tạo đơn → notify all admins (A1). */
     void onRequestCreated(BorrowRequest request);
 
-    /** Sau khi user huỷ đơn → notify all admins (A4). */
+    /** Sau khi user huỷ đơn DRAFT — không gửi thông báo (admin chưa thấy đơn). */
     void onRequestCancelled(BorrowRequest request);
 
     /** Sau khi user nộp đơn trả → notify all admins (A2). */
@@ -34,7 +34,7 @@ public interface BorrowNotificationService {
 
     /**
      * Sau khi admin xác nhận bàn giao thủ công.
-     * @param collected {@code true} → BORROWED (U3); {@code false} → NOT_COLLECTED (U4)
+     * @param collected {@code true} → BORROWED (không thông báo); {@code false} → NOT_COLLECTED (in-app only)
      */
     void onHandoverFinalized(BorrowRequest request, boolean collected);
 
@@ -44,9 +44,9 @@ public interface BorrowNotificationService {
     /** Khi admin confirm trả cuối cùng và đơn → RETURNED (U6). */
     void onReturnCompleted(BorrowRequest request);
 
-    /** Reminder hằng ngày cho admin về một đơn PENDING tồn quá lâu (A3). */
+    /** In-app reminder cho admin về đơn PENDING tồn quá lâu (A3 — không Gmail). */
     void remindAdminStalePending(BorrowRequest request, long staleHours);
 
-    /** Reminder cho user về lịch nhận thiết bị sắp tới (U7). */
+    /** Gmail reminder một lần/đơn cho user về lịch nhận thiết bị (U7 — không in-app). */
     void remindUserPickup(BorrowRequest request, java.time.Duration timeUntilDeadline);
 }

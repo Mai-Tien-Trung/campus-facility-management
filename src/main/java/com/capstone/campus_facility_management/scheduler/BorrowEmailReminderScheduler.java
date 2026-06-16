@@ -15,14 +15,12 @@ import java.time.OffsetDateTime;
 import java.util.List;
 
 /**
- * Quét định kỳ và gửi 2 loại email reminder cho workflow đơn mượn:
+ * Quét định kỳ 2 loại reminder cho workflow đơn mượn:
  *
  * <ul>
- *     <li><b>A3 — Stale PENDING:</b> đơn chờ duyệt quá lâu → nhắc admin.</li>
- *     <li><b>U7 — Pickup reminder:</b> đơn APPROVED sắp tới hạn nhận → nhắc người mượn.</li>
+ *     <li><b>A3 — Stale PENDING:</b> in-app cho admin (không Gmail).</li>
+ *     <li><b>U7 — Pickup reminder:</b> Gmail một lần/đơn cho người mượn (không in-app).</li>
  * </ul>
- *
- * Idempotency theo ngày: trong cùng một ngày chỉ gửi đúng 1 email cho mỗi (đơn, recipient).
  */
 @Component
 @RequiredArgsConstructor
