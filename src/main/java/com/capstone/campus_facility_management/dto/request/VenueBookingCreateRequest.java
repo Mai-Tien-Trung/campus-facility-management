@@ -15,4 +15,5 @@ public class VenueBookingCreateRequest {
     private Integer venueId;
     private Instant startTime;
     private Instant endTime;
+    private String eventName;
 }

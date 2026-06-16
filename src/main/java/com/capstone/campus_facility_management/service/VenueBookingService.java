@@ -2,6 +2,7 @@ package com.capstone.campus_facility_management.service;
 
 import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
 import com.capstone.campus_facility_management.dto.request.VenueBookingCreateRequest;
+import com.capstone.campus_facility_management.dto.request.VenueBookingUpdateRequest;
 import com.capstone.campus_facility_management.dto.response.VenueBookingResponse;
 import com.capstone.campus_facility_management.entity.Venue;
 import org.springframework.data.domain.Page;
@@ -85,4 +86,8 @@ public interface VenueBookingService {
      * @param bookingId id of the booking to delete
      */
     void deleteBooking(Integer bookingId);
+
+    VenueBookingResponse updateBooking(String email, Integer bookingId, VenueBookingUpdateRequest request);
+
+
 }

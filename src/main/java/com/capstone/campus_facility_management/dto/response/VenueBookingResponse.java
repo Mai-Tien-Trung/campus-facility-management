@@ -28,6 +28,7 @@ public class VenueBookingResponse {
     private String email;
     private Instant startTime;
     private Instant endTime;
+    private String eventName;
     private VenueBookingStatus status;
     private VenueCheckInStatus checkInStatus;
     private Instant createdAt;

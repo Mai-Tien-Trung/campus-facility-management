@@ -3,6 +3,7 @@ package com.capstone.campus_facility_management.controller;
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
 import com.capstone.campus_facility_management.dto.request.VenueBookingCreateRequest;
+import com.capstone.campus_facility_management.dto.request.VenueBookingUpdateRequest;
 import com.capstone.campus_facility_management.dto.response.VenueBookingResponse;
 import com.capstone.campus_facility_management.service.VenueBookingService;
 import jakarta.validation.Valid;
@@ -204,5 +205,17 @@ public class VenueBookingController {
             if ("ADMIN".equals(role) || "ROLE_ADMIN".equals(role)) return true;
         }
         return false;
+    }
+
+    @PutMapping("/{id}/update")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<VenueBookingResponse>> updateBooking(
+            @PathVariable("id") Integer id,
+            @Valid @RequestBody VenueBookingUpdateRequest request,
+            Authentication authentication
+    ) {
+        String email = authentication.getName();
+        VenueBookingResponse response = venueBookingService.updateBooking(email, id, request);
+        return ResponseEntity.ok(ApiResponse.ok(response, "Venue booking updated successfully."));
     }
 }
