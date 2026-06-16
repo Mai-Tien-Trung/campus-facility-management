@@ -9,6 +9,7 @@ public interface VenueService {
     VenueResponse updateVenue (int id, VenueRequest request);
     void deleteVenue (int id);
     VenueResponse[] getAllVenues();
-
+    //get panorama image link by id
+    String getPanoramaImageLinkById(int id);
 
 }

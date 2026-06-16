@@ -20,6 +20,7 @@ public class VenueResponse {
     private String location;
     private String description;
     private List<String> imageUrls;
+    private String panoramaImageUrl;
     private VenueStatus status;
     private String qrCodeUrl;
 }

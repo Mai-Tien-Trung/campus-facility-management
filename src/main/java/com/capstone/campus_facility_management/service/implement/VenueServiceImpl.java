@@ -128,4 +128,12 @@ public class VenueServiceImpl implements VenueService {
                 .toList();
         return venues.toArray(new VenueResponse[0]);
     }
+
+    //Get panorama image link by id
+    @Override
+    public String getPanoramaImageLinkById(int id) {
+        Venue venue = venueRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Venue not found with id: " + id));
+        return venue.getPanoramaImageLink();
+    }
 }
