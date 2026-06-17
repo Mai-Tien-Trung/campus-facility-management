@@ -11,6 +11,7 @@ import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
 import com.capstone.campus_facility_management.entity.Equipment;
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.exception.BadRequestException;
+import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.BorrowRequestDetailRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
@@ -24,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
@@ -104,6 +106,8 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
 
         BorrowDisapproveDetailRequest disapprovePayload = new BorrowDisapproveDetailRequest();
         disapprovePayload.setNote(request.getRejectNote().trim());
+
+        validateApproveQuantities(request.getApproveDetailIds());
 
         int approved = 0;
         int disapproved = 0;
@@ -263,5 +267,36 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
                     "Dòng " + detailId + " đã có quyết định trước đó.");
         }
         return detail;
+    }
+
+    /**
+     * Tổng SL các dòng duyệt không được vượt {@code availableQuantity} (kho vật lý).
+     * Gom theo equipment — một request có thể gồm nhiều thiết bị.
+     */
+    private void validateApproveQuantities(List<UUID> approveDetailIds) {
+        Map<UUID, Integer> approvedQtyByEquipment = new HashMap<>();
+        Map<UUID, String> equipmentNames = new HashMap<>();
+        Map<UUID, Integer> availableByEquipment = new HashMap<>();
+
+        for (UUID detailId : approveDetailIds) {
+            BorrowRequestDetail detail = findUndecidedDetail(detailId);
+            Equipment equipment = detail.getEquipment();
+            UUID equipmentId = equipment.getId();
+            approvedQtyByEquipment.merge(equipmentId, detail.getRequestedQuantity(), Integer::sum);
+            equipmentNames.putIfAbsent(equipmentId, equipment.getName());
+            availableByEquipment.putIfAbsent(equipmentId, equipment.getAvailableQuantity());
+        }
+
+        for (Map.Entry<UUID, Integer> entry : approvedQtyByEquipment.entrySet()) {
+            UUID equipmentId = entry.getKey();
+            int approvedQty = entry.getValue();
+            int available = availableByEquipment.getOrDefault(equipmentId, 0);
+            if (approvedQty > available) {
+                throw new ConflictException(
+                        "Tổng số lượng duyệt (" + approvedQty + ") vượt quá tồn khả dụng ("
+                                + available + ") cho: " + equipmentNames.get(equipmentId)
+                                + ". Vui lòng bỏ bớt dòng hoặc từ chối đơn không đủ slot.");
+            }
+        }
     }
 }
