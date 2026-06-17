@@ -14,6 +14,7 @@ import com.capstone.campus_facility_management.entity.Equipment;
 import com.capstone.campus_facility_management.entity.EquipmentSku;
 import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
+import com.capstone.campus_facility_management.repository.BorrowRequestDetailRepository;
 import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
 import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
@@ -45,6 +46,7 @@ import java.util.stream.Collectors;
 public class BorrowInventoryHelper {
 
     private final BorrowRequestRepository borrowRequestRepository;
+    private final BorrowRequestDetailRepository borrowRequestDetailRepository;
     private final BorrowNotificationService borrowNotificationService;
     private final EquipmentRepository equipmentRepository;
     private final EquipmentSkuRepository skuRepository;
@@ -67,6 +69,24 @@ public class BorrowInventoryHelper {
      *
      * @throws ConflictException nếu không đủ thiết bị khả dụng tại thời điểm confirm
      */
+    /**
+     * Đồng bộ {@code availableQuantity} với tổng dòng đã confirm còn hiệu lực.
+     * Sửa lệch kho do disapprove sau confirm trước khi có bước release đúng.
+     */
+    public void reconcileAvailableQuantity(Equipment equipment) {
+        if (equipment.getManagementType() != ManagementType.BY_QUANTITY) {
+            return;
+        }
+        int activeLocked = borrowRequestDetailRepository.sumActiveConfirmedQuantity(equipment.getId());
+        int expectedAvailable = Math.max(0, equipment.getTotalQuantity() - activeLocked);
+        if (equipment.getAvailableQuantity() != expectedAvailable) {
+            log.warn("Reconciling BY_QUANTITY available: equipment={}, {} -> {} (activeLocked={})",
+                    equipment.getId(), equipment.getAvailableQuantity(), expectedAvailable, activeLocked);
+            equipment.setAvailableQuantity(expectedAvailable);
+            equipmentRepository.save(equipment);
+        }
+    }
+
     public void reserveDetailInventoryOnConfirm(BorrowRequestDetail detail) {
         Equipment equipment = detail.getEquipment();
         int qty = detail.getRequestedQuantity();

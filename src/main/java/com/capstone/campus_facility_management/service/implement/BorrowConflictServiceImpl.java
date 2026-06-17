@@ -14,6 +14,7 @@ import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.BorrowRequestDetailRepository;
+import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.BorrowAdminService;
 import com.capstone.campus_facility_management.service.BorrowConflictService;
@@ -42,14 +43,16 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
 
     private final BorrowRequestDetailRepository detailRepository;
     private final UserRepository userRepository;
+    private final EquipmentRepository equipmentRepository;
     private final BorrowAdminService borrowAdminService;
+    private final BorrowInventoryHelper inventoryHelper;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Public API
     // ─────────────────────────────────────────────────────────────────────────
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional
     public List<ConflictGroupResponse> getConflictGroups() {
         List<BorrowRequestDetail> pendingLines =
                 detailRepository.findAllUndecidedByRequestStatus(BorrowStatus.PENDING);
@@ -104,21 +107,38 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
                     "Một dòng không thể vừa được duyệt vừa bị từ chối.");
         }
 
+        List<UUID> approveIds = request.getApproveDetailIds() != null
+                ? request.getApproveDetailIds() : List.of();
+        List<UUID> disapproveIds = request.getDisapproveDetailIds() != null
+                ? request.getDisapproveDetailIds() : List.of();
+
+        if (approveIds.isEmpty() && disapproveIds.isEmpty()) {
+            throw new BadRequestException("Phải chọn ít nhất một dòng để duyệt hoặc từ chối.");
+        }
+
         BorrowDisapproveDetailRequest disapprovePayload = new BorrowDisapproveDetailRequest();
         disapprovePayload.setNote(request.getRejectNote().trim());
 
-        validateApproveQuantities(request.getApproveDetailIds());
+        if (!approveIds.isEmpty()) {
+            for (UUID detailId : approveIds) {
+                BorrowRequestDetail detail = findUndecidedDetail(detailId);
+                Equipment equipment = equipmentRepository.findById(detail.getEquipment().getId())
+                        .orElse(detail.getEquipment());
+                inventoryHelper.reconcileAvailableQuantity(equipment);
+            }
+            validateApproveQuantities(approveIds);
+        }
 
         int approved = 0;
         int disapproved = 0;
 
-        for (UUID detailId : request.getApproveDetailIds()) {
+        for (UUID detailId : approveIds) {
             BorrowRequestDetail detail = findUndecidedDetail(detailId);
             borrowAdminService.confirmBorrowDetail(detail.getBorrowRequest().getId(), detailId);
             approved++;
         }
 
-        for (UUID detailId : request.getDisapproveDetailIds()) {
+        for (UUID detailId : disapproveIds) {
             BorrowRequestDetail detail = findUndecidedDetail(detailId);
             borrowAdminService.disapproveBorrowDetail(
                     detail.getBorrowRequest().getId(), detailId, disapprovePayload);
@@ -140,7 +160,9 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
             List<BorrowRequestDetail> lines,
             Map<UUID, User> userMap) {
 
-        Equipment equipment = lines.get(0).getEquipment();
+        Equipment equipment = equipmentRepository.findById(lines.get(0).getEquipment().getId())
+                .orElse(lines.get(0).getEquipment());
+        inventoryHelper.reconcileAvailableQuantity(equipment);
         List<ConflictGroupResponse> result = new ArrayList<>();
         Set<UUID> visited = new HashSet<>();
 
@@ -168,7 +190,10 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
                     equipment.getId(),
                     BorrowTimeWindowUtil.truncateToMinute(windowStart),
                     BorrowTimeWindowUtil.truncateToMinute(windowEnd));
-            int effectiveSupply = Math.max(0, equipment.getTotalQuantity() - committed);
+            int slotSupply = Math.max(0, equipment.getTotalQuantity() - committed);
+            int physicalAvailable = Math.max(0, equipment.getAvailableQuantity());
+            // Duyệt conflict trừ kho vật lý — effectiveSupply = min(slot theo giờ, tồn thật).
+            int effectiveSupply = Math.min(slotSupply, physicalAvailable);
 
             if (totalDemand <= effectiveSupply) continue; // enough stock — not a conflict
 
@@ -186,6 +211,8 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
                     .equipmentName(equipment.getName())
                     .managementType(equipment.getManagementType())
                     .effectiveSupply(effectiveSupply)
+                    .totalQuantity(equipment.getTotalQuantity())
+                    .availableQuantity(physicalAvailable)
                     .totalDemand(totalDemand)
                     .shortage(shortage)
                     .overlapWindow(ConflictGroupResponse.OverlapWindow.builder()
@@ -276,21 +303,21 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
     private void validateApproveQuantities(List<UUID> approveDetailIds) {
         Map<UUID, Integer> approvedQtyByEquipment = new HashMap<>();
         Map<UUID, String> equipmentNames = new HashMap<>();
-        Map<UUID, Integer> availableByEquipment = new HashMap<>();
 
         for (UUID detailId : approveDetailIds) {
             BorrowRequestDetail detail = findUndecidedDetail(detailId);
-            Equipment equipment = detail.getEquipment();
+            Equipment equipment = equipmentRepository.findById(detail.getEquipment().getId())
+                    .orElse(detail.getEquipment());
             UUID equipmentId = equipment.getId();
             approvedQtyByEquipment.merge(equipmentId, detail.getRequestedQuantity(), Integer::sum);
             equipmentNames.putIfAbsent(equipmentId, equipment.getName());
-            availableByEquipment.putIfAbsent(equipmentId, equipment.getAvailableQuantity());
         }
 
         for (Map.Entry<UUID, Integer> entry : approvedQtyByEquipment.entrySet()) {
             UUID equipmentId = entry.getKey();
             int approvedQty = entry.getValue();
-            int available = availableByEquipment.getOrDefault(equipmentId, 0);
+            Equipment equipment = equipmentRepository.findById(equipmentId).orElseThrow();
+            int available = equipment.getAvailableQuantity();
             if (approvedQty > available) {
                 throw new ConflictException(
                         "Tổng số lượng duyệt (" + approvedQty + ") vượt quá tồn khả dụng ("

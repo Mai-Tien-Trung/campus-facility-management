@@ -32,8 +32,12 @@ public class ConflictGroupResponse {
     private String equipmentName;
     private ManagementType managementType;
 
-    /** Tổng cung hiệu lực trong khung thời gian này (= totalQuantity - committed). */
+    /** Tổng cung có thể duyệt = min(slot trong khung giờ, tồn kho vật lý hiện tại). */
     private int effectiveSupply;
+
+    private int totalQuantity;
+
+    private int availableQuantity;
 
     /** Tổng cầu PENDING trong nhóm (= sum of requestedQuantity). */
     private int totalDemand;

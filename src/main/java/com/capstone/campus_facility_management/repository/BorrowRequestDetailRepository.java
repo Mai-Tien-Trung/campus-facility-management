@@ -52,6 +52,23 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
     );
 
     /**
+     * Tổng quantity đang giữ kho vật lý (confirmed, chưa disapproved) trên toàn hệ thống.
+     * Status: PENDING (đã confirm dòng), APPROVED, BORROWED.
+     */
+    @Query(value = """
+            SELECT COALESCE(SUM(d.quantity), 0)
+            FROM borrow_request_lines d
+            JOIN borrow_requests r ON r.id = d.request_id
+            WHERE d.equipment_id = :equipmentId
+              AND d.confirmed_by_admin = true
+              AND d.disapproved_by_admin = false
+              AND d.deleted_at IS NULL
+              AND r.deleted_at IS NULL
+              AND r.status IN ('PENDING', 'APPROVED', 'BORROWED')
+            """, nativeQuery = true)
+    int sumActiveConfirmedQuantity(@Param("equipmentId") UUID equipmentId);
+
+    /**
      * Tổng SUM(quantity) chiếm slot overlap theo <strong>phút</strong>.
      * Status: DRAFT, PENDING, APPROVED, BORROWED.
      */

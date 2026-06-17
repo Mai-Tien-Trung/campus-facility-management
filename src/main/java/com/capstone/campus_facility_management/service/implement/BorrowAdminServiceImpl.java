@@ -203,6 +203,9 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
 
         BorrowRequestDetail detail = findDetail(borrowRequest, detailId);
 
+        if (detail.isConfirmedByAdmin()) {
+            inventoryHelper.releaseDetailInventory(detail);
+        }
         detail.setDisapprovedByAdmin(true);
         detail.setConfirmedByAdmin(false);
         detail.setDisapproveNote(request.getNote().trim());

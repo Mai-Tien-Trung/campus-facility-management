@@ -13,10 +13,8 @@ import java.util.UUID;
 public class ResolveConflictRequest {
 
     /**
-     * Danh sách detailId của các dòng được DUYỆT (người thắng).
-     * Phải có ít nhất một phần tử.
+     * Danh sách detailId được DUYỆT. Có thể rỗng khi chỉ từ chối tất cả (không còn tồn).
      */
-    @NotEmpty(message = "Phải chọn ít nhất một dòng để duyệt.")
     private List<UUID> approveDetailIds;
 
     /**
