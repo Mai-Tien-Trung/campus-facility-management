@@ -40,4 +40,11 @@ public class EquipmentResponse {
      * {@code null} nếu thiết bị chưa từng được kiểm kê (đột xuất hoặc định kỳ).
      */
     private OffsetDateTime lastAuditedAt;
+
+    /**
+     * Số lượng còn khả dụng trong khung thời gian mượn được request.
+     * Chỉ có giá trị khi gọi API /availability với borrowDate + returnDate.
+     * {@code null} khi gọi API danh sách thường (không có filter thời gian).
+     */
+    private Integer remainingInWindow;
 }

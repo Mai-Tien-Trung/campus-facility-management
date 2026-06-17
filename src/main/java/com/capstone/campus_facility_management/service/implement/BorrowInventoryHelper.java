@@ -12,12 +12,17 @@ import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
 import com.capstone.campus_facility_management.entity.BorrowReturnQuantityBreakdown;
 import com.capstone.campus_facility_management.entity.Equipment;
 import com.capstone.campus_facility_management.entity.EquipmentSku;
+import com.capstone.campus_facility_management.exception.ConflictException;
+import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
+import com.capstone.campus_facility_management.repository.EquipmentRepository;
+import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -41,9 +46,70 @@ public class BorrowInventoryHelper {
 
     private final BorrowRequestRepository borrowRequestRepository;
     private final BorrowNotificationService borrowNotificationService;
+    private final EquipmentRepository equipmentRepository;
+    private final EquipmentSkuRepository skuRepository;
 
     @PersistenceContext
     private EntityManager entityManager;
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Inventory reservation — gọi khi admin confirm một dòng thiết bị
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Lock tồn kho vật lý khi admin xác nhận (confirm) một dòng thiết bị trong đơn PENDING.
+     * Đây là thời điểm DUY NHẤT inventory bị trừ — không trừ ở DRAFT hay PENDING.
+     *
+     * <ul>
+     *   <li>BY_SERIAL: chọn N SKU AVAILABLE (FIFO, pessimistic lock) → RESERVED; availableQuantity -= N</li>
+     *   <li>BY_QUANTITY: trừ availableQuantity (pessimistic lock trên equipment row)</li>
+     * </ul>
+     *
+     * @throws ConflictException nếu không đủ thiết bị khả dụng tại thời điểm confirm
+     */
+    public void reserveDetailInventoryOnConfirm(BorrowRequestDetail detail) {
+        Equipment equipment = detail.getEquipment();
+        int qty = detail.getRequestedQuantity();
+
+        if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
+            List<EquipmentSku> locked = skuRepository.findTopNAvailableWithLock(
+                    equipment.getId(), SkuStatus.AVAILABLE, PageRequest.of(0, qty));
+
+            if (locked.size() < qty) {
+                throw new ConflictException(
+                        "Không đủ thiết bị khả dụng: " + equipment.getName()
+                                + ". Còn: " + locked.size() + ", cần: " + qty
+                                + ". Vui lòng từ chối dòng này.");
+            }
+
+            for (EquipmentSku sku : locked) {
+                sku.setStatus(SkuStatus.RESERVED);
+                detail.getAssignedSkus().add(
+                        BorrowDetailSku.builder()
+                                .borrowRequestDetail(detail)
+                                .equipmentSku(sku)
+                                .build());
+            }
+            equipment.setAvailableQuantity(equipment.getAvailableQuantity() - locked.size());
+            log.info("BY_SERIAL confirmed: equipment={}, reserved={}", equipment.getId(), locked.size());
+
+        } else {
+            // BY_QUANTITY — pessimistic lock để tránh race condition
+            Equipment locked = equipmentRepository.findByIdWithLock(equipment.getId())
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Equipment not found: " + equipment.getId()));
+
+            if (locked.getAvailableQuantity() < qty) {
+                throw new ConflictException(
+                        "Không đủ số lượng: " + equipment.getName()
+                                + ". Còn: " + locked.getAvailableQuantity() + ", cần: " + qty
+                                + ". Vui lòng từ chối dòng này.");
+            }
+            locked.setAvailableQuantity(locked.getAvailableQuantity() - qty);
+            log.info("BY_QUANTITY confirmed: equipment={}, deducted={}, remaining={}",
+                    equipment.getId(), qty, locked.getAvailableQuantity());
+        }
+    }
 
     // ─────────────────────────────────────────────────────────────────────────
     // Inventory release
@@ -72,7 +138,13 @@ public class BorrowInventoryHelper {
 
     /**
      * Giải phóng inventory của một dòng thiết bị duy nhất.
-     * Dùng khi admin từ chối (disapprove) hoặc user cancel — chuyển tất cả SKU về AVAILABLE.
+     * Chỉ hoàn lại kho vật lý nếu dòng này đã từng bị lock (admin đã confirm).
+     *
+     * <ul>
+     *   <li>BY_SERIAL: chỉ release SKU đang ở trạng thái RESERVED → AVAILABLE</li>
+     *   <li>BY_QUANTITY: chỉ cộng lại availableQuantity nếu {@code confirmedByAdmin = true}
+     *       (vì inventory chỉ bị trừ khi admin confirm)</li>
+     * </ul>
      */
     public void releaseDetailInventory(BorrowRequestDetail detail) {
         Equipment equipment = detail.getEquipment();
@@ -89,8 +161,12 @@ public class BorrowInventoryHelper {
                 equipment.setAvailableQuantity(equipment.getAvailableQuantity() + released);
             }
         } else {
-            equipment.setAvailableQuantity(
-                    equipment.getAvailableQuantity() + detail.getRequestedQuantity());
+            // BY_QUANTITY: chỉ hoàn lại nếu admin đã confirm (tức là inventory đã bị trừ thật).
+            // Disapproved lines chưa bao giờ bị trừ → không cộng lại.
+            if (detail.isConfirmedByAdmin()) {
+                equipment.setAvailableQuantity(
+                        equipment.getAvailableQuantity() + detail.getRequestedQuantity());
+            }
         }
     }
 

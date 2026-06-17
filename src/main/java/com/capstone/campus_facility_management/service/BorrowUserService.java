@@ -19,17 +19,16 @@ import java.util.UUID;
 public interface BorrowUserService {
 
     /**
-     * Tạo đơn mượn thiết bị mới.
+     * Tạo đơn mượn thiết bị mới — bắt đầu ở trạng thái DRAFT.
      *
-     * <ul>
-     *   <li>BY_SERIAL — người dùng chọn đích danh từng SKU; hệ thống lock SKU và
-     *       chuyển trạng thái AVAILABLE → RESERVED ngay khi tạo đơn.</li>
-     *   <li>BY_QUANTITY — hệ thống trừ available_quantity; không sinh SKU.</li>
-     * </ul>
+     * <p>DRAFT chiếm slot theo thời gian ngay khi tạo (tính vào overlappingDemand),
+     * nhưng KHÔNG lock kho vật lý (availableQuantity / SKU RESERVED).
+     * Inventory chỉ bị trừ khi admin xác nhận từng dòng (confirmBorrowDetail).</p>
+     *
+     * <p>Hard-block: nếu tổng demand trong khung giờ đã đạt totalQuantity → 409.</p>
      *
      * @param request     payload từ controller đã qua @Valid
      * @param requesterId UUID người dùng đang đăng nhập (trích từ JWT)
-     * @return BorrowResponse với đầy đủ nested detail và SKU đã được gán
      */
     BorrowResponse createBorrowRequest(BorrowCreateRequest request, UUID requesterId);
 
@@ -52,8 +51,9 @@ public interface BorrowUserService {
     BorrowResponse getBorrowRequestById(UUID id, UUID requesterId);
 
     /**
-     * Cập nhật đơn mượn — chỉ cho phép khi status = PENDING.
-     * Giải phóng toàn bộ SKU/số lượng cũ rồi xử lý lại từ đầu với dữ liệu mới.
+     * Cập nhật đơn mượn — chỉ cho phép khi status = DRAFT và còn trong cửa sổ chỉnh sửa.
+     * Slot cũ giải phóng, slot mới được chiếm qua time-window check.
+     * Không có thay đổi kho vật lý (inventory chưa bị lock tại DRAFT).
      *
      * @param id          UUID của đơn mượn
      * @param request     payload mới
@@ -63,7 +63,7 @@ public interface BorrowUserService {
 
     /**
      * Huỷ đơn mượn — chỉ cho phép khi status = DRAFT và còn trong cửa sổ chỉnh sửa.
-     * Giải phóng SKU/số lượng đã đặt chỗ và đặt status = CANCELLED.
+     * Slot theo thời gian tự giải phóng; không cần release kho vật lý (chưa bị lock).
      *
      * @param id          UUID của đơn mượn
      * @param requesterId UUID người dùng đang đăng nhập (trích từ JWT)

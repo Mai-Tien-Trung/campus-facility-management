@@ -38,4 +38,11 @@ public class BorrowDetailResponse {
 
     /** Phân bổ số lượng theo tình trạng — chỉ có giá trị với thiết bị BY_QUANTITY. */
     private List<QuantityBreakdownResponse> quantityBreakdown;
+
+    /**
+     * True khi dòng này đang tranh chấp với ít nhất một dòng khác có cùng thiết bị
+     * và khung thời gian trùng lặp vượt quá khả năng cung cấp.
+     * Được set bởi service sau khi mapping, không phải từ entity trực tiếp.
+     */
+    private boolean isConflict;
 }

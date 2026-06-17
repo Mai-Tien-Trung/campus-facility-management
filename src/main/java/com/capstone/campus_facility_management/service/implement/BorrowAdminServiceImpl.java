@@ -11,6 +11,7 @@ import com.capstone.campus_facility_management.dto.request.borrow.ConfirmHandove
 import com.capstone.campus_facility_management.dto.request.borrow.UrgentBorrowRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowRequestLine;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.ConfirmReturnDetailRequest;
+import com.capstone.campus_facility_management.dto.response.borrow.BorrowDetailResponse;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
 import com.capstone.campus_facility_management.entity.BorrowDetailSku;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
@@ -41,6 +42,7 @@ import java.time.OffsetDateTime;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -78,7 +80,14 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
             return Page.empty(pageable);
         }
         Page<BorrowRequest> page = borrowRequestRepository.findAllForAdmin(status, requesterIds, pageable);
-        return mapToResponsePage(page);
+        Page<BorrowResponse> responsePage = mapToResponsePage(page);
+
+        // Enrich isConflict flag on detail lines when fetching PENDING requests
+        boolean includesPending = status == null || status == BorrowStatus.PENDING;
+        if (includesPending) {
+            enrichWithConflictFlags(responsePage.getContent());
+        }
+        return responsePage;
     }
 
     @Override
@@ -159,6 +168,10 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
         }
 
         BorrowRequestDetail detail = findDetail(borrowRequest, detailId);
+
+        // Lock kho vật lý tại đây — đây là thời điểm DUY NHẤT inventory bị trừ.
+        // Nếu không đủ hàng, ném ConflictException → admin phải disapprove dòng này.
+        inventoryHelper.reserveDetailInventoryOnConfirm(detail);
 
         detail.setConfirmedByAdmin(true);
         detail.setDisapprovedByAdmin(false);
@@ -497,5 +510,25 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                             + ", requested: " + item.getQuantity() + ".");
         }
         equipment.setAvailableQuantity(equipment.getAvailableQuantity() - item.getQuantity());
+    }
+
+    /**
+     * Đánh dấu cờ {@code isConflict} trên từng {@link BorrowDetailResponse} trong danh sách responses.
+     * Thực hiện một câu query duy nhất để lấy tập ID đang conflict, rồi set flag.
+     */
+    private void enrichWithConflictFlags(List<BorrowResponse> responses) {
+        if (responses.isEmpty()) return;
+        Set<UUID> conflictIds = borrowRequestDetailRepository.findAllConflictingDetailIds().stream()
+                .map(UUID::fromString)
+                .collect(java.util.stream.Collectors.toSet());
+        if (conflictIds.isEmpty()) return;
+        for (BorrowResponse resp : responses) {
+            if (resp.getDetails() == null) continue;
+            for (BorrowDetailResponse detail : resp.getDetails()) {
+                if (conflictIds.contains(detail.getId())) {
+                    detail.setConflict(true);
+                }
+            }
+        }
     }
 }

@@ -20,6 +20,8 @@ import com.capstone.campus_facility_management.entity.EquipmentBrand;
 import com.capstone.campus_facility_management.entity.EquipmentCategory;
 import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
+import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
+import com.capstone.campus_facility_management.repository.BorrowRequestDetailRepository;
 import com.capstone.campus_facility_management.repository.EquipmentAuditRepository;
 import com.capstone.campus_facility_management.repository.EquipmentBrandRepository;
 import com.capstone.campus_facility_management.repository.EquipmentCategoryRepository;
@@ -74,6 +76,7 @@ public class EquipmentServiceImpl implements EquipmentService {
     private final UserRepository userRepository;
     private final EquipmentSkuLogRepository skuLogRepository;
     private final ImportBatchRepository importBatchRepository;
+    private final BorrowRequestDetailRepository borrowRequestDetailRepository;
 
     @Value("${supabase.bucket.warranty:warranty-docs}")
     private String warrantyBucket;
@@ -116,6 +119,40 @@ public class EquipmentServiceImpl implements EquipmentService {
         };
 
         return equipmentRepository.findAll(spec, pageable).map(this::toResponse);
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // GET /availability — danh sách thiết bị kèm remainingInWindow
+    // ─────────────────────────────────────────────────────────
+    @Override
+    public Page<EquipmentResponse> getEquipmentsAvailability(
+            UUID categoryId,
+            UUID brandId,
+            String keyword,
+            ManagementType managementType,
+            OffsetDateTime borrowDate,
+            OffsetDateTime returnDate,
+            Pageable pageable) {
+
+        Specification<Equipment> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (categoryId != null) predicates.add(cb.equal(root.get("category").get("id"), categoryId));
+            if (brandId != null) predicates.add(cb.equal(root.get("brand").get("id"), brandId));
+            if (keyword != null && !keyword.isBlank()) {
+                predicates.add(cb.like(cb.lower(root.get("name")), "%" + keyword.toLowerCase() + "%"));
+            }
+            if (managementType != null) predicates.add(cb.equal(root.get("managementType"), managementType));
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+
+        return equipmentRepository.findAll(spec, pageable).map(equipment -> {
+            OffsetDateTime borrowMinute = BorrowTimeWindowUtil.truncateToMinute(borrowDate);
+            OffsetDateTime returnMinute = BorrowTimeWindowUtil.truncateToMinute(returnDate);
+            int overlapping = borrowRequestDetailRepository.sumOverlappingDemand(
+                    equipment.getId(), borrowMinute, returnMinute, null);
+            int remaining = Math.max(0, equipment.getTotalQuantity() - overlapping);
+            return toResponseWithAvailability(equipment, remaining);
+        });
     }
 
     // ─────────────────────────────────────────────────────────
@@ -289,6 +326,25 @@ public class EquipmentServiceImpl implements EquipmentService {
                 .createdAt(e.getCreatedAt())
                 .updatedAt(e.getUpdatedAt())
                 .lastAuditedAt(lastAuditedAt)
+                .build();
+    }
+
+    private EquipmentResponse toResponseWithAvailability(Equipment e, int remainingInWindow) {
+        var lastAuditedAt = auditRepository.findLastAuditedAtByEquipmentId(e.getId()).orElse(null);
+        return EquipmentResponse.builder()
+                .id(e.getId())
+                .name(e.getName())
+                .description(e.getDescription())
+                .imageUrl(e.getImageUrl())
+                .category(e.getCategory() != null ? toCategoryResponse(e.getCategory()) : null)
+                .brand(e.getBrand() != null ? toBrandResponse(e.getBrand()) : null)
+                .managementType(e.getManagementType())
+                .totalQuantity(e.getTotalQuantity())
+                .availableQuantity(e.getAvailableQuantity())
+                .createdAt(e.getCreatedAt())
+                .updatedAt(e.getUpdatedAt())
+                .lastAuditedAt(lastAuditedAt)
+                .remainingInWindow(remainingInWindow)
                 .build();
     }
 

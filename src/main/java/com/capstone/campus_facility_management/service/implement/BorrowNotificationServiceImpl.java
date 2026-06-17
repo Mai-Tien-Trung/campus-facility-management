@@ -21,10 +21,12 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -32,10 +34,28 @@ import java.util.UUID;
 @Slf4j
 public class BorrowNotificationServiceImpl implements BorrowNotificationService {
 
+    /** Gmail: A1, A2, U1, U2, U6, U7 (một lần/đơn). */
+    private static final Set<BorrowEmailType> EMAIL_ENABLED = EnumSet.of(
+            BorrowEmailType.ADMIN_NEW_REQUEST,
+            BorrowEmailType.ADMIN_RETURN_SUBMITTED,
+            BorrowEmailType.USER_APPROVED,
+            BorrowEmailType.USER_REJECTED,
+            BorrowEmailType.USER_RETURN_CONFIRMED,
+            BorrowEmailType.USER_PICKUP_REMINDER);
+
+    /** In-app: không gửi A4 (huỷ DRAFT), U3 (bàn giao tại chỗ), U7 (chỉ Gmail). */
+    private static final Set<BorrowEmailType> IN_APP_ENABLED = EnumSet.of(
+            BorrowEmailType.ADMIN_NEW_REQUEST,
+            BorrowEmailType.ADMIN_RETURN_SUBMITTED,
+            BorrowEmailType.ADMIN_STALE_PENDING,
+            BorrowEmailType.USER_APPROVED,
+            BorrowEmailType.USER_REJECTED,
+            BorrowEmailType.USER_NOT_COLLECTED,
+            BorrowEmailType.USER_NOT_COLLECTED_AUTO,
+            BorrowEmailType.USER_RETURN_CONFIRMED);
+
     private static final DateTimeFormatter DATE_TIME_FORMATTER =
             DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy", Locale.forLanguageTag("vi-VN"));
-    private static final DateTimeFormatter DATE_BUCKET_FORMATTER =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
     private final EmailService emailService;
@@ -54,17 +74,13 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
     @Override
     public void onRequestCreated(BorrowRequest request) {
         BorrowEmailType type = BorrowEmailType.ADMIN_NEW_REQUEST;
-        broadcastAdmin(type, request, baseAdminModel(request));
-        deferInApp(() -> inAppNotificationService.notifyAdmins(type, request));
+        broadcastAdminEmail(type, request, baseAdminModel(request));
+        deferInApp(type, () -> inAppNotificationService.notifyAdmins(type, request));
     }
 
     @Override
     public void onRequestCancelled(BorrowRequest request) {
-        BorrowEmailType type = BorrowEmailType.ADMIN_CANCELLED;
-        Map<String, Object> model = baseAdminModel(request);
-        model.put("cancelledAt", formatDate(OffsetDateTime.now()));
-        broadcastAdmin(type, request, model);
-        deferInApp(() -> inAppNotificationService.notifyAdmins(type, request));
+        // DRAFT cancel — admin chưa thấy đơn; không gửi email hay in-app.
     }
 
     @Override
@@ -72,8 +88,8 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
         BorrowEmailType type = BorrowEmailType.ADMIN_RETURN_SUBMITTED;
         Map<String, Object> model = baseAdminModel(request);
         model.put("actualReturnDate", formatDate(request.getActualReturnDate()));
-        broadcastAdmin(type, request, model);
-        deferInApp(() -> inAppNotificationService.notifyAdmins(type, request));
+        broadcastAdminEmail(type, request, model);
+        deferInApp(type, () -> inAppNotificationService.notifyAdmins(type, request));
     }
 
     @Override
@@ -84,52 +100,43 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
         }
         if (current == BorrowStatus.APPROVED) {
             BorrowEmailType type = BorrowEmailType.USER_APPROVED;
-            sendUser(type, request, userApprovedModel(request));
-            deferInApp(() -> inAppNotificationService.notifyRequester(type, request));
-            deferAfterCommit(() -> maybeRemindPickupIfDueSoon(request));
+            sendUserEmail(type, request, userApprovedModel(request));
+            deferInApp(type, () -> inAppNotificationService.notifyRequester(type, request));
         } else if (current == BorrowStatus.REJECTED) {
             BorrowEmailType type = BorrowEmailType.USER_REJECTED;
-            sendUser(type, request, userRejectedModel(request));
-            deferInApp(() -> inAppNotificationService.notifyRequester(type, request));
+            sendUserEmail(type, request, userRejectedModel(request));
+            deferInApp(type, () -> inAppNotificationService.notifyRequester(type, request));
         }
     }
 
     @Override
     public void onHandoverFinalized(BorrowRequest request, boolean collected) {
         if (collected) {
-            BorrowEmailType type = BorrowEmailType.USER_HANDOVER_BORROWED;
-            sendUser(type, request, userBorrowedModel(request));
-            deferInApp(() -> inAppNotificationService.notifyRequester(type, request));
-        } else {
-            BorrowEmailType type = BorrowEmailType.USER_NOT_COLLECTED;
-            sendUser(type, request, userNotCollectedModel(request));
-            deferInApp(() -> inAppNotificationService.notifyRequester(type, request));
+            // Bàn giao tại chỗ — không email, không in-app.
+            return;
         }
+        BorrowEmailType type = BorrowEmailType.USER_NOT_COLLECTED;
+        deferInApp(type, () -> inAppNotificationService.notifyRequester(type, request));
     }
 
     @Override
     public void onPickupAutoExpired(BorrowRequest request) {
         BorrowEmailType type = BorrowEmailType.USER_NOT_COLLECTED_AUTO;
-        sendUser(type, request, userNotCollectedAutoModel(request));
-        deferInApp(() -> inAppNotificationService.notifyRequester(type, request));
+        deferInApp(type, () -> inAppNotificationService.notifyRequester(type, request));
     }
 
     @Override
     public void onReturnCompleted(BorrowRequest request) {
         BorrowEmailType type = BorrowEmailType.USER_RETURN_CONFIRMED;
-        sendUser(type, request, userReturnedModel(request));
-        deferInApp(() -> inAppNotificationService.notifyRequester(type, request));
+        sendUserEmail(type, request, userReturnedModel(request));
+        deferInApp(type, () -> inAppNotificationService.notifyRequester(type, request));
     }
 
     @Override
     public void remindAdminStalePending(BorrowRequest request, long staleHours) {
         BorrowEmailType type = BorrowEmailType.ADMIN_STALE_PENDING;
-        Map<String, Object> model = baseAdminModel(request);
-        model.put("staleHours", staleHours);
-        model.put("createdAt", formatDate(request.getCreatedAt()));
-        broadcastAdminReminder(type, request, model);
         String extra = "chờ " + staleHours + " giờ";
-        deferInApp(() -> inAppNotificationService.notifyAdminsReminder(type, request, extra));
+        deferInApp(type, () -> inAppNotificationService.notifyAdminsReminder(type, request, extra));
     }
 
     @Override
@@ -141,37 +148,17 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
                 borrowTiming.getPickup().getGracePeriod());
         model.put("timeLeftDisplay", timeLeftDisplay);
         model.put("gracePeriodDisplay", gracePeriodDisplay);
-        sendUserReminder(type, request, model);
-        String extra = "còn " + timeLeftDisplay;
-        deferInApp(() -> inAppNotificationService.notifyRequesterReminder(type, request, extra));
+        sendUserEmail(type, request, model);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
     // Recipient routing
     // ─────────────────────────────────────────────────────────────────────────
 
-    /**
-     * Gửi U7 ngay khi đơn APPROVED và expectedBorrowDate nằm trong cửa sổ pickupBefore.
-     * Bổ sung cho scheduler — tránh lỡ nhắc khi cron interval lớn hơn pickupBefore.
-     */
-    private void maybeRemindPickupIfDueSoon(BorrowRequest request) {
-        if (request.getExpectedBorrowDate() == null) {
+    private void broadcastAdminEmail(BorrowEmailType type, BorrowRequest request, Map<String, Object> model) {
+        if (!EMAIL_ENABLED.contains(type)) {
             return;
         }
-        OffsetDateTime now = OffsetDateTime.now();
-        OffsetDateTime expected = request.getExpectedBorrowDate();
-        Duration pickupBefore = borrowTiming.getEmail().getReminder().getPickupBefore();
-        OffsetDateTime reminderUpper = now.plus(pickupBefore);
-
-        if (expected.isAfter(reminderUpper)) {
-            return;
-        }
-
-        Duration timeLeft = expected.isAfter(now) ? Duration.between(now, expected) : Duration.ZERO;
-        remindUserPickup(request, timeLeft);
-    }
-
-    private void broadcastAdmin(BorrowEmailType type, BorrowRequest request, Map<String, Object> model) {
         List<User> admins = userRepository.findActiveAdmins();
         if (admins.isEmpty()) {
             log.warn("[BorrowEmail] {} skipped — no active admin recipients (request {})",
@@ -183,35 +170,15 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
         }
     }
 
-    private void broadcastAdminReminder(BorrowEmailType type, BorrowRequest request,
-                                        Map<String, Object> model) {
-        List<User> admins = userRepository.findActiveAdmins();
-        if (admins.isEmpty()) {
-            log.warn("[BorrowEmail] {} reminder skipped — no active admin recipients (request {})",
-                    type, request.getId());
+    private void sendUserEmail(BorrowEmailType type, BorrowRequest request, Map<String, Object> model) {
+        if (!EMAIL_ENABLED.contains(type)) {
             return;
         }
-        String bucket = dateBucket();
-        for (User admin : admins) {
-            sendBucketed(type, request, admin.getEmail(), model, bucket);
-        }
-    }
-
-    private void sendUser(BorrowEmailType type, BorrowRequest request, Map<String, Object> model) {
         String email = lookupRequesterEmail(request);
         if (email == null) {
             return;
         }
         sendOneShot(type, request, email, model);
-    }
-
-    private void sendUserReminder(BorrowEmailType type, BorrowRequest request,
-                                  Map<String, Object> model) {
-        String email = lookupRequesterEmail(request);
-        if (email == null) {
-            return;
-        }
-        sendBucketed(type, request, email, model, dateBucket());
     }
 
     private String lookupRequesterEmail(BorrowRequest request) {
@@ -242,20 +209,6 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
         });
     }
 
-    private void sendBucketed(BorrowEmailType type, BorrowRequest request, String recipient,
-                              Map<String, Object> model, String bucket) {
-        UUID requestId = request.getId();
-        String key = type.name() + ":" + bucket;
-        deferAfterCommit(() -> {
-            if (idempotencyService.markSent(requestId, key, recipient)) {
-                emailService.sendBorrowEmail(type, recipient, model);
-            } else {
-                log.debug("[BorrowEmail] {} reminder skipped — already sent to {} bucket={} request {}",
-                        type, recipient, bucket, requestId);
-            }
-        });
-    }
-
     /**
      * Hoãn thao tác gửi email cho tới khi transaction nghiệp vụ commit thành công.
      * Nếu không có transaction đang mở (vd: gọi từ scheduler), chạy luôn.
@@ -281,7 +234,10 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
         }
     }
 
-    private void deferInApp(Runnable action) {
+    private void deferInApp(BorrowEmailType type, Runnable action) {
+        if (!IN_APP_ENABLED.contains(type)) {
+            return;
+        }
         deferAfterCommit(() -> safeRunInApp(action));
     }
 
@@ -319,25 +275,6 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
     private Map<String, Object> userRejectedModel(BorrowRequest request) {
         Map<String, Object> model = baseUserModel(request);
         model.put("rejectReason", resolveRejectReason(request));
-        return model;
-    }
-
-    private Map<String, Object> userBorrowedModel(BorrowRequest request) {
-        return baseUserModel(request);
-    }
-
-    private Map<String, Object> userNotCollectedModel(BorrowRequest request) {
-        Map<String, Object> model = baseUserModel(request);
-        model.put("adminNote", request.getAdminNote());
-        return model;
-    }
-
-    private Map<String, Object> userNotCollectedAutoModel(BorrowRequest request) {
-        Map<String, Object> model = baseUserModel(request);
-        model.put("gracePeriodDisplay", DurationDisplayUtil.formatVietnamese(
-                borrowTiming.getPickup().getGracePeriod()));
-        // CTA hợp lý hơn là dẫn về trang tạo đơn mới.
-        model.put("actionUrl", frontendUrl + "/user/borrows/new");
         return model;
     }
 
@@ -385,7 +322,6 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
         if (request.getRejectReason() != null && !request.getRejectReason().isBlank()) {
             return request.getRejectReason();
         }
-        // Fallback: gom các disapprove note theo dòng để giảng viên biết lý do.
         String joined = request.getDetails().stream()
                 .filter(d -> d.isDisapprovedByAdmin() && d.getDisapproveNote() != null
                         && !d.getDisapproveNote().isBlank())
@@ -418,10 +354,6 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
             return "đã đến hạn";
         }
         return "khoảng " + DurationDisplayUtil.formatVietnamese(timeLeft);
-    }
-
-    private String dateBucket() {
-        return DATE_BUCKET_FORMATTER.format(OffsetDateTime.now().atZoneSameInstant(VN_ZONE).toLocalDate());
     }
 
     private String nullSafe(String value) {

@@ -2,10 +2,10 @@ package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.config.BorrowTimingProperties;
+import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
 import com.capstone.campus_facility_management.utils.DurationDisplayUtil;
 import com.capstone.campus_facility_management.common.enums.ItemCondition;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
-import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowCreateRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowRequestLine;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowRequestPayload;
@@ -13,18 +13,16 @@ import com.capstone.campus_facility_management.dto.request.borrow.BorrowUpdateRe
 import com.capstone.campus_facility_management.dto.request.returnEquipments.QuantityBreakdownRequest;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.ReturnEquipmentRequest;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
-import com.capstone.campus_facility_management.entity.BorrowDetailSku;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
 import com.capstone.campus_facility_management.entity.Equipment;
-import com.capstone.campus_facility_management.entity.EquipmentSku;
 import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.mapper.BorrowRequestMapper;
+import com.capstone.campus_facility_management.repository.BorrowRequestDetailRepository;
 import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
 import com.capstone.campus_facility_management.repository.EquipmentRepository;
-import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import com.capstone.campus_facility_management.service.CloudinaryService;
 import com.capstone.campus_facility_management.service.BorrowUserService;
@@ -36,10 +34,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
-import org.springframework.data.domain.PageRequest;
-
 import java.time.OffsetDateTime;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -50,8 +45,8 @@ import java.util.UUID;
 public class BorrowUserServiceImpl implements BorrowUserService {
 
     private final BorrowRequestRepository borrowRequestRepository;
+    private final BorrowRequestDetailRepository borrowRequestDetailRepository;
     private final EquipmentRepository equipmentRepository;
-    private final EquipmentSkuRepository skuRepository;
     private final BorrowRequestMapper borrowRequestMapper;
     private final CloudinaryService cloudinaryService;
     private final BorrowInventoryHelper inventoryHelper;
@@ -76,24 +71,22 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     public BorrowResponse createBorrowRequest(BorrowCreateRequest request, UUID requesterId) {
         validateBorrowDates(request);
 
-        // Đơn bắt đầu ở DRAFT — user có cửa sổ chỉnh sửa (app.borrow.draft.window-period) để sửa/hủy.
+        // DRAFT: chiếm slot theo thời gian ngay khi tạo (tính vào overlappingDemand).
+        // KHÔNG lock kho vật lý (availableQuantity / SKU) — chỉ admin confirm mới lock.
         // Admin không thấy DRAFT; scheduler tự chuyển sang PENDING sau khi hết cửa sổ.
         BorrowRequest borrowRequest = BorrowRequest.builder()
                 .requesterId(requesterId)
                 .status(BorrowStatus.DRAFT)
                 .eventPurpose(request.getEventPurpose())
                 .eventLocation(request.getEventLocation().trim())
-                .expectedBorrowDate(request.getExpectedBorrowDate())
-                .expectedReturnDate(request.getExpectedReturnDate())
+                .expectedBorrowDate(BorrowTimeWindowUtil.truncateToMinute(request.getExpectedBorrowDate()))
+                .expectedReturnDate(BorrowTimeWindowUtil.truncateToMinute(request.getExpectedReturnDate()))
                 .build();
 
-        processBorrowItems(request, borrowRequest);
+        buildDraftItems(request, borrowRequest);
 
         BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
-        log.info("Borrow request created as DRAFT: id={}, requester={}, items={}, editDeadline={}",
-                saved.getId(), requesterId, saved.getDetails().size(),
-                saved.getCreatedAt() != null
-                        ? saved.getCreatedAt().plus(borrowTiming.getDraft().getWindowPeriod()) : "unknown");
+        log.info("DRAFT created: id={}, requester={}, items={}", saved.getId(), requesterId, saved.getDetails().size());
         return borrowRequestMapper.toResponse(saved);
     }
 
@@ -140,18 +133,19 @@ public class BorrowUserServiceImpl implements BorrowUserService {
         BorrowRequest borrowRequest = findOwnedDraftRequest(id, requesterId);
         validateBorrowDates(request);
 
-        inventoryHelper.releaseInventory(borrowRequest);
+        // DRAFT chưa lock kho vật lý → chỉ cần xóa dòng cũ và rebuild.
+        // Thời gian và thiết bị thay đổi → slot cũ giải phóng, slot mới được chiếm (qua time-window check).
         borrowRequest.getDetails().clear();
 
         borrowRequest.setEventPurpose(request.getEventPurpose());
         borrowRequest.setEventLocation(request.getEventLocation().trim());
-        borrowRequest.setExpectedBorrowDate(request.getExpectedBorrowDate());
-        borrowRequest.setExpectedReturnDate(request.getExpectedReturnDate());
+        borrowRequest.setExpectedBorrowDate(BorrowTimeWindowUtil.truncateToMinute(request.getExpectedBorrowDate()));
+        borrowRequest.setExpectedReturnDate(BorrowTimeWindowUtil.truncateToMinute(request.getExpectedReturnDate()));
 
-        processBorrowItems(request, borrowRequest);
+        buildDraftItems(request, borrowRequest);
 
         BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
-        log.info("Borrow request updated: id={}, requester={}", saved.getId(), requesterId);
+        log.info("DRAFT updated: id={}, requester={}", saved.getId(), requesterId);
         return borrowRequestMapper.toResponse(saved);
     }
 
@@ -163,11 +157,11 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     @Transactional
     public void cancelBorrowRequest(UUID id, UUID requesterId) {
         BorrowRequest borrowRequest = findOwnedDraftRequest(id, requesterId);
-        inventoryHelper.releaseInventory(borrowRequest);
+        // DRAFT không lock kho vật lý → không cần release inventory.
+        // Slot theo thời gian tự giải phóng khi đơn sang CANCELLED (không còn trong overlappingDemand).
         borrowRequest.setStatus(BorrowStatus.CANCELLED);
         borrowRequestRepository.save(borrowRequest);
-        // DRAFT bị hủy: admin chưa biết → không gửi thông báo hủy cho admin.
-        log.info("Borrow request cancelled (was DRAFT): id={}, requester={}", id, requesterId);
+        log.info("DRAFT cancelled: id={}, requester={}", id, requesterId);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -276,125 +270,63 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     // ─────────────────────────────────────────────────────────────────────────
 
     /**
-     * Validates borrow dates:
-     * <ol>
-     *   <li>{@code expectedBorrowDate} phải ở tương lai (không được trong quá khứ) — tránh
-     *       scheduler pickup/email reminder fire ngay lập tức với đơn có ngày mượn đã qua.</li>
-     *   <li>{@code expectedBorrowDate} phải trước {@code expectedReturnDate}.</li>
-     * </ol>
+     * Validates that expectedBorrowDate is strictly before expectedReturnDate.
      * Accepts the abstract payload so it works for both create and update.
      */
     private void validateBorrowDates(BorrowRequestPayload payload) {
-        OffsetDateTime now = OffsetDateTime.now();
-        if (payload.getExpectedBorrowDate().isBefore(now)) {
-            throw new BadRequestException("Expected borrow date cannot be in the past.");
-        }
-        if (!payload.getExpectedBorrowDate().isBefore(payload.getExpectedReturnDate())) {
+        OffsetDateTime borrow = BorrowTimeWindowUtil.truncateToMinute(payload.getExpectedBorrowDate());
+        OffsetDateTime ret = BorrowTimeWindowUtil.truncateToMinute(payload.getExpectedReturnDate());
+        if (!borrow.isBefore(ret)) {
             throw new BadRequestException("Expected borrow date must be before expected return date.");
         }
     }
 
     /**
-     * Processes each equipment line in the payload and attaches the resulting
-     * {@link BorrowRequestDetail} records to the given {@link BorrowRequest}.
+     * Xây dựng danh sách {@link BorrowRequestDetail} cho đơn DRAFT.
+     * Chiếm slot theo SUM demand trong khung mượn (overlap expectedBorrow/Return).
+     *
+     * <p>Hard-block khi {@code remaining < quantity} — trừ race: đã có đơn overlap khung mượn
+     * được tạo ({@code created_at}) trong <strong>cùng phút</strong> với thời điểm hiện tại.</p>
      */
-    private void processBorrowItems(BorrowRequestPayload payload, BorrowRequest borrowRequest) {
+    private void buildDraftItems(BorrowRequestPayload payload, BorrowRequest borrowRequest) {
+        OffsetDateTime borrowDate = BorrowTimeWindowUtil.truncateToMinute(payload.getExpectedBorrowDate());
+        OffsetDateTime returnDate = BorrowTimeWindowUtil.truncateToMinute(payload.getExpectedReturnDate());
+        OffsetDateTime creationMinute = BorrowTimeWindowUtil.truncateToMinute(OffsetDateTime.now());
+
         for (BorrowRequestLine item : payload.getItems()) {
             Equipment equipment = equipmentRepository.findById(item.getEquipmentId())
                     .orElseThrow(() -> new ResourceNotFoundException(
                             "Equipment not found with id: " + item.getEquipmentId()));
 
-            BorrowRequestDetail detail = BorrowRequestDetail.builder()
+            if (item.getQuantity() > equipment.getTotalQuantity()) {
+                throw new ConflictException(
+                        "Số lượng yêu cầu (" + item.getQuantity() + ") vượt quá tổng thiết bị trong kho ("
+                                + equipment.getTotalQuantity() + ") cho: " + equipment.getName() + ".");
+            }
+
+            int overlapping = borrowRequestDetailRepository.sumOverlappingDemand(
+                    equipment.getId(), borrowDate, returnDate, borrowRequest.getId());
+            int remaining = equipment.getTotalQuantity() - overlapping;
+            boolean sameMinuteRace = false;
+
+            if (remaining < item.getQuantity()) {
+                sameMinuteRace = borrowRequestDetailRepository.existsOverlappingInSameCreationMinute(
+                        equipment.getId(), borrowDate, returnDate, creationMinute, borrowRequest.getId());
+                if (!sameMinuteRace) {
+                    throw new ConflictException(
+                            "Trong khung thời gian này chỉ còn " + Math.max(0, remaining) + " "
+                                    + equipment.getName() + " khả dụng"
+                                    + " (cần: " + item.getQuantity() + ")."
+                                    + " Vui lòng chọn số lượng nhỏ hơn hoặc khung giờ khác.");
+                }
+            }
+
+            borrowRequest.getDetails().add(BorrowRequestDetail.builder()
                     .borrowRequest(borrowRequest)
                     .equipment(equipment)
                     .requestedQuantity(item.getQuantity())
-                    .build();
-
-            if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
-                processSerialItem(item, equipment, detail);
-            } else {
-                processQuantityItem(item, equipment);
-            }
-
-            borrowRequest.getDetails().add(detail);
+                    .build());
         }
-    }
-
-    /**
-     * Xử lý thiết bị quản lý theo số serial.
-     *
-     * <ul>
-     *   <li>Nếu {@code selectedSkuIds} trống / null → hệ thống tự chọn N SKU AVAILABLE đầu tiên (FIFO).</li>
-     *   <li>Nếu {@code selectedSkuIds} được cung cấp → validate đúng số lượng và tất cả đều AVAILABLE.</li>
-     * </ul>
-     * Dùng Pessimistic Write Lock để ngăn race condition.
-     */
-    private void processSerialItem(BorrowRequestLine item,
-                                   Equipment equipment,
-                                   BorrowRequestDetail detail) {
-
-        List<UUID> selectedIds = item.getSelectedSkuIds() == null
-                ? Collections.emptyList()
-                : item.getSelectedSkuIds();
-
-        List<EquipmentSku> lockedSkus;
-
-        if (selectedIds.isEmpty()) {
-            // Auto-select: pick the first `quantity` AVAILABLE SKUs (FIFO, pessimistic lock)
-            lockedSkus = skuRepository.findTopNAvailableWithLock(
-                    equipment.getId(),
-                    SkuStatus.AVAILABLE,
-                    PageRequest.of(0, item.getQuantity()));
-
-            if (lockedSkus.size() < item.getQuantity()) {
-                throw new ConflictException(
-                        "Not enough available units for equipment: " + equipment.getName()
-                                + ". Available: " + lockedSkus.size()
-                                + ", requested: " + item.getQuantity() + ".");
-            }
-        } else {
-            // Explicit selection: validate count matches requested quantity
-            if (selectedIds.size() != item.getQuantity()) {
-                throw new BadRequestException(
-                        "Number of selected SKU IDs must exactly match requested quantity for: "
-                                + equipment.getName()
-                                + ". Expected " + item.getQuantity()
-                                + ", got " + selectedIds.size() + ".");
-            }
-
-            lockedSkus = skuRepository.findByIdIn(selectedIds);
-
-            boolean allAvailableAndPresent = lockedSkus.size() == selectedIds.size()
-                    && lockedSkus.stream().allMatch(s -> s.getStatus() == SkuStatus.AVAILABLE);
-
-            if (!allAvailableAndPresent) {
-                throw new ConflictException("One or more selected items are no longer available.");
-            }
-        }
-
-        for (EquipmentSku sku : lockedSkus) {
-            sku.setStatus(SkuStatus.RESERVED);
-            BorrowDetailSku detailSku = BorrowDetailSku.builder()
-                    .borrowRequestDetail(detail)
-                    .equipmentSku(sku)
-                    .build();
-            detail.getAssignedSkus().add(detailSku);
-        }
-        equipment.setAvailableQuantity(equipment.getAvailableQuantity() - lockedSkus.size());
-    }
-
-    /**
-     * Xử lý thiết bị quản lý theo số lượng.
-     * Không sinh SKU — chỉ trừ available_quantity; dirty-check của JPA tự persist.
-     */
-    private void processQuantityItem(BorrowRequestLine item, Equipment equipment) {
-        if (equipment.getAvailableQuantity() < item.getQuantity()) {
-            throw new ConflictException(
-                    "Insufficient stock for equipment: " + equipment.getName()
-                            + ". Available: " + equipment.getAvailableQuantity()
-                            + ", requested: " + item.getQuantity() + ".");
-        }
-        equipment.setAvailableQuantity(equipment.getAvailableQuantity() - item.getQuantity());
     }
 
     /**
