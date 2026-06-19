@@ -40,11 +40,11 @@ public class EquipmentSku extends BaseEntity {
     private OffsetDateTime warrantyExpiresAt;
 
     /**
-     * URL file PDF giấy bảo hành trên Cloudinary (folder: warranty-docs/).
-     * Nullable — chưa upload hoặc đã xoá.
+     * Ngày bắt đầu bảo hành (ngày mua hàng).
+     * Mặc định = ngày tạo lô nhập kho. Admin có thể sửa lại sau.
      */
-    @Column(name = "warranty_doc_url", columnDefinition = "TEXT")
-    private String warrantyDocUrl;
+    @Column(name = "warranty_started_at")
+    private OffsetDateTime warrantyStartedAt;
 
     /**
      * Admin thực hiện thay đổi gần nhất (FK → users.id).

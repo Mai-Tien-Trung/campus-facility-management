@@ -315,26 +315,20 @@ public class EquipmentController {
     // ── W1: PATCH /api/v1/equipments/items/{itemId}/warranty ──────
     /**
      * Cập nhật thông tin bảo hành của 1 SKU.
-     * Content-Type: multipart/form-data
-     * Form fields:
-     *   - warrantyExpiresAt (optional): ngày hết hạn mới (ISO-8601)
-     *   - deletePdf (optional, default false): xóa file PDF hiện tại
-     *   - file (optional): file PDF bảo hành mới (application/pdf, tối đa 10 MB)
+     * Content-Type: application/json
+     * Body fields (tất cả optional — null = giữ nguyên):
+     *   - warrantyStartedAt : ISO-8601 — ngày bắt đầu bảo hành
+     *   - warrantyExpiresAt : ISO-8601 — ngày hết hạn
+     *   - contractNumber    : String  — số hợp đồng ("" = xóa)
      * Yêu cầu role ADMIN.
      */
-    @PatchMapping(value = "/items/{itemId}/warranty", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PatchMapping("/items/{itemId}/warranty")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<EquipmentSkuResponse>> updateSkuWarranty(
             @PathVariable UUID itemId,
-            @RequestParam(required = false) java.time.OffsetDateTime warrantyExpiresAt,
-            @RequestParam(defaultValue = "false") boolean deletePdf,
-            @RequestParam(required = false) MultipartFile file) {
+            @RequestBody UpdateSkuWarrantyRequest request) {
 
-        UpdateSkuWarrantyRequest request = new UpdateSkuWarrantyRequest();
-        request.setWarrantyExpiresAt(warrantyExpiresAt);
-        request.setDeletePdf(deletePdf);
-
-        EquipmentSkuResponse response = equipmentService.updateSkuWarranty(itemId, request, file);
+        EquipmentSkuResponse response = equipmentService.updateSkuWarranty(itemId, request);
         return ResponseEntity.ok(ApiResponse.ok(response, "Warranty info updated successfully."));
     }
 

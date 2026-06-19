@@ -143,13 +143,13 @@ public interface EquipmentService {
     byte[] exportEquipmentSkusCsv(UUID equipmentId, SkuStatus status);
 
     /**
-     * W1 — Cập nhật thông tin bảo hành của 1 SKU.
-     * - warrantyExpiresAt != null → cập nhật ngày hết hạn
-     * - file != null             → upload PDF mới lên Cloudinary, xóa file cũ
-     * - request.isDeletePdf()   → xóa PDF (set null + xóa Cloudinary)
+     * W1 — Cập nhật thông tin bảo hành của 1 SKU (application/json).
+     * - warrantyStartedAt != null  → cập nhật ngày bắt đầu bảo hành
+     * - warrantyExpiresAt != null  → cập nhật ngày hết hạn
+     * - contractNumber != null     → cập nhật số hợp đồng trên lô ("" = xóa)
      * Throw ResourceNotFoundException (404) nếu SKU không tồn tại hoặc equipment đã bị xóa.
      */
-    EquipmentSkuResponse updateSkuWarranty(UUID itemId, UpdateSkuWarrantyRequest request, MultipartFile file);
+    EquipmentSkuResponse updateSkuWarranty(UUID itemId, UpdateSkuWarrantyRequest request);
 
     /**
      * T1 — Tải file Excel mẫu import kho.

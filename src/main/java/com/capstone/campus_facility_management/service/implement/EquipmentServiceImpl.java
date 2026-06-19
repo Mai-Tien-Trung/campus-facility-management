@@ -319,7 +319,7 @@ public class EquipmentServiceImpl implements EquipmentService {
                 .notes(s.getNotes())
                 .updatedAt(s.getUpdatedAt())
                 .warrantyExpiresAt(s.getWarrantyExpiresAt())
-                .warrantyDocUrl(s.getWarrantyDocUrl())
+                .warrantyStartedAt(s.getWarrantyStartedAt())
                 .batchId(s.getBatch() != null ? s.getBatch().getId() : null)
                 .batchCode(s.getBatch() != null ? s.getBatch().getBatchCode() : null)
                 .build();
@@ -332,6 +332,8 @@ public class EquipmentServiceImpl implements EquipmentService {
                 .batchCode(b.getBatchCode())
                 .quantity(b.getQuantity())
                 .warrantyExpiresAt(b.getWarrantyExpiresAt())
+                .warrantyStartedAt(b.getWarrantyStartedAt())
+                .contractNumber(b.getContractNumber())
                 .supplier(b.getSupplier())
                 .note(b.getNote())
                 .importedByName(b.getImportedBy() != null ? b.getImportedBy().getFullName() : null)
@@ -393,12 +395,19 @@ public class EquipmentServiceImpl implements EquipmentService {
         long seqToday = importBatchRepository.countBatchesByEquipmentAndDate(id, today) + 1;
         String batchCode = String.format("IMP-%s-%s-%03d", prefix, dateStr, seqToday);
 
+        // warrantyStartedAt: dùng giá trị từ request hoặc mặc định = now()
+        OffsetDateTime warrantyStartedAt = request.getWarrantyStartedAt() != null
+                ? request.getWarrantyStartedAt()
+                : OffsetDateTime.now();
+
         // 3. Tạo ImportBatch
         ImportBatch batch = ImportBatch.builder()
                 .equipment(equipment)
                 .batchCode(batchCode)
                 .quantity(qty)
                 .warrantyExpiresAt(request.getWarrantyExpiresAt())
+                .warrantyStartedAt(warrantyStartedAt)
+                .contractNumber(request.getContractNumber())
                 .supplier(request.getSupplier())
                 .note(request.getNote())
                 .importedBy(importedBy)
@@ -420,6 +429,7 @@ public class EquipmentServiceImpl implements EquipmentService {
                         .skuCode(skuCode)
                         .status(SkuStatus.AVAILABLE)
                         .warrantyExpiresAt(request.getWarrantyExpiresAt())
+                        .warrantyStartedAt(warrantyStartedAt)
                         .batch(batch)
                         .build();
                 skuRepository.save(sku);
@@ -766,37 +776,28 @@ public class EquipmentServiceImpl implements EquipmentService {
     // ─────────────────────────────────────────────────────────
     @Override
     @Transactional
-    public EquipmentSkuResponse updateSkuWarranty(UUID itemId, UpdateSkuWarrantyRequest request, MultipartFile file) {
+    public EquipmentSkuResponse updateSkuWarranty(UUID itemId, UpdateSkuWarrantyRequest request) {
         EquipmentSku sku = skuRepository.findByIdWithActiveEquipment(itemId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "SKU not found or equipment deleted: " + itemId));
 
-        // Priority 1: xóa PDF nếu request.isDeletePdf() = true
-        if (request.isDeletePdf()) {
-            String oldUrl = sku.getWarrantyDocUrl();
-            if (oldUrl != null && !oldUrl.isBlank()) {
-                String path = supabaseStorageService.extractPathFromUrl(oldUrl, warrantyBucket);
-                supabaseStorageService.deleteFile(warrantyBucket, path);
-            }
-            sku.setWarrantyDocUrl(null);
-            log.info("Deleted warranty PDF for SKU [{}]", sku.getSkuCode());
-
-        } else if (file != null && !file.isEmpty()) {
-            // Priority 2: upload PDF mới — validate + xóa cũ + upload mới
-            // (validate được thực hiện bên trong SupabaseStorageServiceImpl.uploadFile)
-            String oldUrl = sku.getWarrantyDocUrl();
-            if (oldUrl != null && !oldUrl.isBlank()) {
-                String oldPath = supabaseStorageService.extractPathFromUrl(oldUrl, warrantyBucket);
-                supabaseStorageService.deleteFile(warrantyBucket, oldPath);
-            }
-            String newUrl = supabaseStorageService.uploadFile(file, warrantyBucket, "equipment-skus");
-            sku.setWarrantyDocUrl(newUrl);
-            log.info("Uploaded warranty PDF for SKU [{}]: {}", sku.getSkuCode(), newUrl);
+        // Cập nhật ngày bắt đầu bảo hành nếu có giá trị mới
+        if (request.getWarrantyStartedAt() != null) {
+            sku.setWarrantyStartedAt(request.getWarrantyStartedAt());
         }
 
         // Cập nhật ngày hết hạn nếu có giá trị mới
         if (request.getWarrantyExpiresAt() != null) {
             sku.setWarrantyExpiresAt(request.getWarrantyExpiresAt());
+        }
+
+        // Cập nhật số hợp đồng trên lô (ImportBatch) nếu có
+        if (request.getContractNumber() != null && sku.getBatch() != null) {
+            ImportBatch batch = sku.getBatch();
+            // chuỗi rỗng "" = xóa số hợp đồng; null = giữ nguyên
+            batch.setContractNumber(request.getContractNumber().isBlank()
+                    ? null : request.getContractNumber().trim());
+            importBatchRepository.save(batch);
         }
 
         skuRepository.save(sku);

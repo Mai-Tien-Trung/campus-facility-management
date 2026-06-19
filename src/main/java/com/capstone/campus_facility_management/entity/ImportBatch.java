@@ -28,6 +28,20 @@ public class ImportBatch extends BaseEntity {
     @Column(name = "warranty_expires_at")
     private OffsetDateTime warrantyExpiresAt;
 
+    /**
+     * Ngày bắt đầu bảo hành của lô — ngày mua hàng.
+     * Mặc định = ngày tạo lô (createdAt). Admin có thể sửa.
+     */
+    @Column(name = "warranty_started_at")
+    private OffsetDateTime warrantyStartedAt;
+
+    /**
+     * Số hợp đồng mua bán của lô hàng — thay thế PDF bảo hành.
+     * Nullable — không bắt buộc.
+     */
+    @Column(name = "contract_number", length = 100)
+    private String contractNumber;
+
     @Column(length = 200)
     private String supplier;
 
