@@ -24,4 +24,7 @@ public class EquipmentSkuResponse {
 
     private UUID batchId;
     private String batchCode;
+
+    /** Số hợp đồng mua bán của lô nhập — lấy từ import_batches.contract_number */
+    private String contractNumber;
 }
