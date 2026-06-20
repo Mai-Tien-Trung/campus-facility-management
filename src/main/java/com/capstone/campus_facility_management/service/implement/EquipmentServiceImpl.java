@@ -1034,7 +1034,23 @@ public class EquipmentServiceImpl implements EquipmentService {
                     "Ch\u1ec9 \u0111\u01b0\u1ee3c ch\u1ecdn BY_SERIAL ho\u1eb7c BY_QUANTITY");
             sheet.addValidationData(mgmtValidation);
 
-            // Dropdown cột G — Thời hạn bảo hành (7 lựa chọn)
+            // Date picker cột F — Ngày bắt đầu BH (đảm bảo lưu số serial, không phải text)
+            // Constraint DATE: luôn hiển thị date picker khi click ô F → tránh user gõ text thay vì date
+            CellRangeAddressList dateColRange = new CellRangeAddressList(2, 201, 5, 5);
+            DataValidationConstraint dateConstraint = validationHelper.createDateConstraint(
+                    DataValidationConstraint.OperatorType.BETWEEN,
+                    "DATE(1900,1,1)", "DATE(2100,12,31)", "dd/mm/yyyy"
+            );
+            DataValidation dateValidation = validationHelper.createValidation(dateConstraint, dateColRange);
+            dateValidation.setShowPromptBox(true);
+            dateValidation.createPromptBox(
+                    "Ng\u00e0y b\u1eaft \u0111\u1ea7u b\u1ea3o h\u00e0nh",
+                    "D\u00f9ng date picker ho\u1eb7c nh\u1eadp \u0111\u00fang \u0111\u1ecbnh d\u1ea1ng h\u1ec7 th\u1ed1ng (VD: 15/01/2026)"
+            );
+            dateValidation.setShowErrorBox(false); // kh\u00f4ng ch\u1eb7n n\u1ebfu \u0111\u1ec3 tr\u1ed1ng
+            sheet.addValidationData(dateValidation);
+
+            // Dropdown c\u1ed9t G — Th\u1eddi h\u1ea1n b\u1ea3o h\u00e0nh (7 l\u1ef1a ch\u1ecdn)
             CellRangeAddressList warrantyDurRange = new CellRangeAddressList(2, 201, 6, 6);
             DataValidationConstraint durConstraint = validationHelper
                     .createExplicitListConstraint(new String[]{
@@ -1042,7 +1058,7 @@ public class EquipmentServiceImpl implements EquipmentService {
                         "12 th\u00e1ng", "1 n\u0103m", "2 n\u0103m", "3 n\u0103m"
                     });
             DataValidation durValidation = validationHelper.createValidation(durConstraint, warrantyDurRange);
-            durValidation.setShowErrorBox(false); // cho phép gõ đè ngày cụ thể ở cột H
+            durValidation.setShowErrorBox(false); // cho ph\u00e9p g\u00f5 \u0111\u00e8 ng\u00e0y c\u1ee5 th\u1ec3 \u1edf c\u1ed9t H
             sheet.addValidationData(durValidation);
 
             // ── Freeze 2 dòng đầu (header + guide) ──
@@ -1077,16 +1093,19 @@ public class EquipmentServiceImpl implements EquipmentService {
      * @param excelRow số hàng Excel (1-based) — VD: row 3 → tham chiếu G3, F3
      */
     private String buildEdateFormula(int excelRow) {
-        // Sử dụng %1$d để tái sử dụng tham số excelRow nhiều lần
+        // IFERROR bọc toàn bộ: nếu F chứa text thay vì date serial → EDATE lỗi → trả ""
+        // Root cause: user gõ tay ngày trên máy EN-US locale → Excel lưu text → EDATE(text, n) = #VALUE!
+        // Fix chính: date validation cột F buộc Excel mở date picker → lưu serial number thực
+        // IFERROR là safety net phụ.
         return String.format(
-            "IF(OR(ISBLANK(G%1$d),ISBLANK(F%1$d)),\"\"," +
+            "IFERROR(IF(OR(ISBLANK(G%1$d),ISBLANK(F%1$d)),\"\"," +
             "IF(G%1$d=\"1 th\u00e1ng\",EDATE(F%1$d,1)," +
             "IF(G%1$d=\"3 th\u00e1ng\",EDATE(F%1$d,3)," +
             "IF(G%1$d=\"6 th\u00e1ng\",EDATE(F%1$d,6)," +
             "IF(G%1$d=\"12 th\u00e1ng\",EDATE(F%1$d,12)," +
             "IF(G%1$d=\"1 n\u0103m\",EDATE(F%1$d,12)," +
             "IF(G%1$d=\"2 n\u0103m\",EDATE(F%1$d,24)," +
-            "IF(G%1$d=\"3 n\u0103m\",EDATE(F%1$d,36),\"\"))))))))",
+            "IF(G%1$d=\"3 n\u0103m\",EDATE(F%1$d,36),\"\")))))))),\"\")",
             excelRow
         );
     }
