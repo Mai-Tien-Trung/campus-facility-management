@@ -855,7 +855,7 @@ public class EquipmentServiceImpl implements EquipmentService {
 
             // ── Style: Cột F — Ngày bắt đầu BH (date picker, turquoise) ──
             CellStyle dateStyle = workbook.createCellStyle();
-            dateStyle.setDataFormat(creationHelper.createDataFormat().getFormat("DD/MM/YYYY"));
+            dateStyle.setDataFormat(creationHelper.createDataFormat().getFormat("dd/mm/yyyy"));
             dateStyle.setBorderBottom(BorderStyle.THIN);
             dateStyle.setBorderTop(BorderStyle.THIN);
             dateStyle.setBorderLeft(BorderStyle.THIN);
@@ -866,7 +866,7 @@ public class EquipmentServiceImpl implements EquipmentService {
 
             // ── Style: Cột H — Ngày hết BH (công thức EDATE, nền xanh lá nhạt) ──
             CellStyle formulaDateStyle = workbook.createCellStyle();
-            formulaDateStyle.setDataFormat(creationHelper.createDataFormat().getFormat("DD/MM/YYYY"));
+            formulaDateStyle.setDataFormat(creationHelper.createDataFormat().getFormat("dd/mm/yyyy"));
             formulaDateStyle.setBorderBottom(BorderStyle.THIN);
             formulaDateStyle.setBorderTop(BorderStyle.THIN);
             formulaDateStyle.setBorderLeft(BorderStyle.THIN);
@@ -928,7 +928,7 @@ public class EquipmentServiceImpl implements EquipmentService {
                 "Không bắt buộc — không tìm thấy → bỏ qua",      // C
                 "BY_SERIAL hoặc BY_QUANTITY",                     // D
                 "Số nguyên dương (VD: 3)",                        // E
-                "Để trống → mặc định ngày tải file",              // F
+                "Nh\u1eadp \u0111\u1ecbnh d\u1ea1ng DD/MM/YYYY (VD: 15/01/2026) — \u0111\u1ec3 tr\u1ed1ng = ng\u00e0y t\u1ea3i file", // F
                 "Chọn từ danh sách — để trống nếu không BH",     // G
                 "Tự tính từ F+G (có thể gõ đè ngày cụ thể)",     // H
                 "Mã hợp đồng mua bán (tuỳ chọn)",                 // I
