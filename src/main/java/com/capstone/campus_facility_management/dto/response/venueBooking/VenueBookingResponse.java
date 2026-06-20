@@ -1,4 +1,4 @@
-package com.capstone.campus_facility_management.dto.response;
+package com.capstone.campus_facility_management.dto.response.venueBooking;
 
 import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
 import com.capstone.campus_facility_management.common.enums.VenueCheckInStatus;
@@ -28,6 +28,7 @@ public class VenueBookingResponse {
     private String email;
     private Instant startTime;
     private Instant endTime;
+    private String eventName;
     private VenueBookingStatus status;
     private VenueCheckInStatus checkInStatus;
     private Instant createdAt;

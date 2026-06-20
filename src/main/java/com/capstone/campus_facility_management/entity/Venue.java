@@ -42,6 +42,9 @@ public class Venue {
     @OneToMany(mappedBy = "venue", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<VenueImage> images;
 
+    @Column(name = "panorama_image_url", length = 1000)
+    private String panoramaImageLink;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", length = 50)
     private VenueStatus status;

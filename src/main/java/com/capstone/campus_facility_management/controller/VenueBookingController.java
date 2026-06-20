@@ -2,12 +2,14 @@ package com.capstone.campus_facility_management.controller;
 
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
-import com.capstone.campus_facility_management.dto.request.VenueBookingCreateRequest;
-import com.capstone.campus_facility_management.dto.response.VenueBookingResponse;
+import com.capstone.campus_facility_management.dto.request.venueBooking.VenueBookingCreateRequest;
+import com.capstone.campus_facility_management.dto.request.venueBooking.VenueBookingUpdateRequest;
+import com.capstone.campus_facility_management.dto.response.SuggestedEquipmentResponse;
+import com.capstone.campus_facility_management.dto.response.venueBooking.VenueBookingResponse;
 import com.capstone.campus_facility_management.service.VenueBookingService;
+import com.capstone.campus_facility_management.service.EquipmentSuggestionService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.apache.xmlbeans.impl.xb.xsdschema.Public;
 import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -16,13 +18,15 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+
 @RestController
 @RequestMapping("/api/v1/venue-bookings")
 @RequiredArgsConstructor
 public class VenueBookingController {
 
     private final VenueBookingService venueBookingService;
-
+    private final EquipmentSuggestionService equipmentSuggestionService;
 
     /**
      * Tạo booking sảnh.
@@ -204,5 +208,29 @@ public class VenueBookingController {
             if ("ADMIN".equals(role) || "ROLE_ADMIN".equals(role)) return true;
         }
         return false;
+    }
+
+    @PutMapping("/{id}/update")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<VenueBookingResponse>> updateBooking(
+            @PathVariable("id") Integer id,
+            @Valid @RequestBody VenueBookingUpdateRequest request,
+            Authentication authentication
+    ) {
+        String email = authentication.getName();
+        VenueBookingResponse response = venueBookingService.updateBooking(email, id, request);
+        return ResponseEntity.ok(ApiResponse.ok(response, "Venue booking updated successfully."));
+    }
+
+    /**     * Get smart equipment suggestions for a venue being booked.     * User can use this to quickly add recommended equipment to their booking.     */
+    @GetMapping("/{venueId}/suggested-equipment")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<List<SuggestedEquipmentResponse>>> getSuggestedEquipment(
+            @PathVariable Integer venueId
+    ) {
+        List<SuggestedEquipmentResponse> suggestions = equipmentSuggestionService.suggestEquipmentForVenue(venueId);
+        return ResponseEntity.ok(
+                ApiResponse.ok(suggestions, "Equipment suggestions retrieved successfully.")
+        );
     }
 }

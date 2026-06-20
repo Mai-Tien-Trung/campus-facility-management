@@ -1,8 +1,8 @@
 package com.capstone.campus_facility_management.controller;
 
 import com.capstone.campus_facility_management.common.ApiResponse;
-import com.capstone.campus_facility_management.dto.request.VenueRequest;
-import com.capstone.campus_facility_management.dto.response.VenueBookingResponse;
+import com.capstone.campus_facility_management.dto.request.venue.VenueRequest;
+import com.capstone.campus_facility_management.dto.response.venueBooking.VenueBookingResponse;
 import com.capstone.campus_facility_management.dto.response.VenueResponse;
 import com.capstone.campus_facility_management.service.VenueBookingService;
 import com.capstone.campus_facility_management.service.VenueService;

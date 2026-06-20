@@ -36,6 +36,9 @@ public class VenueBooking {
     @Column(name = "end_time")
     private Instant endTime;
 
+    @Column(name = "event_name", length = 255)
+    private String eventName;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", length = 50)
     private VenueBookingStatus status;

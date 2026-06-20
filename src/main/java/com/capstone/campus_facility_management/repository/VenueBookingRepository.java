@@ -49,16 +49,13 @@ public interface VenueBookingRepository extends JpaRepository<VenueBooking, Inte
     List<VenueBooking> findAllBookings();
 
     @Query("""
-                select vb
-                from VenueBooking vb
-                where vb.venue.id = :venueId
-                  and vb.status <> com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CANCELLED
-                  and (
-                    (vb.startTime <= :startTime and vb.endTime > :startTime)
-                    or (vb.startTime < :endTime and vb.endTime >= :endTime)
-                  )
-                order by vb.startTime asc
-            """)
+            select vb
+            from VenueBooking vb
+            where vb.venue.id = :venueId
+              and vb.status <> com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CANCELLED
+              and (vb.startTime < :endTime and vb.endTime > :startTime)
+            order by vb.startTime asc
+        """)
     List<VenueBooking> findBookingsNearTimeSlot(
             @Param("venueId") Integer venueId,
             @Param("startTime") Instant startTime,
