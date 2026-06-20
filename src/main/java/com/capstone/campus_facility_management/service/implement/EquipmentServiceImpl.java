@@ -1008,7 +1008,7 @@ public class EquipmentServiceImpl implements EquipmentService {
             // --- Dòng mẫu 1 (Row index 2 = Excel row 3) ---
             Row row2 = sheet.createRow(2);
             // A
-            Cell r2A = row2.createCell(0); r2A.setCellValue("TV Samsung 55\""); r2A.setCellStyle(exampleStyle);
+            Cell r2A = row2.createCell(0); r2A.setCellValue("[M\u1eaaU] TV Samsung 55\""); r2A.setCellStyle(exampleStyle);
             // B
             Cell r2B = row2.createCell(1); r2B.setCellValue("Màn hình"); r2B.setCellStyle(exampleStyle);
             // C
@@ -1041,7 +1041,7 @@ public class EquipmentServiceImpl implements EquipmentService {
 
             // --- Dòng mẫu 2 (Row index 3 = Excel row 4) ---
             Row row3 = sheet.createRow(3);
-            Cell r3A = row3.createCell(0); r3A.setCellValue("Gh\u1ebf x\u1ebfp v\u0103n ph\u00f2ng"); r3A.setCellStyle(exampleStyle);
+            Cell r3A = row3.createCell(0); r3A.setCellValue("[M\u1eaaU] Gh\u1ebf x\u1ebfp v\u0103n ph\u00f2ng"); r3A.setCellStyle(exampleStyle);
             Cell r3B = row3.createCell(1); r3B.setCellValue("B\u00e0n gh\u1ebf"); r3B.setCellStyle(exampleStyle);
             Cell r3C = row3.createCell(2); r3C.setCellValue(""); r3C.setCellStyle(exampleStyle);
             Cell r3D = row3.createCell(3); r3D.setCellValue("BY_QUANTITY"); r3D.setCellStyle(exampleStyle);
@@ -1098,12 +1098,7 @@ public class EquipmentServiceImpl implements EquipmentService {
                     "DATE(1900,1,1)", "DATE(2100,12,31)", "dd/mm/yyyy"
             );
             DataValidation dateValidation = validationHelper.createValidation(dateConstraint, dateColRange);
-            dateValidation.setShowPromptBox(true);
-            dateValidation.createPromptBox(
-                    "Ng\u00e0y b\u1eaft \u0111\u1ea7u b\u1ea3o h\u00e0nh",
-                    "D\u00f9ng date picker ho\u1eb7c nh\u1eadp \u0111\u00fang \u0111\u1ecbnh d\u1ea1ng h\u1ec7 th\u1ed1ng (VD: 15/01/2026)"
-            );
-            dateValidation.setShowErrorBox(false); // kh\u00f4ng ch\u1eb7n n\u1ebfu \u0111\u1ec3 tr\u1ed1ng
+            dateValidation.setShowErrorBox(false); // không chặn nếu để trống
             sheet.addValidationData(dateValidation);
 
             // Dropdown c\u1ed9t G — Th\u1eddi h\u1ea1n b\u1ea3o h\u00e0nh (7 l\u1ef1a ch\u1ecdn)
