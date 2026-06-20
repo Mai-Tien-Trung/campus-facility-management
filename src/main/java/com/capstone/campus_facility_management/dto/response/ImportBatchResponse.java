@@ -17,6 +17,8 @@ public class ImportBatchResponse {
     private String batchCode;
     private int quantity;
     private OffsetDateTime warrantyExpiresAt;
+    private OffsetDateTime warrantyStartedAt;
+    private String contractNumber;
     private String supplier;
     private String note;
     private String importedByName;

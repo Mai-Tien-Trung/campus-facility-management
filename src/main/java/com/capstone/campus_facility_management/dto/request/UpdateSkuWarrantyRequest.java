@@ -6,16 +6,22 @@ import java.time.OffsetDateTime;
 
 /**
  * Request cập nhật thông tin bảo hành cho 1 SKU.
- * Gửi kèm multipart/form-data — file PDF truyền qua @RequestParam("file") riêng.
+ * Content-Type: application/json
  *
  * Partial update rules:
- *  - warrantyExpiresAt != null → cập nhật ngày hết hạn
- *  - file != null              → upload PDF mới, xóa file cũ trên Cloudinary
- *  - deletePdf = true          → xóa PDF hiện tại (set null + xóa Cloudinary), bỏ qua file nếu có
- *  - field null / không gửi   → giữ nguyên giá trị cũ
+ *  - warrantyStartedAt != null  → cập nhật ngày bắt đầu bảo hành
+ *  - warrantyExpiresAt != null  → cập nhật ngày hết hạn
+ *  - contractNumber != null     → cập nhật số hợp đồng (chuỗi rỗng "" = xóa)
+ *  - field null / không gửi    → giữ nguyên giá trị cũ
  */
 @Data
 public class UpdateSkuWarrantyRequest {
+
+    /**
+     * Ngày bắt đầu bảo hành (ngày mua hàng).
+     * null = giữ nguyên ngày cũ.
+     */
+    private OffsetDateTime warrantyStartedAt;
 
     /**
      * Ngày hết hạn bảo hành mới.
@@ -24,8 +30,8 @@ public class UpdateSkuWarrantyRequest {
     private OffsetDateTime warrantyExpiresAt;
 
     /**
-     * true = xóa file PDF bảo hành hiện tại (set null + xóa khỏi Cloudinary).
-     * Ưu tiên cao hơn nếu đồng thời gửi file mới (server sẽ xóa trước, không upload).
+     * Số hợp đồng mua bán — lưu ở cấp lô (import_batches).
+     * null = giữ nguyên; "" (chuỗi rỗng) = xóa số hợp đồng.
      */
-    private boolean deletePdf = false;
+    private String contractNumber;
 }

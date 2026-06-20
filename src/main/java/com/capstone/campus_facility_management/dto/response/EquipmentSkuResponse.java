@@ -19,9 +19,12 @@ public class EquipmentSkuResponse {
     /** Ngày hết hạn bảo hành — null nếu chưa có thông tin */
     private OffsetDateTime warrantyExpiresAt;
 
-    /** URL file PDF giấy bảo hành trên Cloudinary — null nếu chưa upload */
-    private String warrantyDocUrl;
+    /** Ngày bắt đầu bảo hành (ngày mua) — null nếu chưa có thông tin */
+    private OffsetDateTime warrantyStartedAt;
 
     private UUID batchId;
     private String batchCode;
+
+    /** Số hợp đồng mua bán của lô nhập — lấy từ import_batches.contract_number */
+    private String contractNumber;
 }

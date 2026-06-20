@@ -21,6 +21,18 @@ public class ImportStockRequest {
      */
     private OffsetDateTime warrantyExpiresAt;
 
+    /**
+     * Ngày bắt đầu bảo hành (ngày mua hàng).
+     * Optional — không gửi = mặc định ngày hiện tại (BE tự set).
+     */
+    private OffsetDateTime warrantyStartedAt;
+
+    /**
+     * Số hợp đồng mua bán của lô hàng.
+     * Optional — thay thế PDF bảo hành.
+     */
+    private String contractNumber;
+
     private String supplier;
 
     private String note;

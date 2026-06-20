@@ -375,9 +375,10 @@ public class EquipmentServiceImpl implements EquipmentService {
                 .notes(s.getNotes())
                 .updatedAt(s.getUpdatedAt())
                 .warrantyExpiresAt(s.getWarrantyExpiresAt())
-                .warrantyDocUrl(s.getWarrantyDocUrl())
+                .warrantyStartedAt(s.getWarrantyStartedAt())
                 .batchId(s.getBatch() != null ? s.getBatch().getId() : null)
                 .batchCode(s.getBatch() != null ? s.getBatch().getBatchCode() : null)
+                .contractNumber(s.getBatch() != null ? s.getBatch().getContractNumber() : null)
                 .build();
     }
 
@@ -388,6 +389,8 @@ public class EquipmentServiceImpl implements EquipmentService {
                 .batchCode(b.getBatchCode())
                 .quantity(b.getQuantity())
                 .warrantyExpiresAt(b.getWarrantyExpiresAt())
+                .warrantyStartedAt(b.getWarrantyStartedAt())
+                .contractNumber(b.getContractNumber())
                 .supplier(b.getSupplier())
                 .note(b.getNote())
                 .importedByName(b.getImportedBy() != null ? b.getImportedBy().getFullName() : null)
@@ -449,12 +452,19 @@ public class EquipmentServiceImpl implements EquipmentService {
         long seqToday = importBatchRepository.countBatchesByEquipmentAndDate(id, today) + 1;
         String batchCode = String.format("IMP-%s-%s-%03d", prefix, dateStr, seqToday);
 
+        // warrantyStartedAt: dùng giá trị từ request hoặc mặc định = now()
+        OffsetDateTime warrantyStartedAt = request.getWarrantyStartedAt() != null
+                ? request.getWarrantyStartedAt()
+                : OffsetDateTime.now();
+
         // 3. Tạo ImportBatch
         ImportBatch batch = ImportBatch.builder()
                 .equipment(equipment)
                 .batchCode(batchCode)
                 .quantity(qty)
                 .warrantyExpiresAt(request.getWarrantyExpiresAt())
+                .warrantyStartedAt(warrantyStartedAt)
+                .contractNumber(request.getContractNumber())
                 .supplier(request.getSupplier())
                 .note(request.getNote())
                 .importedBy(importedBy)
@@ -476,6 +486,7 @@ public class EquipmentServiceImpl implements EquipmentService {
                         .skuCode(skuCode)
                         .status(SkuStatus.AVAILABLE)
                         .warrantyExpiresAt(request.getWarrantyExpiresAt())
+                        .warrantyStartedAt(warrantyStartedAt)
                         .batch(batch)
                         .build();
                 skuRepository.save(sku);
@@ -822,37 +833,28 @@ public class EquipmentServiceImpl implements EquipmentService {
     // ─────────────────────────────────────────────────────────
     @Override
     @Transactional
-    public EquipmentSkuResponse updateSkuWarranty(UUID itemId, UpdateSkuWarrantyRequest request, MultipartFile file) {
+    public EquipmentSkuResponse updateSkuWarranty(UUID itemId, UpdateSkuWarrantyRequest request) {
         EquipmentSku sku = skuRepository.findByIdWithActiveEquipment(itemId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "SKU not found or equipment deleted: " + itemId));
 
-        // Priority 1: xóa PDF nếu request.isDeletePdf() = true
-        if (request.isDeletePdf()) {
-            String oldUrl = sku.getWarrantyDocUrl();
-            if (oldUrl != null && !oldUrl.isBlank()) {
-                String path = supabaseStorageService.extractPathFromUrl(oldUrl, warrantyBucket);
-                supabaseStorageService.deleteFile(warrantyBucket, path);
-            }
-            sku.setWarrantyDocUrl(null);
-            log.info("Deleted warranty PDF for SKU [{}]", sku.getSkuCode());
-
-        } else if (file != null && !file.isEmpty()) {
-            // Priority 2: upload PDF mới — validate + xóa cũ + upload mới
-            // (validate được thực hiện bên trong SupabaseStorageServiceImpl.uploadFile)
-            String oldUrl = sku.getWarrantyDocUrl();
-            if (oldUrl != null && !oldUrl.isBlank()) {
-                String oldPath = supabaseStorageService.extractPathFromUrl(oldUrl, warrantyBucket);
-                supabaseStorageService.deleteFile(warrantyBucket, oldPath);
-            }
-            String newUrl = supabaseStorageService.uploadFile(file, warrantyBucket, "equipment-skus");
-            sku.setWarrantyDocUrl(newUrl);
-            log.info("Uploaded warranty PDF for SKU [{}]: {}", sku.getSkuCode(), newUrl);
+        // Cập nhật ngày bắt đầu bảo hành nếu có giá trị mới
+        if (request.getWarrantyStartedAt() != null) {
+            sku.setWarrantyStartedAt(request.getWarrantyStartedAt());
         }
 
         // Cập nhật ngày hết hạn nếu có giá trị mới
         if (request.getWarrantyExpiresAt() != null) {
             sku.setWarrantyExpiresAt(request.getWarrantyExpiresAt());
+        }
+
+        // Cập nhật số hợp đồng trên lô (ImportBatch) nếu có
+        if (request.getContractNumber() != null && sku.getBatch() != null) {
+            ImportBatch batch = sku.getBatch();
+            // chuỗi rỗng "" = xóa số hợp đồng; null = giữ nguyên
+            batch.setContractNumber(request.getContractNumber().isBlank()
+                    ? null : request.getContractNumber().trim());
+            importBatchRepository.save(batch);
         }
 
         skuRepository.save(sku);
@@ -861,7 +863,7 @@ public class EquipmentServiceImpl implements EquipmentService {
     }
 
     // ─────────────────────────────────────────────────────────
-    // T1 — GET /equipments/import-template
+    // T1 — GET /equipments/import-template (13 cột A→M)
     // ─────────────────────────────────────────────────────────
     @Override
     @Transactional(readOnly = true)
@@ -870,8 +872,9 @@ public class EquipmentServiceImpl implements EquipmentService {
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
 
             Sheet sheet = workbook.createSheet("Danh sach thiet bi");
+            CreationHelper creationHelper = workbook.getCreationHelper();
 
-            // ── Style: Header ──
+            // ── Style: Header cột thường (xanh đậm) ──
             CellStyle headerStyle = workbook.createCellStyle();
             Font headerFont = workbook.createFont();
             headerFont.setBold(true);
@@ -885,17 +888,30 @@ public class EquipmentServiceImpl implements EquipmentService {
             headerStyle.setBorderLeft(BorderStyle.THIN);
             headerStyle.setBorderRight(BorderStyle.THIN);
 
-            // ── Style: Example rows ──
+            // ── Style: Header cột mới (teal — F, G, H, I) ──
+            CellStyle newColHeaderStyle = workbook.createCellStyle();
+            Font newColFont = workbook.createFont();
+            newColFont.setBold(true);
+            newColFont.setColor(IndexedColors.WHITE.getIndex());
+            newColHeaderStyle.setFont(newColFont);
+            newColHeaderStyle.setFillForegroundColor(IndexedColors.DARK_TEAL.getIndex());
+            newColHeaderStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            newColHeaderStyle.setAlignment(HorizontalAlignment.CENTER);
+            newColHeaderStyle.setBorderBottom(BorderStyle.THIN);
+            newColHeaderStyle.setBorderTop(BorderStyle.THIN);
+            newColHeaderStyle.setBorderLeft(BorderStyle.THIN);
+            newColHeaderStyle.setBorderRight(BorderStyle.THIN);
+
+            // ── Style: Dữ liệu ví dụ ──
             CellStyle exampleStyle = workbook.createCellStyle();
             exampleStyle.setBorderBottom(BorderStyle.THIN);
             exampleStyle.setBorderTop(BorderStyle.THIN);
             exampleStyle.setBorderLeft(BorderStyle.THIN);
             exampleStyle.setBorderRight(BorderStyle.THIN);
 
-            // ── Style: Date cell ── (hiển thị dạng DD/MM/YYYY, kích hoạt date picker trong Excel)
+            // ── Style: Cột F — Ngày bắt đầu BH (date picker, turquoise) ──
             CellStyle dateStyle = workbook.createCellStyle();
-            CreationHelper creationHelper = workbook.getCreationHelper();
-            dateStyle.setDataFormat(creationHelper.createDataFormat().getFormat("DD/MM/YYYY"));
+            dateStyle.setDataFormat(creationHelper.createDataFormat().getFormat("mm/dd/yyyy"));
             dateStyle.setBorderBottom(BorderStyle.THIN);
             dateStyle.setBorderTop(BorderStyle.THIN);
             dateStyle.setBorderLeft(BorderStyle.THIN);
@@ -904,51 +920,18 @@ public class EquipmentServiceImpl implements EquipmentService {
             dateStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
             dateStyle.setAlignment(HorizontalAlignment.CENTER);
 
-            // ── Style: Required mark ──
-            CellStyle requiredStyle = workbook.createCellStyle();
-            Font requiredFont = workbook.createFont();
-            requiredFont.setColor(IndexedColors.RED.getIndex());
-            requiredFont.setBold(true);
-            requiredStyle.setFont(requiredFont);
-            requiredStyle.setFillForegroundColor(IndexedColors.LIGHT_YELLOW.getIndex());
-            requiredStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            requiredStyle.setBorderBottom(BorderStyle.THIN);
-            requiredStyle.setBorderTop(BorderStyle.THIN);
-            requiredStyle.setBorderLeft(BorderStyle.THIN);
-            requiredStyle.setBorderRight(BorderStyle.THIN);
+            // ── Style: Cột H — Ngày hết BH (công thức EDATE, nền xanh lá nhạt) ──
+            CellStyle formulaDateStyle = workbook.createCellStyle();
+            formulaDateStyle.setDataFormat(creationHelper.createDataFormat().getFormat("mm/dd/yyyy"));
+            formulaDateStyle.setBorderBottom(BorderStyle.THIN);
+            formulaDateStyle.setBorderTop(BorderStyle.THIN);
+            formulaDateStyle.setBorderLeft(BorderStyle.THIN);
+            formulaDateStyle.setBorderRight(BorderStyle.THIN);
+            formulaDateStyle.setFillForegroundColor(IndexedColors.LIGHT_GREEN.getIndex());
+            formulaDateStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            formulaDateStyle.setAlignment(HorizontalAlignment.CENTER);
 
-            // ── Header row (Row 0) ──
-            String[] headers = {
-                "Tên thiết bị (*)",
-                "Danh mục (*)",
-                "Thương hiệu",
-                "Loại quản lý (*)",
-                "Số lượng nhập (*)",
-                "Ngày hết bảo hành (*)",
-                "Nhà cung cấp",
-                "Ghi chú",
-                "Mô tả thiết bị"
-            };
-            Row headerRow = sheet.createRow(0);
-            for (int i = 0; i < headers.length; i++) {
-                Cell cell = headerRow.createCell(i);
-                cell.setCellValue(headers[i]);
-                cell.setCellStyle(headerStyle);
-                sheet.setColumnWidth(i, 6000);
-            }
-
-            // ── Hướng dẫn (Row 1) ──
-            String[] guides = {
-                "Tối đa 150 ký tự",
-                "Phải trùng tên danh mục trong hệ thống",
-                "Có thể để trống",
-                "BY_SERIAL hoặc BY_QUANTITY",
-                "Số nguyên dương (VD: 3)",
-                "DD/MM/YYYY (VD: 31/12/2027)",
-                "Có thể để trống",
-                "Có thể để trống",
-                "Có thể để trống"
-            };
+            // ── Style: Guide row (italic, xám) ──
             CellStyle guideStyle = workbook.createCellStyle();
             Font guideFont = workbook.createFont();
             guideFont.setItalic(true);
@@ -960,6 +943,56 @@ public class EquipmentServiceImpl implements EquipmentService {
             guideStyle.setBorderTop(BorderStyle.THIN);
             guideStyle.setBorderLeft(BorderStyle.THIN);
             guideStyle.setBorderRight(BorderStyle.THIN);
+
+            // ══════════════════════════════════════════════════
+            // ── Header row (Row 0 = Excel row 1) ─ 13 cột A→M ──
+            // ══════════════════════════════════════════════════
+            // A  B        C         D              E            F*                G*               H*           I*          J           K          L              M
+            // *  = cột mới — dùng newColHeaderStyle (teal)
+            String[] headers = {
+                "Tên thiết bị (*)",         // A  — bắt buộc
+                "Danh mục (*)",             // B  — bắt buộc
+                "Thương hiệu",              // C  — nullable
+                "Loại quản lý (*)",         // D  — dropdown BY_SERIAL/BY_QUANTITY
+                "Số lượng nhập (*)",        // E  — số nguyên ≥ 1
+                "Ngày bắt đầu BH \u2b50",  // F  — date picker, để trống = ngày tải file
+                "Thời hạn bảo hành \u2b50",// G  — dropdown 7 lựa chọn
+                "Ngày hết BH \u2b50",      // H  — tự tính EDATE(F,G), gõ đè được
+                "Số hợp đồng \u2b50",      // I  — text, mã hợp đồng mua bán
+                "Nhà cung cấp",             // J  — nullable
+                "Ghi chú lô",               // K  — nullable
+                "Mô tả thiết bị",           // L  — chỉ dùng khi tạo mới
+                "Tên file ảnh"              // M  — VD: row_1.jpg (chỉ dùng khi ZIP)
+            };
+
+            // Cột mới: F(5), G(6), H(7), I(8)
+            java.util.Set<Integer> newColSet = java.util.Set.of(5, 6, 7, 8);
+
+            Row headerRow = sheet.createRow(0);
+            for (int i = 0; i < headers.length; i++) {
+                Cell cell = headerRow.createCell(i);
+                cell.setCellValue(headers[i]);
+                cell.setCellStyle(newColSet.contains(i) ? newColHeaderStyle : headerStyle);
+                // Cột H hẹp hơn một chút vì có formula label
+                sheet.setColumnWidth(i, (i == 6 || i == 7) ? 5500 : 6000);
+            }
+
+            // ── Hướng dẫn (Row 1 = Excel row 2) ──
+            String[] guides = {
+                "Tối đa 150 ký tự",                               // A
+                "Phải trùng tên danh mục trong hệ thống",         // B
+                "Không bắt buộc — không tìm thấy → bỏ qua",      // C
+                "BY_SERIAL hoặc BY_QUANTITY",                     // D
+                "Số nguyên dương (VD: 3)",                        // E
+                "Nh\u1eadp MM/DD/YYYY (VD: 01/15/2026) — \u0111\u1ec3 tr\u1ed1ng = ng\u00e0y t\u1ea3i file", // F
+                "Chọn từ danh sách — để trống nếu không BH",     // G
+                "Tự tính từ F+G, hiển MM/DD/YYYY (có thể gõ đè)",     // H
+                "Mã hợp đồng mua bán (tuỳ chọn)",                 // I
+                "Có thể để trống",                                 // J
+                "Ghi chú cho lô hàng",                            // K
+                "Mô tả — chỉ dùng khi tạo thiết bị mới",        // L
+                "VD: row_1.jpg — phải có trong images/ của ZIP"  // M
+            };
             Row guideRow = sheet.createRow(1);
             for (int i = 0; i < guides.length; i++) {
                 Cell cell = guideRow.createCell(i);
@@ -967,67 +1000,170 @@ public class EquipmentServiceImpl implements EquipmentService {
                 cell.setCellStyle(guideStyle);
             }
 
-            // ── Dữ liệu mẫu (Row 2 & 3) ──
-            // Cột F (index 5) — ngày bảo hành — dùng Date cell thật (không phải string)
-            java.time.LocalDate warrantyEx1 = java.time.LocalDate.of(2027, 12, 31);
-            java.time.LocalDate warrantyEx2 = java.time.LocalDate.of(2026, 12, 31);
+            // ══════════════════════════════════════════════════
+            // ── Dữ liệu mẫu (Row 2 & 3 = Excel row 3 & 4) ──
+            // ══════════════════════════════════════════════════
+            java.time.LocalDate startEx1 = java.time.LocalDate.of(2025, 1, 15);
 
-            Object[][] examples = {
-                { "TV Samsung 55\"",       "Màn hình", "Samsung", "BY_SERIAL",   3, warrantyEx1, "Công ty ABC", "Mua lô 1",   "TV phòng họp" },
-                { "Ghế xếp văn phòng", "Bàn ghế", "",        "BY_QUANTITY", 50, warrantyEx2, "",            "Mua lưu",    "" }
-            };
-            for (int r = 0; r < examples.length; r++) {
-                Row row = sheet.createRow(r + 2);
-                for (int c = 0; c < examples[r].length; c++) {
-                    Cell cell = row.createCell(c);
-                    Object val = examples[r][c];
-                    if (val instanceof Integer) {
-                        cell.setCellValue((Integer) val);
-                        cell.setCellStyle(exampleStyle);
-                    } else if (val instanceof java.time.LocalDate ld) {
-                        // Ghi giá trị ngày thật — Excel sẽ hiển thị dạng DD/MM/YYYY và có date picker
-                        cell.setCellValue(java.util.Date.from(
-                            ld.atStartOfDay(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toInstant()));
-                        cell.setCellStyle(dateStyle);
-                    } else {
-                        cell.setCellValue(val.toString());
-                        cell.setCellStyle(exampleStyle);
-                    }
-                }
+            // --- Dòng mẫu 1 (Row index 2 = Excel row 3) ---
+            Row row2 = sheet.createRow(2);
+            // A
+            Cell r2A = row2.createCell(0); r2A.setCellValue("TV Samsung 55\""); r2A.setCellStyle(exampleStyle);
+            // B
+            Cell r2B = row2.createCell(1); r2B.setCellValue("Màn hình"); r2B.setCellStyle(exampleStyle);
+            // C
+            Cell r2C = row2.createCell(2); r2C.setCellValue("Samsung"); r2C.setCellStyle(exampleStyle);
+            // D
+            Cell r2D = row2.createCell(3); r2D.setCellValue("BY_SERIAL"); r2D.setCellStyle(exampleStyle);
+            // E
+            Cell r2E = row2.createCell(4); r2E.setCellValue(3); r2E.setCellStyle(exampleStyle);
+            // F — Ngày bắt đầu BH (date value)
+            Cell r2F = row2.createCell(5);
+            r2F.setCellValue(java.util.Date.from(
+                startEx1.atStartOfDay(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toInstant()));
+            r2F.setCellStyle(dateStyle);
+            // G — Thời hạn BH (dropdown value)
+            Cell r2G = row2.createCell(6); r2G.setCellValue("1 n\u0103m"); r2G.setCellStyle(exampleStyle);
+            // H — Ngày hết BH (EDATE formula — Excel row 3)
+            Cell r2H = row2.createCell(7);
+            r2H.setCellFormula(buildEdateFormula(3));
+            r2H.setCellStyle(formulaDateStyle);
+            // I — Số hợp đồng
+            Cell r2I = row2.createCell(8); r2I.setCellValue("HD-2025-001"); r2I.setCellStyle(exampleStyle);
+            // J — Nhà cung cấp
+            Cell r2J = row2.createCell(9); r2J.setCellValue("C\u00f4ng ty ABC"); r2J.setCellStyle(exampleStyle);
+            // K — Ghi chú
+            Cell r2K = row2.createCell(10); r2K.setCellValue("Mua l\u00f4 1"); r2K.setCellStyle(exampleStyle);
+            // L — Mô tả
+            Cell r2L = row2.createCell(11); r2L.setCellValue("TV d\u00f9ng cho ph\u00f2ng h\u1ecdp"); r2L.setCellStyle(exampleStyle);
+            // M — Tên file ảnh
+            Cell r2M = row2.createCell(12); r2M.setCellValue("row_1.jpg"); r2M.setCellStyle(exampleStyle);
+
+            // --- Dòng mẫu 2 (Row index 3 = Excel row 4) ---
+            Row row3 = sheet.createRow(3);
+            Cell r3A = row3.createCell(0); r3A.setCellValue("Gh\u1ebf x\u1ebfp v\u0103n ph\u00f2ng"); r3A.setCellStyle(exampleStyle);
+            Cell r3B = row3.createCell(1); r3B.setCellValue("B\u00e0n gh\u1ebf"); r3B.setCellStyle(exampleStyle);
+            Cell r3C = row3.createCell(2); r3C.setCellValue(""); r3C.setCellStyle(exampleStyle);
+            Cell r3D = row3.createCell(3); r3D.setCellValue("BY_QUANTITY"); r3D.setCellStyle(exampleStyle);
+            Cell r3E = row3.createCell(4); r3E.setCellValue(50); r3E.setCellStyle(exampleStyle);
+            // F — để trống → BE mặc định ngày upload
+            Cell r3F = row3.createCell(5); r3F.setCellStyle(dateStyle);
+            // G — để trống (không bảo hành)
+            Cell r3G = row3.createCell(6); r3G.setCellValue(""); r3G.setCellStyle(exampleStyle);
+            // H — formula (G trống → kết quả rỗng)
+            Cell r3H = row3.createCell(7);
+            r3H.setCellFormula(buildEdateFormula(4));
+            r3H.setCellStyle(formulaDateStyle);
+            Cell r3I = row3.createCell(8);  r3I.setCellValue(""); r3I.setCellStyle(exampleStyle);
+            Cell r3J = row3.createCell(9);  r3J.setCellValue(""); r3J.setCellStyle(exampleStyle);
+            Cell r3K = row3.createCell(10); r3K.setCellValue("Mua l\u01b0u kho"); r3K.setCellStyle(exampleStyle);
+            Cell r3L = row3.createCell(11); r3L.setCellValue(""); r3L.setCellStyle(exampleStyle);
+            Cell r3M = row3.createCell(12); r3M.setCellValue(""); r3M.setCellStyle(exampleStyle);
+
+            // ══════════════════════════════════════════════════
+            // ── Blank rows 4→201: áp style + formula sẵn ──
+            // ══════════════════════════════════════════════════
+            for (int rowIdx = 4; rowIdx <= 201; rowIdx++) {
+                Row r = sheet.getRow(rowIdx);
+                if (r == null) r = sheet.createRow(rowIdx);
+                // Cột F — date picker (turquoise)
+                Cell cellF = r.createCell(5);
+                cellF.setCellStyle(dateStyle);
+                // Cột H — EDATE formula + date style (light green)
+                Cell cellH = r.createCell(7);
+                cellH.setCellFormula(buildEdateFormula(rowIdx + 1)); // Excel row = POI index + 1
+                cellH.setCellStyle(formulaDateStyle);
             }
 
-            // ── Dropdown validation cho cột Loại quản lý (cột D = index 3) ──
+            // ══════════════════════════════════════════════════
+            // ── Data Validations ──
+            // ══════════════════════════════════════════════════
             DataValidationHelper validationHelper = sheet.getDataValidationHelper();
 
-            CellRangeAddressList managementTypeRange = new CellRangeAddressList(2, 1000, 3, 3);
-            DataValidationConstraint managementTypeConstraint = validationHelper
+            // Dropdown cột D — Loại quản lý (BY_SERIAL / BY_QUANTITY)
+            CellRangeAddressList managementRange = new CellRangeAddressList(2, 201, 3, 3);
+            DataValidationConstraint mgmtConstraint = validationHelper
                     .createExplicitListConstraint(new String[]{"BY_SERIAL", "BY_QUANTITY"});
-            DataValidation managementTypeValidation = validationHelper
-                    .createValidation(managementTypeConstraint, managementTypeRange);
-            managementTypeValidation.setShowErrorBox(true);
-            managementTypeValidation.createErrorBox("Giá trị không hợp lệ", "Chỉ được chọn BY_SERIAL hoặc BY_QUANTITY");
-            // setShowDropDown không có trên interface DataValidation — dropdown arrow hiển thị mặc định
-            sheet.addValidationData(managementTypeValidation);
+            DataValidation mgmtValidation = validationHelper.createValidation(mgmtConstraint, managementRange);
+            mgmtValidation.setShowErrorBox(true);
+            mgmtValidation.createErrorBox("Gi\u00e1 tr\u1ecb kh\u00f4ng h\u1ee3p l\u1ec7",
+                    "Ch\u1ec9 \u0111\u01b0\u1ee3c ch\u1ecdn BY_SERIAL ho\u1eb7c BY_QUANTITY");
+            sheet.addValidationData(mgmtValidation);
 
-            // ── Date format cho toàn bộ cột Ngày bảo hành (cột F = index 5) từ row 2 trở đi ──
-            // Áp dateStyle cho các ô trống trong cột F để khi Admin click vào sẽ có date picker
-            for (int blankRow = 4; blankRow <= 201; blankRow++) {
-                Row r = sheet.getRow(blankRow);
-                if (r == null) r = sheet.createRow(blankRow);
-                Cell dateCell = r.createCell(5);
-                dateCell.setCellStyle(dateStyle);
-            }
+            // Date picker cột F — Ngày bắt đầu BH (đảm bảo lưu số serial, không phải text)
+            // Constraint DATE: luôn hiển thị date picker khi click ô F → tránh user gõ text thay vì date
+            CellRangeAddressList dateColRange = new CellRangeAddressList(2, 201, 5, 5);
+            DataValidationConstraint dateConstraint = validationHelper.createDateConstraint(
+                    DataValidationConstraint.OperatorType.BETWEEN,
+                    "DATE(1900,1,1)", "DATE(2100,12,31)", "dd/mm/yyyy"
+            );
+            DataValidation dateValidation = validationHelper.createValidation(dateConstraint, dateColRange);
+            dateValidation.setShowPromptBox(true);
+            dateValidation.createPromptBox(
+                    "Ng\u00e0y b\u1eaft \u0111\u1ea7u b\u1ea3o h\u00e0nh",
+                    "D\u00f9ng date picker ho\u1eb7c nh\u1eadp \u0111\u00fang \u0111\u1ecbnh d\u1ea1ng h\u1ec7 th\u1ed1ng (VD: 15/01/2026)"
+            );
+            dateValidation.setShowErrorBox(false); // kh\u00f4ng ch\u1eb7n n\u1ebfu \u0111\u1ec3 tr\u1ed1ng
+            sheet.addValidationData(dateValidation);
 
-            // ── Freeze header row ──
+            // Dropdown c\u1ed9t G — Th\u1eddi h\u1ea1n b\u1ea3o h\u00e0nh (7 l\u1ef1a ch\u1ecdn)
+            CellRangeAddressList warrantyDurRange = new CellRangeAddressList(2, 201, 6, 6);
+            DataValidationConstraint durConstraint = validationHelper
+                    .createExplicitListConstraint(new String[]{
+                        "1 th\u00e1ng", "3 th\u00e1ng", "6 th\u00e1ng",
+                        "12 th\u00e1ng", "1 n\u0103m", "2 n\u0103m", "3 n\u0103m"
+                    });
+            DataValidation durValidation = validationHelper.createValidation(durConstraint, warrantyDurRange);
+            durValidation.setShowErrorBox(false); // cho ph\u00e9p g\u00f5 \u0111\u00e8 ng\u00e0y c\u1ee5 th\u1ec3 \u1edf c\u1ed9t H
+            sheet.addValidationData(durValidation);
+
+            // ── Freeze 2 dòng đầu (header + guide) ──
             sheet.createFreezePane(0, 2);
 
             workbook.write(out);
-            log.info("Generated import template Excel");
+            log.info("Generated import template Excel (13 c\u1ed9t A\u2192M)");
             return out.toByteArray();
 
         } catch (IOException e) {
             log.error("Failed to generate import template", e);
-            throw new RuntimeException("Không thể tạo file Excel mẫu: " + e.getMessage(), e);
+            throw new RuntimeException("Kh\u00f4ng th\u1ec3 t\u1ea1o file Excel m\u1eabu: " + e.getMessage(), e);
         }
     }
+
+    /**
+     * Xây dựng công thức EDATE cho cột H dựa trên số hàng Excel (1-based).
+     * <p>
+     * Logic:
+     * - Nếu G hoặc F trống → trả ""
+     * - Nếu G = "1 tháng"  → EDATE(F, 1)
+     * - Nếu G = "3 tháng"  → EDATE(F, 3)
+     * - Nếu G = "6 tháng"  → EDATE(F, 6)
+     * - Nếu G = "12 tháng" → EDATE(F, 12)
+     * - Nếu G = "1 năm"    → EDATE(F, 12)
+     * - Nếu G = "2 năm"    → EDATE(F, 24)
+     * - Nếu G = "3 năm"    → EDATE(F, 36)
+     * - Còn lại → ""
+     * <p>
+     * BE đọc trực tiếp giá trị date từ cột H — hoạt động đúng cả khi Admin gõ đè.
+     *
+     * @param excelRow số hàng Excel (1-based) — VD: row 3 → tham chiếu G3, F3
+     */
+    private String buildEdateFormula(int excelRow) {
+        // IFERROR bọc toàn bộ: nếu F chứa text thay vì date serial → EDATE lỗi → trả ""
+        // Root cause: user gõ tay ngày trên máy EN-US locale → Excel lưu text → EDATE(text, n) = #VALUE!
+        // Fix chính: date validation cột F buộc Excel mở date picker → lưu serial number thực
+        // IFERROR là safety net phụ.
+        return String.format(
+            "IFERROR(IF(OR(ISBLANK(G%1$d),ISBLANK(F%1$d)),\"\"," +
+            "IF(G%1$d=\"1 th\u00e1ng\",EDATE(F%1$d,1)," +
+            "IF(G%1$d=\"3 th\u00e1ng\",EDATE(F%1$d,3)," +
+            "IF(G%1$d=\"6 th\u00e1ng\",EDATE(F%1$d,6)," +
+            "IF(G%1$d=\"12 th\u00e1ng\",EDATE(F%1$d,12)," +
+            "IF(G%1$d=\"1 n\u0103m\",EDATE(F%1$d,12)," +
+            "IF(G%1$d=\"2 n\u0103m\",EDATE(F%1$d,24)," +
+            "IF(G%1$d=\"3 n\u0103m\",EDATE(F%1$d,36),\"\")))))))),\"\")",
+            excelRow
+        );
+    }
 }
+
