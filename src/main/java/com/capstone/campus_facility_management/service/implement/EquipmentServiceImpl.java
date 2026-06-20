@@ -1079,7 +1079,7 @@ public class EquipmentServiceImpl implements EquipmentService {
     private String buildEdateFormula(int excelRow) {
         // Sử dụng %1$d để tái sử dụng tham số excelRow nhiều lần
         return String.format(
-            "IF(OR(G%1$d=\"\",F%1$d=\"\"),\"\"," +
+            "IF(OR(ISBLANK(G%1$d),ISBLANK(F%1$d)),\"\"," +
             "IF(G%1$d=\"1 th\u00e1ng\",EDATE(F%1$d,1)," +
             "IF(G%1$d=\"3 th\u00e1ng\",EDATE(F%1$d,3)," +
             "IF(G%1$d=\"6 th\u00e1ng\",EDATE(F%1$d,6)," +
