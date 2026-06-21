@@ -4,8 +4,6 @@ import com.capstone.campus_facility_management.entity.base.BaseEntity;
 import jakarta.persistence.*;
 import lombok.*;
 
-import java.time.Instant;
-
 @Entity
 @Table(name = "users")
 @Getter
@@ -39,9 +37,6 @@ public class User extends BaseEntity {
     private boolean mustChangePassword = true;
 
     @Builder.Default
-    @Column(name = "no_show_count", nullable = false)
-    private Integer noShowCount = 0;
-
-    @Column(name = "penalty_expires_at")
-    private Instant penaltyExpiresAt;
+    @Column(name = "credibility_tokens", nullable = false)
+    private Integer credibilityTokens = 100;
 }
