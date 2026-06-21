@@ -1,6 +1,7 @@
 package com.capstone.campus_facility_management.repository;
 
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
+import com.capstone.campus_facility_management.dto.response.EquipmentFrequency;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -127,5 +128,53 @@ public interface BorrowRequestRepository extends JpaRepository<BorrowRequest, UU
             @Param("statuses") List<BorrowStatus> statuses,
             @Param("requesterIds") List<UUID> requesterIds,
             Pageable pageable
+    );
+
+    /**
+     * Venue-global equipment frequency: count how many times each equipment was borrowed
+     * when ANY user had an active venue booking at the specified venue.
+     * Matches borrow requests where expectedBorrowDate overlaps with any venue booking.
+     */
+    @Query("""
+            SELECT new com.capstone.campus_facility_management.dto.response.EquipmentFrequency(
+                brd.equipment.id,
+                COUNT(DISTINCT br.id),
+                CAST(0 AS long),                                                                                                                                                                                                                                                                                            \s
+                CAST(0.0 AS double)
+            )
+            FROM BorrowRequest br
+            JOIN br.details brd
+            JOIN VenueBooking vb ON vb.venue.id = :venueId
+                AND br.expectedBorrowDate <= vb.endTime
+                AND br.expectedReturnDate >= vb.startTime
+            WHERE br.status IN :completedStatuses
+              AND brd.equipment.availableQuantity > 0
+            GROUP BY brd.equipment.id
+            ORDER BY COUNT(DISTINCT br.id) DESC
+            """)
+    List<EquipmentFrequency> findVenueGlobalEquipmentFrequency(
+            @Param("venueId") Integer venueId,
+            @Param("completedStatuses") List<BorrowStatus> completedStatuses
+    );
+
+    /**
+     * User-specific equipment frequency: count how many times a specific user borrowed each equipment.
+     */
+    @Query("""
+            SELECT new com.capstone.campus_facility_management.dto.response.EquipmentFrequency(
+                brd.equipment.id,
+                CAST(0 AS long),
+                COUNT(DISTINCT br.id),
+                CAST(0.0 AS double)
+            )
+            FROM BorrowRequest br
+            JOIN br.details brd
+            WHERE br.requesterId = :userId
+              AND br.status IN :completedStatuses
+            GROUP BY brd.equipment.id
+            """)
+    List<EquipmentFrequency> findUserEquipmentFrequency(
+            @Param("userId") UUID userId,
+            @Param("completedStatuses") List<BorrowStatus> completedStatuses
     );
 }

@@ -42,7 +42,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
      * Cửa sổ hủy booking (giờ) — BE spec mục 3.2.
      * Sau khoảng này, booking không thể tự hủy mà phải liên hệ admin.
      */
-    @Value("${app.booking.cancel-window-hours:2}")
+    @Value("${app.booking.cancel-window-hours:1}")
     private int cancelWindowHours;
 
     // ─── BUSINESS RULES ────────────────────────────────────────────────────────
@@ -233,7 +233,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         if (Instant.now().isAfter(deadline)) {
             throw new BadRequestException(
                     "Cancel window expired. Bookings can only be cancelled within " +
-                            cancelWindowHours + " hours of creation."
+                            cancelWindowHours + " hour(s) of creation."
             );
         }
 

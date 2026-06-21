@@ -19,6 +19,7 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/venue-bookings")
@@ -222,13 +223,18 @@ public class VenueBookingController {
         return ResponseEntity.ok(ApiResponse.ok(response, "Venue booking updated successfully."));
     }
 
-    /**     * Get smart equipment suggestions for a venue being booked.     * User can use this to quickly add recommended equipment to their booking.     */
+    /**
+     * Get smart equipment suggestions for a venue based on historical borrow patterns.
+     * Ranks equipment by hybrid frequency: venue-global + user-specific boost.
+     */
     @GetMapping("/{venueId}/suggested-equipment")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<List<SuggestedEquipmentResponse>>> getSuggestedEquipment(
-            @PathVariable Integer venueId
+            @PathVariable Integer venueId,
+            jakarta.servlet.http.HttpServletRequest httpRequest
     ) {
-        List<SuggestedEquipmentResponse> suggestions = equipmentSuggestionService.suggestEquipmentForVenue(venueId);
+        UUID userId = (UUID) httpRequest.getAttribute(com.capstone.campus_facility_management.config.JwtAuthFilter.JWT_USER_ID_ATTRIBUTE);
+        List<SuggestedEquipmentResponse> suggestions = equipmentSuggestionService.suggestEquipmentForVenue(venueId, userId);
         return ResponseEntity.ok(
                 ApiResponse.ok(suggestions, "Equipment suggestions retrieved successfully.")
         );

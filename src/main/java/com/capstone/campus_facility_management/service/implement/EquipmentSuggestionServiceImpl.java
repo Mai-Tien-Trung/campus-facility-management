@@ -1,22 +1,20 @@
 package com.capstone.campus_facility_management.service.implement;
 
+import com.capstone.campus_facility_management.common.enums.BorrowStatus;
+import com.capstone.campus_facility_management.dto.response.EquipmentFrequency;
 import com.capstone.campus_facility_management.dto.response.SuggestedEquipmentResponse;
 import com.capstone.campus_facility_management.entity.Equipment;
-import com.capstone.campus_facility_management.entity.EquipmentSuggestion;
 import com.capstone.campus_facility_management.entity.Venue;
-import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
+import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
 import com.capstone.campus_facility_management.repository.EquipmentRepository;
-import com.capstone.campus_facility_management.repository.EquipmentSuggestionRepository;
 import com.capstone.campus_facility_management.repository.VenueRepository;
 import com.capstone.campus_facility_management.service.EquipmentSuggestionService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
-import java.util.List;
-import java.util.UUID;
+import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
@@ -24,105 +22,83 @@ import java.util.stream.Collectors;
 @Transactional
 public class EquipmentSuggestionServiceImpl implements EquipmentSuggestionService {
 
-    private final EquipmentSuggestionRepository suggestionRepository;
+    private final BorrowRequestRepository borrowRequestRepository;
     private final VenueRepository venueRepository;
     private final EquipmentRepository equipmentRepository;
 
+    private static final double USER_HISTORY_BOOST = 0.5;
+    private static final int MAX_SUGGESTIONS = 10;
+    private static final List<BorrowStatus> COMPLETED_STATUSES = List.of(
+            BorrowStatus.BORROWED,
+            BorrowStatus.RETURNED
+    );
+
     @Override
     @Transactional(readOnly = true)
-    public List<SuggestedEquipmentResponse> suggestEquipmentForVenue(Integer venueId) {
+    public List<SuggestedEquipmentResponse> suggestEquipmentForVenue(Integer venueId, UUID userId) {
         Venue venue = venueRepository.findById(venueId)
                 .orElseThrow(() -> new ResourceNotFoundException("Venue not found with id: " + venueId));
 
-        // Get suggestions filtered by capacity
-        List<EquipmentSuggestion> suggestions =
-                suggestionRepository.findSuggestionsForVenueWithCapacity(
-                        venueId,
-                        venue.getCapacity() != null ? venue.getCapacity() : 0
-                );
+        // Step 1: Get venue-global equipment frequency
+        List<EquipmentFrequency> venueFrequencies = borrowRequestRepository
+                .findVenueGlobalEquipmentFrequency(venueId, COMPLETED_STATUSES);
 
-        return suggestions.stream()
-                .map(this::toSuggestedResponse)
+        if (venueFrequencies.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        // Step 2: Get user-specific equipment frequency
+        List<EquipmentFrequency> userFrequencies = borrowRequestRepository
+                .findUserEquipmentFrequency(userId, COMPLETED_STATUSES);
+
+        // Build user frequency map for fast lookup
+        Map<UUID, Long> userFrequencyMap = userFrequencies.stream()
+                .collect(Collectors.toMap(
+                        EquipmentFrequency::getEquipmentId,
+                        EquipmentFrequency::getUserSpecificCount
+                ));
+
+        // Step 3: Compute hybrid scores
+        List<EquipmentFrequency> hybridScores = venueFrequencies.stream()
+                .map(vf -> {
+                    Long userCount = userFrequencyMap.getOrDefault(vf.getEquipmentId(), 0L);
+                    double hybridScore = vf.getVenueGlobalCount() + (userCount * USER_HISTORY_BOOST);
+                    vf.setUserSpecificCount(userCount);
+                    vf.setHybridScore(hybridScore);
+                    return vf;
+                })
+                .sorted(Comparator.comparingDouble(EquipmentFrequency::getHybridScore).reversed())
+                .limit(MAX_SUGGESTIONS)
+                .collect(Collectors.toList());
+
+        // Step 4: Load equipment details and map to response
+        Set<UUID> equipmentIds = hybridScores.stream()
+                .map(EquipmentFrequency::getEquipmentId)
+                .collect(Collectors.toSet());
+
+        List<Equipment> equipmentList = equipmentRepository.findAllById(equipmentIds);
+        Map<UUID, Equipment> equipmentMap = equipmentList.stream()
+                .collect(Collectors.toMap(Equipment::getId, e -> e));
+
+        return hybridScores.stream()
+                .map(freq -> {
+                    Equipment equipment = equipmentMap.get(freq.getEquipmentId());
+                    if (equipment == null) {
+                        return null;
+                    }
+                    return toSuggestedResponse(equipment, freq, venue);
+                })
+                .filter(Objects::nonNull)
                 .collect(Collectors.toList());
     }
 
-    @Override
-    public void configureSuggestion(
-            Integer venueId,
-            UUID equipmentId,
-            Integer priority,
-            Integer minCapacity,
-            Integer maxCapacity,
-            Integer suggestedQuantity
+    private SuggestedEquipmentResponse toSuggestedResponse(
+            Equipment equipment,
+            EquipmentFrequency frequency,
+            Venue venue
     ) {
-        Venue venue = venueRepository.findById(venueId)
-                .orElseThrow(() -> new ResourceNotFoundException("Venue not found with id: " + venueId));
+        String reason = buildReason(frequency, venue);
 
-        Equipment equipment = equipmentRepository.findById(equipmentId)
-                .orElseThrow(() -> new ResourceNotFoundException("Equipment not found with id: " + equipmentId));
-
-        // Check if suggestion already exists
-        var existing = suggestionRepository.findByVenueAndEquipment(venue, equipment);
-
-        if (existing.isPresent()) {
-            // Update existing
-            EquipmentSuggestion suggestion = existing.get();
-            suggestion.setPriority(priority != null ? priority : suggestion.getPriority());
-            suggestion.setMinCapacity(minCapacity);
-            suggestion.setMaxCapacity(maxCapacity);
-            suggestion.setSuggestedQuantity(suggestedQuantity != null ? suggestedQuantity : 1);
-            suggestion.setUpdatedAt(Instant.now());
-            suggestionRepository.save(suggestion);
-        } else {
-            // Create new
-            EquipmentSuggestion suggestion = EquipmentSuggestion.builder()
-                    .venue(venue)
-                    .equipment(equipment)
-                    .priority(priority != null ? priority : 0)
-                    .minCapacity(minCapacity)
-                    .maxCapacity(maxCapacity)
-                    .suggestedQuantity(suggestedQuantity != null ? suggestedQuantity : 1)
-                    .isActive(true)
-                    .createdAt(Instant.now())
-                    .build();
-            suggestionRepository.save(suggestion);
-        }
-    }
-
-    @Override
-    public void removeSuggestion(Integer suggestionId) {
-        EquipmentSuggestion suggestion = suggestionRepository.findById(suggestionId)
-                .orElseThrow(() -> new ResourceNotFoundException("Suggestion not found"));
-
-        // Soft deactivate
-        suggestion.setIsActive(false);
-        suggestion.setUpdatedAt(Instant.now());
-        suggestionRepository.save(suggestion);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<SuggestedEquipmentResponse> getSuggestionsForVenueAdmin(Integer venueId) {
-        Venue venue = venueRepository.findById(venueId)
-                .orElseThrow(() -> new ResourceNotFoundException("Venue not found"));
-
-        return suggestionRepository.findByVenue(venue).stream()
-                .map(this::toSuggestedResponse)
-                .collect(Collectors.toList());
-    }
-
-    @Override
-    public void createDefaultSuggestionsForEventType(String eventType) {
-        // Example: for "CONFERENCE" event type, create standard suggestions
-        if ("CONFERENCE".equalsIgnoreCase(eventType)) {
-            // This would be more sophisticated in production
-            // Fetch all large venues (capacity >= 100) and suggest projector, screen, mics, etc.
-            // For now, this is a placeholder for future expansion
-        }
-    }
-
-    private SuggestedEquipmentResponse toSuggestedResponse(EquipmentSuggestion suggestion) {
-        Equipment equipment = suggestion.getEquipment();
         return SuggestedEquipmentResponse.builder()
                 .equipmentId(equipment.getId())
                 .equipmentName(equipment.getName())
@@ -130,10 +106,22 @@ public class EquipmentSuggestionServiceImpl implements EquipmentSuggestionServic
                 .imageUrl(equipment.getImageUrl())
                 .categoryName(equipment.getCategory() != null ? equipment.getCategory().getName() : "N/A")
                 .brandName(equipment.getBrand() != null ? equipment.getBrand().getName() : "N/A")
-                .suggestedQuantity(suggestion.getSuggestedQuantity())
+                .suggestedQuantity(1)
                 .availableQuantity(equipment.getAvailableQuantity())
-                .priority(suggestion.getPriority())
-                .reason("Recommended for " + suggestion.getVenue().getName())
+                .priority(frequency.getVenueGlobalCount().intValue())
+                .reason(reason)
                 .build();
+    }
+
+    private String buildReason(EquipmentFrequency frequency, Venue venue) {
+        long venueCount = frequency.getVenueGlobalCount();
+        long userCount = frequency.getUserSpecificCount();
+
+        if (userCount > 0) {
+            return String.format("Borrowed %d time(s) at %s, you've used it %d time(s)",
+                    venueCount, venue.getName(), userCount);
+        } else {
+            return String.format("Borrowed %d time(s) at %s", venueCount, venue.getName());
+        }
     }
 }
