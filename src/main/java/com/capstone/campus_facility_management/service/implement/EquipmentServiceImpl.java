@@ -1,6 +1,7 @@
 package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.ManagementType;
+import com.capstone.campus_facility_management.common.enums.BulkImportRowStatus;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import com.capstone.campus_facility_management.dto.request.CreateEquipmentRequest;
 import com.capstone.campus_facility_management.dto.request.ImportStockRequest;
@@ -8,12 +9,15 @@ import com.capstone.campus_facility_management.dto.request.PrintLabelsRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateEquipmentRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateSkuStatusRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateSkuWarrantyRequest;
+import com.capstone.campus_facility_management.dto.request.ParsedEquipmentImportRow;
 import com.capstone.campus_facility_management.dto.response.BrandResponse;
 import com.capstone.campus_facility_management.dto.response.CategoryResponse;
 import com.capstone.campus_facility_management.dto.response.EquipmentResponse;
 import com.capstone.campus_facility_management.dto.response.EquipmentSkuResponse;
 import com.capstone.campus_facility_management.dto.response.ImportStockResponse;
 import com.capstone.campus_facility_management.dto.response.InventoryStatsResponse;
+import com.capstone.campus_facility_management.dto.response.BulkImportResponse;
+import com.capstone.campus_facility_management.dto.response.BulkImportRowResult;
 import com.capstone.campus_facility_management.entity.EquipmentSku;
 import com.capstone.campus_facility_management.entity.Equipment;
 import com.capstone.campus_facility_management.entity.EquipmentBrand;
@@ -32,6 +36,7 @@ import com.capstone.campus_facility_management.repository.EquipmentSkuLogReposit
 import com.capstone.campus_facility_management.service.CloudinaryService;
 import com.capstone.campus_facility_management.service.EquipmentService;
 import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
+import com.capstone.campus_facility_management.service.ExcelEquipmentImportParser;
 import com.capstone.campus_facility_management.service.SupabaseStorageService;
 import com.capstone.campus_facility_management.common.enums.SkuLogSource;
 import com.capstone.campus_facility_management.entity.User;
@@ -57,7 +62,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -77,6 +86,7 @@ public class EquipmentServiceImpl implements EquipmentService {
     private final EquipmentSkuLogRepository skuLogRepository;
     private final ImportBatchRepository importBatchRepository;
     private final BorrowRequestDetailRepository borrowRequestDetailRepository;
+    private final ExcelEquipmentImportParser excelEquipmentImportParser;
 
     @Value("${supabase.bucket.warranty:warranty-docs}")
     private String warrantyBucket;
@@ -175,7 +185,7 @@ public class EquipmentServiceImpl implements EquipmentService {
         Equipment equipment = Equipment.builder()
                 .name(request.getName().trim())
                 .description(request.getDescription())
-                .imageUrl(request.getImageUrl())
+                .imageUrl(normalizeNullable(request.getImageUrl()))
                 .category(category)
                 .brand(brand)
                 .managementType(request.getManagementType())
@@ -214,7 +224,7 @@ public class EquipmentServiceImpl implements EquipmentService {
             equipment.setDescription(request.getDescription());
         }
         if (request.getImageUrl() != null) {
-            equipment.setImageUrl(request.getImageUrl());
+            equipment.setImageUrl(normalizeNullable(request.getImageUrl()));
         }
         if (request.getCategoryId() != null) {
             equipment.setCategory(resolveCategory(request.getCategoryId()));
@@ -274,6 +284,19 @@ public class EquipmentServiceImpl implements EquipmentService {
         return toResponse(equipment);
     }
 
+    @Override
+    @Transactional
+    public EquipmentResponse deleteEquipmentImage(UUID id) {
+        Equipment equipment = findOrThrow(id);
+        String oldUrl = equipment.getImageUrl();
+        if (oldUrl != null && !oldUrl.isBlank()) {
+            cloudinaryService.deleteFile(cloudinaryService.extractPublicId(oldUrl));
+        }
+        equipment.setImageUrl(null);
+        equipmentRepository.save(equipment);
+        return toResponse(equipment);
+    }
+
     // ─────────────────────────────────────────────────────────
     // HELPERS
     // ─────────────────────────────────────────────────────────
@@ -317,7 +340,7 @@ public class EquipmentServiceImpl implements EquipmentService {
                 .id(e.getId())
                 .name(e.getName())
                 .description(e.getDescription())
-                .imageUrl(e.getImageUrl())
+                .imageUrl(resolveDisplayImageUrl(e))
                 .category(e.getCategory() != null ? toCategoryResponse(e.getCategory()) : null)
                 .brand(e.getBrand() != null ? toBrandResponse(e.getBrand()) : null)
                 .managementType(e.getManagementType())
@@ -335,7 +358,7 @@ public class EquipmentServiceImpl implements EquipmentService {
                 .id(e.getId())
                 .name(e.getName())
                 .description(e.getDescription())
-                .imageUrl(e.getImageUrl())
+                .imageUrl(resolveDisplayImageUrl(e))
                 .category(e.getCategory() != null ? toCategoryResponse(e.getCategory()) : null)
                 .brand(e.getBrand() != null ? toBrandResponse(e.getBrand()) : null)
                 .managementType(e.getManagementType())
@@ -353,9 +376,24 @@ public class EquipmentServiceImpl implements EquipmentService {
                 .id(c.getId())
                 .name(c.getName())
                 .description(c.getDescription())
+                .imageUrl(c.getImageUrl())
                 .createdAt(c.getCreatedAt())
                 .updatedAt(c.getUpdatedAt())
                 .build();
+    }
+
+    private String resolveDisplayImageUrl(Equipment equipment) {
+        String equipmentImage = normalizeNullable(equipment.getImageUrl());
+        if (equipmentImage != null) {
+            return equipmentImage;
+        }
+        return equipment.getCategory() == null
+                ? null
+                : normalizeNullable(equipment.getCategory().getImageUrl());
+    }
+
+    private String normalizeNullable(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private BrandResponse toBrandResponse(EquipmentBrand b) {
@@ -863,7 +901,7 @@ public class EquipmentServiceImpl implements EquipmentService {
     }
 
     // ─────────────────────────────────────────────────────────
-    // T1 — GET /equipments/import-template (13 cột A→M)
+    // T1 — GET /equipments/import-template (12 cột A→L)
     // ─────────────────────────────────────────────────────────
     @Override
     @Transactional(readOnly = true)
@@ -947,9 +985,9 @@ public class EquipmentServiceImpl implements EquipmentService {
             guideStyle.setBorderRight(BorderStyle.THIN);
 
             // ══════════════════════════════════════════════════
-            // ── Header row (Row 0 = Excel row 1) ─ 13 cột A→M ──
+            // ── Header row (Row 0 = Excel row 1) ─ 12 cột A→L ──
             // ══════════════════════════════════════════════════
-            // A  B        C         D              E            F*                G*               H*           I*          J           K          L              M
+            // A  B        C         D              E            F*                G*               H*           I*          J           K          L
             // *  = cột mới — dùng newColHeaderStyle (teal)
             String[] headers = {
                 "Tên thiết bị (*)",         // A  — bắt buộc
@@ -963,8 +1001,7 @@ public class EquipmentServiceImpl implements EquipmentService {
                 "Số hợp đồng \u2b50",      // I  — text, mã hợp đồng mua bán
                 "Nhà cung cấp",             // J  — nullable
                 "Ghi chú lô",               // K  — nullable
-                "Mô tả thiết bị",           // L  — chỉ dùng khi tạo mới
-                "Tên file ảnh"              // M  — VD: row_1.jpg (chỉ dùng khi ZIP)
+                "Mô tả thiết bị"            // L  — chỉ dùng khi tạo mới
             };
 
             // Cột mới: F(5), G(6), H(7), I(8)
@@ -992,8 +1029,7 @@ public class EquipmentServiceImpl implements EquipmentService {
                 "Mã hợp đồng mua bán (tuỳ chọn)",                 // I
                 "Có thể để trống",                                 // J
                 "Ghi chú cho lô hàng",                            // K
-                "Mô tả — chỉ dùng khi tạo thiết bị mới",        // L
-                "VD: row_1.jpg — phải có trong images/ của ZIP"  // M
+                "Mô tả — chỉ dùng khi tạo thiết bị mới"         // L
             };
             Row guideRow = sheet.createRow(1);
             for (int i = 0; i < guides.length; i++) {
@@ -1012,7 +1048,7 @@ public class EquipmentServiceImpl implements EquipmentService {
             // A
             Cell r2A = row2.createCell(0); r2A.setCellValue("[M\u1eaaU] TV Samsung 55\""); r2A.setCellStyle(exampleStyle);
             // B
-            Cell r2B = row2.createCell(1); r2B.setCellValue("Màn hình"); r2B.setCellStyle(exampleStyle);
+            Cell r2B = row2.createCell(1); r2B.setCellValue("TV và màn hình"); r2B.setCellStyle(exampleStyle);
             // C
             Cell r2C = row2.createCell(2); r2C.setCellValue("Samsung"); r2C.setCellStyle(exampleStyle);
             // D
@@ -1038,13 +1074,10 @@ public class EquipmentServiceImpl implements EquipmentService {
             Cell r2K = row2.createCell(10); r2K.setCellValue("Mua l\u00f4 1"); r2K.setCellStyle(exampleStyle);
             // L — Mô tả
             Cell r2L = row2.createCell(11); r2L.setCellValue("TV d\u00f9ng cho ph\u00f2ng h\u1ecdp"); r2L.setCellStyle(exampleStyle);
-            // M — Tên file ảnh
-            Cell r2M = row2.createCell(12); r2M.setCellValue("row_1.jpg"); r2M.setCellStyle(exampleStyle);
-
             // --- Dòng mẫu 2 (Row index 3 = Excel row 4) ---
             Row row3 = sheet.createRow(3);
             Cell r3A = row3.createCell(0); r3A.setCellValue("[M\u1eaaU] Gh\u1ebf x\u1ebfp v\u0103n ph\u00f2ng"); r3A.setCellStyle(exampleStyle);
-            Cell r3B = row3.createCell(1); r3B.setCellValue("B\u00e0n gh\u1ebf"); r3B.setCellStyle(exampleStyle);
+            Cell r3B = row3.createCell(1); r3B.setCellValue("Gh\u1ebf"); r3B.setCellStyle(exampleStyle);
             Cell r3C = row3.createCell(2); r3C.setCellValue(""); r3C.setCellStyle(exampleStyle);
             Cell r3D = row3.createCell(3); r3D.setCellValue("BY_QUANTITY"); r3D.setCellStyle(exampleStyle);
             Cell r3E = row3.createCell(4); r3E.setCellValue(50); r3E.setCellStyle(exampleStyle);
@@ -1060,7 +1093,6 @@ public class EquipmentServiceImpl implements EquipmentService {
             Cell r3J = row3.createCell(9);  r3J.setCellValue(""); r3J.setCellStyle(exampleStyle);
             Cell r3K = row3.createCell(10); r3K.setCellValue("Mua l\u01b0u kho"); r3K.setCellStyle(exampleStyle);
             Cell r3L = row3.createCell(11); r3L.setCellValue(""); r3L.setCellStyle(exampleStyle);
-            Cell r3M = row3.createCell(12); r3M.setCellValue(""); r3M.setCellStyle(exampleStyle);
 
             // ══════════════════════════════════════════════════
             // ── Blank rows 4→201: áp style + formula sẵn ──
@@ -1118,12 +1150,163 @@ public class EquipmentServiceImpl implements EquipmentService {
             sheet.createFreezePane(0, 2);
 
             workbook.write(out);
-            log.info("Generated import template Excel (13 c\u1ed9t A\u2192M)");
+            log.info("Generated import template Excel (12 c\u1ed9t A\u2192L)");
             return out.toByteArray();
 
         } catch (IOException e) {
             log.error("Failed to generate import template", e);
             throw new RuntimeException("Kh\u00f4ng th\u1ec3 t\u1ea1o file Excel m\u1eabu: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    @Transactional
+    public BulkImportResponse importBulk(MultipartFile file, boolean preview) {
+        List<ParsedEquipmentImportRow> parsedRows = excelEquipmentImportParser.parse(file);
+        List<BulkImportRowResult> results = new ArrayList<>();
+        Map<EquipmentMatchKey, Equipment> createdEquipment = new HashMap<>();
+        Map<EquipmentMatchKey, ManagementType> previewEquipment = new HashMap<>();
+
+        for (ParsedEquipmentImportRow row : parsedRows) {
+            results.add(processBulkImportRow(row, preview, createdEquipment, previewEquipment));
+        }
+
+        int failedRows = (int) results.stream()
+                .filter(result -> result.getStatus() == BulkImportRowStatus.FAILED)
+                .count();
+        return BulkImportResponse.builder()
+                .preview(preview)
+                .totalRows(results.size())
+                .successRows(results.size() - failedRows)
+                .failedRows(failedRows)
+                .rows(results)
+                .build();
+    }
+
+    private BulkImportRowResult processBulkImportRow(
+            ParsedEquipmentImportRow row,
+            boolean preview,
+            Map<EquipmentMatchKey, Equipment> createdEquipment,
+            Map<EquipmentMatchKey, ManagementType> previewEquipment) {
+        if (row.getValidationError() != null) {
+            return bulkResult(row, BulkImportRowStatus.FAILED, row.getValidationError());
+        }
+
+        EquipmentCategory category = categoryRepository.findByNameIgnoreCase(row.getCategoryName().trim())
+                .orElse(null);
+        if (category == null) {
+            return bulkResult(row, BulkImportRowStatus.FAILED,
+                    "Category does not exist: " + row.getCategoryName());
+        }
+
+        EquipmentBrand brand = resolveImportBrand(row.getBrandName());
+        EquipmentMatchKey key = EquipmentMatchKey.of(row.getEquipmentName(), category.getId(),
+                brand == null ? null : brand.getId());
+
+        if (previewEquipment.containsKey(key)) {
+            if (previewEquipment.get(key) != row.getManagementType()) {
+                return bulkResult(row, BulkImportRowStatus.FAILED,
+                        "Equipment in this file has a different management type");
+            }
+            return bulkResult(row, BulkImportRowStatus.REUSED,
+                    "Would reuse equipment created earlier in this file");
+        }
+
+        Equipment cached = createdEquipment.get(key);
+        if (cached != null) {
+            if (cached.getManagementType() != row.getManagementType()) {
+                return bulkResult(row, BulkImportRowStatus.FAILED,
+                        "Equipment in this file has a different management type");
+            }
+            importStock(cached.getId(), toImportStockRequest(row));
+            return bulkResult(row, BulkImportRowStatus.REUSED,
+                    "Reused equipment created earlier in this file");
+        }
+
+        Optional<Equipment> existing = findMatchingEquipment(row.getEquipmentName(), category.getId(),
+                brand == null ? null : brand.getId());
+        if (existing.isPresent()) {
+            Equipment equipment = existing.get();
+            if (equipment.getManagementType() != row.getManagementType()) {
+                return bulkResult(row, BulkImportRowStatus.FAILED,
+                        "Existing equipment has a different management type");
+            }
+            if (!preview) {
+                importStock(equipment.getId(), toImportStockRequest(row));
+            }
+            return bulkResult(row, BulkImportRowStatus.REUSED, "Imported into existing equipment");
+        }
+
+        if (preview) {
+            previewEquipment.put(key, row.getManagementType());
+            return bulkResult(row, BulkImportRowStatus.WOULD_CREATE,
+                    "Will create equipment using the category image fallback");
+        }
+
+        Equipment equipment = Equipment.builder()
+                .name(normalizeEquipmentName(row.getEquipmentName()))
+                .description(normalizeNullable(row.getDescription()))
+                .imageUrl(null)
+                .category(category)
+                .brand(brand)
+                .managementType(row.getManagementType())
+                .totalQuantity(0)
+                .availableQuantity(0)
+                .build();
+        equipmentRepository.save(equipment);
+        createdEquipment.put(key, equipment);
+        importStock(equipment.getId(), toImportStockRequest(row));
+        return bulkResult(row, BulkImportRowStatus.CREATED,
+                "Created equipment using the category image fallback");
+    }
+
+    private EquipmentBrand resolveImportBrand(String brandName) {
+        if (brandName == null || brandName.isBlank()) return null;
+        return brandRepository.findByNameIgnoreCase(brandName.trim()).orElse(null);
+    }
+
+    private Optional<Equipment> findMatchingEquipment(String name, UUID categoryId, UUID brandId) {
+        String normalizedName = normalizeEquipmentName(name);
+        return brandId == null
+                ? equipmentRepository.findFirstByNameIgnoreCaseAndCategoryIdAndBrandIsNullAndDeletedAtIsNull(
+                        normalizedName, categoryId)
+                : equipmentRepository.findFirstByNameIgnoreCaseAndCategoryIdAndBrandIdAndDeletedAtIsNull(
+                        normalizedName, categoryId, brandId);
+    }
+
+    private ImportStockRequest toImportStockRequest(ParsedEquipmentImportRow row) {
+        ImportStockRequest request = new ImportStockRequest();
+        request.setQuantity(row.getQuantity());
+        request.setWarrantyStartedAt(row.getWarrantyStartedAt());
+        request.setWarrantyExpiresAt(row.getWarrantyExpiresAt());
+        request.setContractNumber(row.getContractNumber());
+        request.setSupplier(row.getSupplier());
+        request.setNote(row.getNote());
+        return request;
+    }
+
+    private BulkImportRowResult bulkResult(
+            ParsedEquipmentImportRow row, BulkImportRowStatus status, String message) {
+        return BulkImportRowResult.builder()
+                .rowNumber(row.getRowNumber())
+                .equipmentName(row.getEquipmentName())
+                .categoryName(row.getCategoryName())
+                .brandName(row.getBrandName())
+                .managementType(row.getManagementType())
+                .quantity(row.getQuantity())
+                .status(status)
+                .message(message)
+                .build();
+    }
+
+    private String normalizeEquipmentName(String value) {
+        return value.trim().replaceAll("\\s+", " ");
+    }
+
+    private record EquipmentMatchKey(String name, UUID categoryId, UUID brandId) {
+        private static EquipmentMatchKey of(String name, UUID categoryId, UUID brandId) {
+            String normalizedName = name.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+            return new EquipmentMatchKey(normalizedName, categoryId, brandId);
         }
     }
 

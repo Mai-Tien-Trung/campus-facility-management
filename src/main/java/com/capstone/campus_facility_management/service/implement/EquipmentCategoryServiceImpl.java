@@ -57,6 +57,7 @@ public class EquipmentCategoryServiceImpl implements EquipmentCategoryService {
         EquipmentCategory category = EquipmentCategory.builder()
                 .name(name)
                 .description(request.getDescription())
+                .imageUrl(normalizeNullable(request.getImageUrl()))
                 .build();
 
         categoryRepository.save(category);
@@ -82,6 +83,9 @@ public class EquipmentCategoryServiceImpl implements EquipmentCategoryService {
         }
         if (request.getDescription() != null) {
             category.setDescription(request.getDescription());
+        }
+        if (request.getImageUrl() != null) {
+            category.setImageUrl(normalizeNullable(request.getImageUrl()));
         }
 
         categoryRepository.save(category);
@@ -120,8 +124,13 @@ public class EquipmentCategoryServiceImpl implements EquipmentCategoryService {
                 .id(category.getId())
                 .name(category.getName())
                 .description(category.getDescription())
+                .imageUrl(category.getImageUrl())
                 .createdAt(category.getCreatedAt())
                 .updatedAt(category.getUpdatedAt())
                 .build();
+    }
+
+    private String normalizeNullable(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 }

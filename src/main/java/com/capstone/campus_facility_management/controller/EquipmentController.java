@@ -14,6 +14,7 @@ import com.capstone.campus_facility_management.dto.response.EquipmentResponse;
 import com.capstone.campus_facility_management.dto.response.EquipmentSkuResponse;
 import com.capstone.campus_facility_management.dto.response.ImportStockResponse;
 import com.capstone.campus_facility_management.dto.response.InventoryStatsResponse;
+import com.capstone.campus_facility_management.dto.response.BulkImportResponse;
 import com.capstone.campus_facility_management.service.EquipmentService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -180,6 +181,13 @@ public class EquipmentController {
             @RequestParam("file") MultipartFile file) {
         EquipmentResponse response = equipmentService.uploadEquipmentImage(id, file);
         return ResponseEntity.ok(ApiResponse.ok(response, "Equipment image uploaded successfully."));
+    }
+
+    @DeleteMapping("/{id}/image")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<EquipmentResponse>> deleteEquipmentImage(@PathVariable UUID id) {
+        EquipmentResponse response = equipmentService.deleteEquipmentImage(id);
+        return ResponseEntity.ok(ApiResponse.ok(response, "Equipment image removed successfully."));
     }
 
     // ── API #17: GET /api/v1/equipments/stats ─────────────────
@@ -388,5 +396,15 @@ public class EquipmentController {
                 .contentType(org.springframework.http.MediaType.parseMediaType(
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
                 .body(xlsx);
+    }
+
+    @PostMapping(value = "/import-bulk", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<BulkImportResponse>> importBulk(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "preview", defaultValue = "false") boolean preview) {
+        BulkImportResponse response = equipmentService.importBulk(file, preview);
+        String message = preview ? "Bulk import preview generated." : "Bulk import completed.";
+        return ResponseEntity.ok(ApiResponse.ok(response, message));
     }
 }

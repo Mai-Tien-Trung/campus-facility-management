@@ -7,6 +7,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.UUID;
+import java.util.Optional;
 
 @Repository
 public interface EquipmentCategoryRepository extends JpaRepository<EquipmentCategory, UUID> {
@@ -16,6 +17,8 @@ public interface EquipmentCategoryRepository extends JpaRepository<EquipmentCate
 
     /** Kiểm tra tên tồn tại nhưng thuộc ID khác (dùng khi sửa — tránh conflict với chính nó) */
     boolean existsByNameAndIdNot(String name, UUID id);
+
+    Optional<EquipmentCategory> findByNameIgnoreCase(String name);
 
     /**
      * Guard delete: kiểm tra còn equipment đang dùng category này không.

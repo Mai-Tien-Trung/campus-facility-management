@@ -10,6 +10,7 @@ import com.capstone.campus_facility_management.dto.response.EquipmentResponse;
 import com.capstone.campus_facility_management.dto.response.EquipmentSkuResponse;
 import com.capstone.campus_facility_management.dto.response.ImportStockResponse;
 import com.capstone.campus_facility_management.dto.response.InventoryStatsResponse;
+import com.capstone.campus_facility_management.dto.response.BulkImportResponse;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import org.springframework.data.domain.Page;
@@ -83,6 +84,9 @@ public interface EquipmentService {
      * @return EquipmentResponse với imageUrl mới
      */
     EquipmentResponse uploadEquipmentImage(UUID id, MultipartFile file);
+
+    /** Xóa ảnh riêng để thiết bị quay lại dùng ảnh mặc định của category. */
+    EquipmentResponse deleteEquipmentImage(UUID id);
 
     /**
      * API #17 — Thống kê tổng quan kho.
@@ -174,4 +178,7 @@ public interface EquipmentService {
      * Trả về file .xlsx với header đúng chuẩn và 2 dòng ví dụ để Admin biết cách điền.
      */
     byte[] downloadImportTemplate();
+
+    /** Preview hoặc thực hiện import kho hàng loạt từ file Excel .xlsx. */
+    BulkImportResponse importBulk(MultipartFile file, boolean preview);
 }

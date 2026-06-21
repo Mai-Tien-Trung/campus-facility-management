@@ -10,4 +10,6 @@ public class UpdateCategoryRequest {
     private String name;          // null = giữ nguyên tên cũ
 
     private String description;   // null = giữ nguyên mô tả cũ
+
+    private String imageUrl;      // null = giữ nguyên ảnh cũ
 }

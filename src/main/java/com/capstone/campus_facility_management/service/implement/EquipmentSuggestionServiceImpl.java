@@ -103,7 +103,7 @@ public class EquipmentSuggestionServiceImpl implements EquipmentSuggestionServic
                 .equipmentId(equipment.getId())
                 .equipmentName(equipment.getName())
                 .description(equipment.getDescription())
-                .imageUrl(equipment.getImageUrl())
+                .imageUrl(resolveDisplayImageUrl(equipment))
                 .categoryName(equipment.getCategory() != null ? equipment.getCategory().getName() : "N/A")
                 .brandName(equipment.getBrand() != null ? equipment.getBrand().getName() : "N/A")
                 .suggestedQuantity(1)
@@ -111,6 +111,18 @@ public class EquipmentSuggestionServiceImpl implements EquipmentSuggestionServic
                 .priority(frequency.getVenueGlobalCount().intValue())
                 .reason(reason)
                 .build();
+    }
+
+    private String resolveDisplayImageUrl(Equipment equipment) {
+        if (equipment.getImageUrl() != null && !equipment.getImageUrl().isBlank()) {
+            return equipment.getImageUrl().trim();
+        }
+        if (equipment.getCategory() == null
+                || equipment.getCategory().getImageUrl() == null
+                || equipment.getCategory().getImageUrl().isBlank()) {
+            return null;
+        }
+        return equipment.getCategory().getImageUrl().trim();
     }
 
     private String buildReason(EquipmentFrequency frequency, Venue venue) {
