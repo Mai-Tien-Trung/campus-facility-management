@@ -56,6 +56,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayOutputStream;
@@ -267,16 +269,10 @@ public class EquipmentServiceImpl implements EquipmentService {
     @Transactional
     public EquipmentResponse uploadEquipmentImage(UUID id, MultipartFile file) {
         Equipment equipment = findOrThrow(id);
-
-        // Xoá ảnh cũ khỏi Cloudinary nếu có
         String oldUrl = equipment.getImageUrl();
-        if (oldUrl != null && !oldUrl.isBlank()) {
-            String oldPublicId = cloudinaryService.extractPublicId(oldUrl);
-            cloudinaryService.deleteFile(oldPublicId);
-        }
-
-        // Upload ảnh mới vào folder "equipments"
         String newUrl = cloudinaryService.uploadFile(file, "equipments");
+
+        registerImageReplacementCleanup(oldUrl, newUrl);
         equipment.setImageUrl(newUrl);
         equipmentRepository.save(equipment);
 
@@ -289,12 +285,41 @@ public class EquipmentServiceImpl implements EquipmentService {
     public EquipmentResponse deleteEquipmentImage(UUID id) {
         Equipment equipment = findOrThrow(id);
         String oldUrl = equipment.getImageUrl();
-        if (oldUrl != null && !oldUrl.isBlank()) {
-            cloudinaryService.deleteFile(cloudinaryService.extractPublicId(oldUrl));
-        }
         equipment.setImageUrl(null);
         equipmentRepository.save(equipment);
+        deleteImageAfterCommit(oldUrl);
         return toResponse(equipment);
+    }
+
+    private void registerImageReplacementCleanup(String oldUrl, String newUrl) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                deleteCloudinaryImage(oldUrl);
+            }
+
+            @Override
+            public void afterCompletion(int status) {
+                if (status != TransactionSynchronization.STATUS_COMMITTED) {
+                    deleteCloudinaryImage(newUrl);
+                }
+            }
+        });
+    }
+
+    private void deleteImageAfterCommit(String imageUrl) {
+        if (imageUrl == null || imageUrl.isBlank()) return;
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                deleteCloudinaryImage(imageUrl);
+            }
+        });
+    }
+
+    private void deleteCloudinaryImage(String imageUrl) {
+        if (imageUrl == null || imageUrl.isBlank()) return;
+        cloudinaryService.deleteFile(cloudinaryService.extractPublicId(imageUrl));
     }
 
     // ─────────────────────────────────────────────────────────
