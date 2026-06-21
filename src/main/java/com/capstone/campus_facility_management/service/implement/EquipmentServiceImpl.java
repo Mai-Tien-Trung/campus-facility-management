@@ -909,9 +909,11 @@ public class EquipmentServiceImpl implements EquipmentService {
             exampleStyle.setBorderLeft(BorderStyle.THIN);
             exampleStyle.setBorderRight(BorderStyle.THIN);
 
+            String excelDateFormat = "dd/mm/yyyy";
+
             // ── Style: Cột F — Ngày bắt đầu BH (date picker, turquoise) ──
             CellStyle dateStyle = workbook.createCellStyle();
-            dateStyle.setDataFormat(creationHelper.createDataFormat().getFormat("mm/dd/yyyy"));
+            dateStyle.setDataFormat(creationHelper.createDataFormat().getFormat(excelDateFormat));
             dateStyle.setBorderBottom(BorderStyle.THIN);
             dateStyle.setBorderTop(BorderStyle.THIN);
             dateStyle.setBorderLeft(BorderStyle.THIN);
@@ -922,7 +924,7 @@ public class EquipmentServiceImpl implements EquipmentService {
 
             // ── Style: Cột H — Ngày hết BH (công thức EDATE, nền xanh lá nhạt) ──
             CellStyle formulaDateStyle = workbook.createCellStyle();
-            formulaDateStyle.setDataFormat(creationHelper.createDataFormat().getFormat("mm/dd/yyyy"));
+            formulaDateStyle.setDataFormat(creationHelper.createDataFormat().getFormat(excelDateFormat));
             formulaDateStyle.setBorderBottom(BorderStyle.THIN);
             formulaDateStyle.setBorderTop(BorderStyle.THIN);
             formulaDateStyle.setBorderLeft(BorderStyle.THIN);
@@ -984,9 +986,9 @@ public class EquipmentServiceImpl implements EquipmentService {
                 "Không bắt buộc — không tìm thấy → bỏ qua",      // C
                 "BY_SERIAL hoặc BY_QUANTITY",                     // D
                 "Số nguyên dương (VD: 3)",                        // E
-                "Nh\u1eadp MM/DD/YYYY (VD: 01/15/2026) — \u0111\u1ec3 tr\u1ed1ng = ng\u00e0y t\u1ea3i file", // F
+                "Nh\u1eadp DD/MM/YYYY (VD: 15/01/2026) — \u0111\u1ec3 tr\u1ed1ng = ng\u00e0y t\u1ea3i file", // F
                 "Chọn từ danh sách — để trống nếu không BH",     // G
-                "Tự tính từ F+G, hiển MM/DD/YYYY (có thể gõ đè)",     // H
+                "Tự tính từ F+G, hiển DD/MM/YYYY (có thể gõ đè)",     // H
                 "Mã hợp đồng mua bán (tuỳ chọn)",                 // I
                 "Có thể để trống",                                 // J
                 "Ghi chú cho lô hàng",                            // K
@@ -1095,7 +1097,7 @@ public class EquipmentServiceImpl implements EquipmentService {
             CellRangeAddressList dateColRange = new CellRangeAddressList(2, 201, 5, 5);
             DataValidationConstraint dateConstraint = validationHelper.createDateConstraint(
                     DataValidationConstraint.OperatorType.BETWEEN,
-                    "DATE(1900,1,1)", "DATE(2100,12,31)", "dd/mm/yyyy"
+                    "DATE(1900,1,1)", "DATE(2100,12,31)", excelDateFormat
             );
             DataValidation dateValidation = validationHelper.createValidation(dateConstraint, dateColRange);
             dateValidation.setShowErrorBox(false); // không chặn nếu để trống
@@ -1144,20 +1146,22 @@ public class EquipmentServiceImpl implements EquipmentService {
      * @param excelRow số hàng Excel (1-based) — VD: row 3 → tham chiếu G3, F3
      */
     private String buildEdateFormula(int excelRow) {
-        // IFERROR bọc toàn bộ: nếu F chứa text thay vì date serial → EDATE lỗi → trả ""
-        // Root cause: user gõ tay ngày trên máy EN-US locale → Excel lưu text → EDATE(text, n) = #VALUE!
-        // Fix chính: date validation cột F buộc Excel mở date picker → lưu serial number thực
-        // IFERROR là safety net phụ.
+        // Nếu F là date serial thì dùng trực tiếp; nếu user gõ text dd/mm/yyyy thì parse theo ngày/tháng/năm.
+        String warrantyStartDate = String.format(
+                "IF(ISNUMBER(F%1$d),F%1$d,DATE(VALUE(RIGHT(F%1$d,4)),VALUE(MID(F%1$d,FIND(\"/\",F%1$d)+1,FIND(\"/\",F%1$d,FIND(\"/\",F%1$d)+1)-FIND(\"/\",F%1$d)-1)),VALUE(LEFT(F%1$d,FIND(\"/\",F%1$d)-1))))",
+                excelRow
+        );
         return String.format(
             "IFERROR(IF(OR(ISBLANK(G%1$d),ISBLANK(F%1$d)),\"\"," +
-            "IF(G%1$d=\"1 th\u00e1ng\",EDATE(F%1$d,1)," +
-            "IF(G%1$d=\"3 th\u00e1ng\",EDATE(F%1$d,3)," +
-            "IF(G%1$d=\"6 th\u00e1ng\",EDATE(F%1$d,6)," +
-            "IF(G%1$d=\"12 th\u00e1ng\",EDATE(F%1$d,12)," +
-            "IF(G%1$d=\"1 n\u0103m\",EDATE(F%1$d,12)," +
-            "IF(G%1$d=\"2 n\u0103m\",EDATE(F%1$d,24)," +
-            "IF(G%1$d=\"3 n\u0103m\",EDATE(F%1$d,36),\"\")))))))),\"\")",
-            excelRow
+            "IF(G%1$d=\"1 th\u00e1ng\",EDATE(%2$s,1)," +
+            "IF(G%1$d=\"3 th\u00e1ng\",EDATE(%2$s,3)," +
+            "IF(G%1$d=\"6 th\u00e1ng\",EDATE(%2$s,6)," +
+            "IF(G%1$d=\"12 th\u00e1ng\",EDATE(%2$s,12)," +
+            "IF(G%1$d=\"1 n\u0103m\",EDATE(%2$s,12)," +
+            "IF(G%1$d=\"2 n\u0103m\",EDATE(%2$s,24)," +
+            "IF(G%1$d=\"3 n\u0103m\",EDATE(%2$s,36),\"\")))))))),\"\")",
+            excelRow,
+            warrantyStartDate
         );
     }
 }
