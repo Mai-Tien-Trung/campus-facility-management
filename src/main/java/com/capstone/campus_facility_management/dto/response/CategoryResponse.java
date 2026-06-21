@@ -12,6 +12,7 @@ public class CategoryResponse {
     private UUID id;
     private String name;
     private String description;
+    private String imageUrl;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 }

@@ -36,6 +36,12 @@ public interface EquipmentRepository extends JpaRepository<Equipment, UUID>,
      */
     boolean existsByBrandIdAndDeletedAtIsNull(UUID brandId);
 
+    Optional<Equipment> findFirstByNameIgnoreCaseAndCategoryIdAndBrandIdAndDeletedAtIsNull(
+            String name, UUID categoryId, UUID brandId);
+
+    Optional<Equipment> findFirstByNameIgnoreCaseAndCategoryIdAndBrandIsNullAndDeletedAtIsNull(
+            String name, UUID categoryId);
+
     // ── Audit Session — scope queries ────────────────────────────────────────
 
     /** Toàn bộ equipment chưa soft-delete (scope = ALL) */
