@@ -16,12 +16,14 @@ import com.capstone.campus_facility_management.dto.response.ImportStockResponse;
 import com.capstone.campus_facility_management.dto.response.InventoryStatsResponse;
 import com.capstone.campus_facility_management.dto.response.BulkImportResponse;
 import com.capstone.campus_facility_management.service.EquipmentService;
+import com.capstone.campus_facility_management.utils.WarrantyMonthRange;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -29,6 +31,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.OffsetDateTime;
+import java.time.YearMonth;
 import java.util.List;
 import java.util.UUID;
 
@@ -222,6 +225,8 @@ public class EquipmentController {
     /**
      * Danh sách SKU của 1 thiết bị.
      * - status (optional): lọc theo trạng thái SKU; null = trả tất cả
+     * - batchId (optional): lọc SKU thuộc một lô nhập
+     * - warrantyFrom/warrantyTo (optional): khoảng tháng hết hạn bảo hành, MM/yyyy
      * - BY_QUANTITY: trả [] (không throw lỗi)
      */
     @GetMapping("/{id}/items")
@@ -230,9 +235,11 @@ public class EquipmentController {
             @PathVariable UUID id,
             @RequestParam(required = false) SkuStatus status,
             @RequestParam(required = false) UUID batchId,
-            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME) java.time.OffsetDateTime warrantyFrom,
-            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME) java.time.OffsetDateTime warrantyTo) {
-        List<EquipmentSkuResponse> skus = equipmentService.getSkusByEquipment(id, status, batchId, warrantyFrom, warrantyTo);
+            @RequestParam(required = false) @DateTimeFormat(pattern = "MM/yyyy") YearMonth warrantyFrom,
+            @RequestParam(required = false) @DateTimeFormat(pattern = "MM/yyyy") YearMonth warrantyTo) {
+        WarrantyMonthRange range = WarrantyMonthRange.of(warrantyFrom, warrantyTo);
+        List<EquipmentSkuResponse> skus = equipmentService.getSkusByEquipment(
+                id, status, batchId, range.from(), range.to());
         return ResponseEntity.ok(ApiResponse.ok(skus, "SKUs retrieved successfully."));
     }
 
@@ -241,8 +248,8 @@ public class EquipmentController {
      * Lấy danh sách lô nhập kho của 1 thiết bị, hỗ trợ filter.
      * Query params (tất cả optional):
      *   - batchId      : UUID   — lấy đúng 1 lô cụ thể
-     *   - warrantyFrom : ISO DateTime — bảo hành hết hạn từ ngày này
-     *   - warrantyTo   : ISO DateTime — bảo hành hết hạn đến ngày này
+     *   - warrantyFrom : MM/yyyy — bảo hành hết hạn từ tháng này
+     *   - warrantyTo   : MM/yyyy — bảo hành hết hạn đến hết tháng này
      * Dùng chung cho cả BY_SERIAL và BY_QUANTITY.
      */
     @GetMapping("/{id}/batches")
@@ -250,13 +257,11 @@ public class EquipmentController {
     public ResponseEntity<ApiResponse<List<ImportBatchResponse>>> getImportBatches(
             @PathVariable UUID id,
             @RequestParam(required = false) UUID batchId,
-            @RequestParam(required = false)
-            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME)
-            java.time.OffsetDateTime warrantyFrom,
-            @RequestParam(required = false)
-            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME)
-            java.time.OffsetDateTime warrantyTo) {
-        List<ImportBatchResponse> batches = equipmentService.getImportBatches(id, batchId, warrantyFrom, warrantyTo);
+            @RequestParam(required = false) @DateTimeFormat(pattern = "MM/yyyy") YearMonth warrantyFrom,
+            @RequestParam(required = false) @DateTimeFormat(pattern = "MM/yyyy") YearMonth warrantyTo) {
+        WarrantyMonthRange range = WarrantyMonthRange.of(warrantyFrom, warrantyTo);
+        List<ImportBatchResponse> batches = equipmentService.getImportBatches(
+                id, batchId, range.from(), range.to());
         return ResponseEntity.ok(ApiResponse.ok(batches, "Import batches retrieved successfully."));
     }
 
