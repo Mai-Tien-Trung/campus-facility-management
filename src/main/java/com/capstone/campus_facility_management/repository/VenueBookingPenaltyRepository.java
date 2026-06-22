@@ -45,4 +45,11 @@ public interface VenueBookingPenaltyRepository extends JpaRepository<VenueBookin
               AND p.isRestored = false
             """)
     Integer sumActivePenaltyTokens(@Param("userId") UUID userId);
+
+    /**
+     * Find all penalties (active + restored) ordered by most recent first.
+     * Used for admin overview.
+     */
+    @Query("SELECT p FROM VenueBookingPenalty p ORDER BY p.createdAt DESC")
+    List<VenueBookingPenalty> findAllOrderByCreatedAtDesc();
 }

@@ -1,7 +1,9 @@
 package com.capstone.campus_facility_management.repository;
 
 import com.capstone.campus_facility_management.entity.ImportBatch;
+import com.capstone.campus_facility_management.repository.projection.WarrantySummaryProjection;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -12,7 +14,25 @@ import java.util.List;
 import java.util.UUID;
 
 @Repository
-public interface ImportBatchRepository extends JpaRepository<ImportBatch, UUID> {
+public interface ImportBatchRepository extends JpaRepository<ImportBatch, UUID>,
+        JpaSpecificationExecutor<ImportBatch> {
+
+    @Query(value = """
+            SELECT
+              COALESCE(SUM(CASE WHEN ib.warranty_expires_at > :warningThreshold THEN ib.quantity ELSE 0 END), 0)::bigint AS "active",
+              COALESCE(SUM(CASE WHEN ib.warranty_expires_at >= :now
+                                AND ib.warranty_expires_at <= :warningThreshold THEN ib.quantity ELSE 0 END), 0)::bigint AS "expiringSoon",
+              COALESCE(SUM(CASE WHEN ib.warranty_expires_at < :now THEN ib.quantity ELSE 0 END), 0)::bigint AS "expired",
+              COALESCE(SUM(CASE WHEN ib.warranty_expires_at IS NULL THEN ib.quantity ELSE 0 END), 0)::bigint AS "unconfigured"
+            FROM import_batches ib
+            JOIN equipment e ON e.id = ib.equipment_id
+            WHERE e.deleted_at IS NULL
+              AND e.management_type = 'BY_QUANTITY'
+            """, nativeQuery = true)
+    WarrantySummaryProjection summarizeWarrantyStatuses(
+            @Param("now") OffsetDateTime now,
+            @Param("warningThreshold") OffsetDateTime warningThreshold
+    );
 
     List<ImportBatch> findByEquipmentIdOrderByCreatedAtDesc(UUID equipmentId);
 

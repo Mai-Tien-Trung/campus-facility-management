@@ -2,10 +2,12 @@ package com.capstone.campus_facility_management.repository;
 
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import com.capstone.campus_facility_management.entity.EquipmentSku;
+import com.capstone.campus_facility_management.repository.projection.WarrantySummaryProjection;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.QueryHint;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.jpa.repository.QueryHints;
@@ -17,7 +19,25 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID> {
+public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID>,
+        JpaSpecificationExecutor<EquipmentSku> {
+
+    @Query(value = """
+            SELECT
+              COALESCE(SUM(CASE WHEN s.warranty_expires_at > :warningThreshold THEN 1 ELSE 0 END), 0)::bigint AS "active",
+              COALESCE(SUM(CASE WHEN s.warranty_expires_at >= :now
+                                AND s.warranty_expires_at <= :warningThreshold THEN 1 ELSE 0 END), 0)::bigint AS "expiringSoon",
+              COALESCE(SUM(CASE WHEN s.warranty_expires_at < :now THEN 1 ELSE 0 END), 0)::bigint AS "expired",
+              COALESCE(SUM(CASE WHEN s.warranty_expires_at IS NULL THEN 1 ELSE 0 END), 0)::bigint AS "unconfigured"
+            FROM equipment_skus s
+            JOIN equipment e ON e.id = s.equipment_id
+            WHERE e.deleted_at IS NULL
+              AND e.management_type = 'BY_SERIAL'
+            """, nativeQuery = true)
+    WarrantySummaryProjection summarizeWarrantyStatuses(
+            @Param("now") java.time.OffsetDateTime now,
+            @Param("warningThreshold") java.time.OffsetDateTime warningThreshold
+    );
 
     /**
      * Lấy danh sách SKU của 1 thiết bị, có filter theo status.

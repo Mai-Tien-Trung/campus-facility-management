@@ -10,6 +10,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -72,6 +73,18 @@ public class GlobalExceptionHandler {
         log.warn("Invalid request body: {}", ex.getMessage());
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ApiResponse.fail("Invalid request body. Check JSON format and Content-Type header."));
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiResponse<?>> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
+        String message = switch (ex.getName()) {
+            case "warrantyFrom", "warrantyTo" ->
+                    ex.getName() + " must use MM/yyyy format, for example 06/2026.";
+            default -> "Invalid value for query parameter '" + ex.getName() + "'.";
+        };
+        log.warn("[400 BAD REQUEST] {}", message);
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ApiResponse.fail(message));
     }
 
     @ExceptionHandler(Exception.class)
