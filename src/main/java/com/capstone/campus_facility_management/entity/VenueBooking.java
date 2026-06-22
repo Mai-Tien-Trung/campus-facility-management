@@ -3,6 +3,7 @@ package com.capstone.campus_facility_management.entity;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.ColumnDefault;
+import org.hibernate.annotations.CreationTimestamp;
 import java.time.Instant;
 
 import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
@@ -43,8 +44,9 @@ public class VenueBooking {
     @Column(name = "status", length = 50)
     private VenueBookingStatus status;
 
+    @CreationTimestamp
     @ColumnDefault("CURRENT_TIMESTAMP")
-    @Column(name = "created_at")
+    @Column(name = "created_at", updatable = false)
     private Instant createdAt;
 
     @Enumerated(EnumType.STRING)

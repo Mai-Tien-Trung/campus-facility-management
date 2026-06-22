@@ -1,5 +1,6 @@
 package com.capstone.campus_facility_management.service.impl;
 
+import com.capstone.campus_facility_management.dto.response.penalty.PenaltyResponse;
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.entity.VenueBooking;
 import com.capstone.campus_facility_management.entity.VenueBookingPenalty;
@@ -71,22 +72,70 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
 
         int restoredCount = 0;
         for (VenueBookingPenalty penalty : expiredPenalties) {
-            User user = penalty.getUser();
-            user.setCredibilityTokens(user.getCredibilityTokens() + penalty.getTokensDeducted());
-
-            penalty.setIsRestored(true);
-            penalty.setRestoredAt(Instant.now());
-
-            userRepository.save(user);
-            penaltyRepository.save(penalty);
-
-            log.info("Restored penalty for user {}: {} tokens returned, penalty ID: {}",
-                    user.getId(), penalty.getTokensDeducted(), penalty.getId());
-
+            restoreInternal(penalty);
             restoredCount++;
         }
 
         log.info("Restored {} expired penalties", restoredCount);
         return restoredCount;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<PenaltyResponse> getActivePenaltiesByUser(UUID userId) {
+        return penaltyRepository.findActivePenaltiesByUserId(userId).stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<PenaltyResponse> getAllPenalties() {
+        return penaltyRepository.findAllOrderByCreatedAtDesc().stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    @Override
+    @Transactional
+    public PenaltyResponse restorePenaltyById(UUID penaltyId) {
+        VenueBookingPenalty penalty = penaltyRepository.findById(penaltyId)
+                .orElseThrow(() -> new IllegalArgumentException("Penalty not found: " + penaltyId));
+
+        if (Boolean.TRUE.equals(penalty.getIsRestored())) {
+            throw new IllegalStateException("Penalty already restored: " + penaltyId);
+        }
+
+        restoreInternal(penalty);
+        log.info("Manually restored penalty {}", penaltyId);
+        return toResponse(penalty);
+    }
+
+    private void restoreInternal(VenueBookingPenalty penalty) {
+        User user = penalty.getUser();
+        user.setCredibilityTokens(user.getCredibilityTokens() + penalty.getTokensDeducted());
+
+        penalty.setIsRestored(true);
+        penalty.setRestoredAt(Instant.now());
+
+        userRepository.save(user);
+        penaltyRepository.save(penalty);
+    }
+
+    private PenaltyResponse toResponse(VenueBookingPenalty p) {
+        User user = p.getUser();
+        VenueBooking booking = p.getVenueBooking();
+        return PenaltyResponse.builder()
+                .id(p.getId())
+                .userId(user != null ? user.getId() : null)
+                .userEmail(user != null ? user.getEmail() : null)
+                .bookingId(booking != null ? booking.getId() : null)
+                .tokensDeducted(p.getTokensDeducted())
+                .reason(p.getReason())
+                .expiresAt(p.getExpiresAt())
+                .isRestored(p.getIsRestored())
+                .restoredAt(p.getRestoredAt())
+                .createdAt(p.getCreatedAt())
+                .build();
     }
 }
