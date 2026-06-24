@@ -1,5 +1,6 @@
 package com.capstone.campus_facility_management.service.implement;
 
+import com.capstone.campus_facility_management.common.enums.VenueStatus;
 import com.capstone.campus_facility_management.dto.request.venue.VenueRequest;
 import com.capstone.campus_facility_management.dto.response.VenueResponse;
 import com.capstone.campus_facility_management.entity.Venue;
@@ -11,6 +12,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -70,6 +73,10 @@ public class VenueServiceImpl implements VenueService {
     public VenueResponse getVenueById(int id) {
         Venue venue = venueRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Venue not found with id: " + id));
+        if (!isCurrentUserAdmin()
+                && (venue.getStatus() == VenueStatus.CLOSE || venue.getStatus() == VenueStatus.ARCHIVED)) {
+            throw new ResourceNotFoundException("Venue not found with id: " + id);
+        }
         return venueMapper.toResponse(venue);
     }
 
@@ -122,11 +129,20 @@ public class VenueServiceImpl implements VenueService {
     // -------------------------------------------------------
     @Override
     public VenueResponse[] getAllVenues() {
-        List<VenueResponse> venues = venueRepository.findAll()
-                .stream()
+        List<Venue> venues;
+
+        if (isCurrentUserAdmin()) {
+            // Admin: return all venues for management
+            venues = venueRepository.findAll();
+        } else {
+            // User: only return ACTIVE + MAINTENANCE
+            venues = venueRepository.findByStatusIn(
+                    List.of(VenueStatus.ACTIVE, VenueStatus.MAINTENANCE));
+        }
+
+        return venues.stream()
                 .map(venueMapper::toResponse)
-                .toList();
-        return venues.toArray(new VenueResponse[0]);
+                .toArray(VenueResponse[]::new);
     }
 
     //Get panorama image link by id
@@ -135,5 +151,15 @@ public class VenueServiceImpl implements VenueService {
         Venue venue = venueRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Venue not found with id: " + id));
         return venue.getPanoramaImageLink();
+    }
+
+    /**
+     * Check if the current user has ADMIN role.
+     */
+    private boolean isCurrentUserAdmin() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null) return false;
+        return auth.getAuthorities().stream()
+                .anyMatch(a -> "ADMIN".equals(a.getAuthority()) || "ROLE_ADMIN".equals(a.getAuthority()));
     }
 }

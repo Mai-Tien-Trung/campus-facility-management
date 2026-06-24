@@ -89,6 +89,9 @@ public class AuthServiceImpl implements AuthService {
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         user.setMustChangePassword(false);
 
+        // Revoke all existing refresh tokens to force use of new token
+        refreshTokenRepository.revokeAllByUserId(user.getId());
+
         // Gán default avatar theo giới tính nếu được gửi lên lúc setup
         if (request.getGender() != null) {
             String avatarUrl = request.getGender() == SelectAvatarRequest.Gender.MALE
@@ -251,6 +254,7 @@ public class AuthServiceImpl implements AuthService {
                 .isActive(user.isActive())
                 .mustChangePassword(user.isMustChangePassword())
                 .createdAt(user.getCreatedAt())
+                .credibilityTokens(user.getCredibilityTokens())
                 .build();
     }
 

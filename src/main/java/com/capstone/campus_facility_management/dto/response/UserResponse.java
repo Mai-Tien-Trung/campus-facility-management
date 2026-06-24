@@ -18,4 +18,5 @@ public class UserResponse {
     private boolean isActive;
     private boolean mustChangePassword;
     private OffsetDateTime createdAt;
+    private Integer credibilityTokens;
 }

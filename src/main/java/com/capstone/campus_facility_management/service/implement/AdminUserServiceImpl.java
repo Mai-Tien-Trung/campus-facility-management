@@ -244,6 +244,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                 .isActive(user.isActive())
                 .mustChangePassword(user.isMustChangePassword())
                 .createdAt(user.getCreatedAt())
+                .credibilityTokens(user.getCredibilityTokens())
                 .build();
     }
 
