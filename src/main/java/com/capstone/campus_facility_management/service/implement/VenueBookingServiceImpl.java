@@ -71,7 +71,8 @@ public class VenueBookingServiceImpl implements VenueBookingService {
                 .user(user)
                 .startTime(request.getStartTime())
                 .endTime(request.getEndTime())
-                .eventName(request.getEventName())  // ← ADD THIS LINE
+                .eventName(request.getEventName())
+                .createdAt(Instant.now())
                 .status(VenueBookingStatus.CONFIRMED)
                 .checkInStatus(VenueCheckInStatus.NOT_CHECKED_IN)
                 .build();
@@ -375,12 +376,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
     @Override
     @Transactional
     public VenueBookingResponse updateBooking(String email, Integer bookingId, VenueBookingUpdateRequest request) {
-        VenueBookingValidator.validateUpdateRequest(request);
-        VenueBookingValidator.validateTimeRange(request.getStartTime(), request.getEndTime());
-        VenueBookingValidator.validateWithinOperatingHours(request.getStartTime(), request.getEndTime());
-        VenueBookingValidator.validateNoOverlap(request.getStartTime(), request.getEndTime(), request.getVenueId(), venueBookingRepository);
-        VenueBookingValidator.validateBufferBetweenBookings(request.getStartTime(), request.getEndTime(), request.getVenueId(), venueBookingRepository);
-
+        // Fetch booking first
         VenueBooking booking = venueBookingRepository.findById(bookingId)
                 .orElseThrow(() -> new ResourceNotFoundException("Venue booking not found with id: " + bookingId));
 
@@ -394,6 +390,22 @@ public class VenueBookingServiceImpl implements VenueBookingService {
             throw new BadRequestException("Only confirmed bookings can be updated");
         }
 
+        // Resolve actual values (use existing if not provided)
+        Instant newStartTime = request.getStartTime() != null ? request.getStartTime() : booking.getStartTime();
+        Instant newEndTime = request.getEndTime() != null ? request.getEndTime() : booking.getEndTime();
+        Integer targetVenueId = request.getVenueId() != null ? request.getVenueId() : booking.getVenue().getId();
+
+        // Validate only if time is being changed
+        boolean hasTimeChange = request.getStartTime() != null || request.getEndTime() != null;
+        if (hasTimeChange) {
+            if (request.getStartTime() == null || request.getEndTime() == null) {
+                throw new BadRequestException("Both startTime and endTime are required when changing time");
+            }
+            VenueBookingValidator.validateTimeRange(newStartTime, newEndTime);
+            VenueBookingValidator.validateWithinOperatingHours(newStartTime, newEndTime);
+        }
+
+        // Validate venue and check for overlaps if time or venue changed
         Venue newVenue;
         if (request.getVenueId() != null && !request.getVenueId().equals(booking.getVenue().getId())) {
             newVenue = venueRepository.findById(request.getVenueId())
@@ -406,9 +418,13 @@ public class VenueBookingServiceImpl implements VenueBookingService {
             newVenue = booking.getVenue();
         }
 
+        // Check overlaps and buffer if time or venue changed
+        if (hasTimeChange || request.getVenueId() != null) {
+            VenueBookingValidator.validateNoOverlap(newStartTime, newEndTime, targetVenueId, venueBookingRepository, bookingId);
+            VenueBookingValidator.validateBufferBetweenBookings(newStartTime, newEndTime, targetVenueId, venueBookingRepository, bookingId);
+        }
 
-        Instant newStartTime = request.getStartTime() != null ? request.getStartTime() : booking.getStartTime();
-        Instant newEndTime = request.getEndTime() != null ? request.getEndTime() : booking.getEndTime();
+        // Apply updates
         booking.setVenue(newVenue);
         booking.setStartTime(newStartTime);
         booking.setEndTime(newEndTime);

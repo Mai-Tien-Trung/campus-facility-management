@@ -94,6 +94,10 @@ public final class VenueBookingValidator {
     }
 
     public static void validateBufferBetweenBookings(Instant startTime, Instant endTime, Integer venueId, VenueBookingRepository repository) {
+        validateBufferBetweenBookings(startTime, endTime, venueId, repository, null);
+    }
+
+    public static void validateBufferBetweenBookings(Instant startTime, Instant endTime, Integer venueId, VenueBookingRepository repository, Integer excludeBookingId) {
 
         Instant startWithBuffer = startTime.minus(BUFFER_TIME_MINUTES, ChronoUnit.MINUTES);
         Instant endWithBuffer = endTime.plus(BUFFER_TIME_MINUTES, ChronoUnit.MINUTES);
@@ -103,6 +107,13 @@ public final class VenueBookingValidator {
                 startWithBuffer,
                 endWithBuffer
         );
+
+        // Exclude the current booking if updating
+        if (excludeBookingId != null) {
+            conflictingBookings = conflictingBookings.stream()
+                    .filter(b -> !b.getId().equals(excludeBookingId))
+                    .toList();
+        }
 
         if (!conflictingBookings.isEmpty()) {
             throw new ConflictException(
@@ -114,11 +125,22 @@ public final class VenueBookingValidator {
 
 
     public static void validateNoOverlap(Instant startTime, Instant endTime, Integer venueId, VenueBookingRepository repository) {
+        validateNoOverlap(startTime, endTime, venueId, repository, null);
+    }
+
+    public static void validateNoOverlap(Instant startTime, Instant endTime, Integer venueId, VenueBookingRepository repository, Integer excludeBookingId) {
         boolean hasConflict = repository.existsOverlappingBooking(
                 venueId,
                 startTime,
                 endTime
         );
+
+        if (hasConflict && excludeBookingId != null) {
+            // Double-check: fetch the overlapping bookings and exclude current one
+            List<VenueBooking> overlapping = repository.findBookingsNearTimeSlot(venueId, startTime, endTime);
+            hasConflict = overlapping.stream()
+                    .anyMatch(b -> !b.getId().equals(excludeBookingId));
+        }
 
         if (hasConflict) {
             throw new ConflictException("Venue is already booked for the selected time");
