@@ -153,7 +153,7 @@ public class WarrantyServiceImpl implements WarrantyService {
                 .viewMode(WarrantyViewMode.BATCH)
                 .equipmentId(equipment.getId())
                 .equipmentName(equipment.getName())
-                .equipmentImageUrl(equipment.getImageUrl())
+                .equipmentImageUrl(resolveDisplayImageUrl(equipment))
                 .categoryId(equipment.getCategory() != null ? equipment.getCategory().getId() : null)
                 .categoryName(equipment.getCategory() != null ? equipment.getCategory().getName() : null)
                 .brandId(equipment.getBrand() != null ? equipment.getBrand().getId() : null)
@@ -182,7 +182,7 @@ public class WarrantyServiceImpl implements WarrantyService {
                 .viewMode(WarrantyViewMode.SKU)
                 .equipmentId(equipment.getId())
                 .equipmentName(equipment.getName())
-                .equipmentImageUrl(equipment.getImageUrl())
+                .equipmentImageUrl(resolveDisplayImageUrl(equipment))
                 .categoryId(equipment.getCategory() != null ? equipment.getCategory().getId() : null)
                 .categoryName(equipment.getCategory() != null ? equipment.getCategory().getName() : null)
                 .brandId(equipment.getBrand() != null ? equipment.getBrand().getId() : null)
@@ -202,6 +202,18 @@ public class WarrantyServiceImpl implements WarrantyService {
                 .supplier(batch != null ? batch.getSupplier() : null)
                 .contractNumber(batch != null ? batch.getContractNumber() : null)
                 .build();
+    }
+
+    private String resolveDisplayImageUrl(Equipment equipment) {
+        if (equipment.getImageUrl() != null && !equipment.getImageUrl().isBlank()) {
+            return equipment.getImageUrl().trim();
+        }
+        if (equipment.getCategory() == null
+                || equipment.getCategory().getImageUrl() == null
+                || equipment.getCategory().getImageUrl().isBlank()) {
+            return null;
+        }
+        return equipment.getCategory().getImageUrl().trim();
     }
 
     private Pageable sanitizePageable(Pageable pageable, WarrantyViewMode viewMode) {
