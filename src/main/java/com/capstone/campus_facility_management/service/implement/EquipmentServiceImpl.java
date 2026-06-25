@@ -466,7 +466,7 @@ public class EquipmentServiceImpl implements EquipmentService {
     // ─────────────────────────────────────────────────────────
     @Override
     public InventoryStatsResponse getStats() {
-        int totalTypes = (int) equipmentRepository.count();
+        int totalTypes = (int) equipmentRepository.countByDeletedAtIsNull();
         long totalInStock = skuRepository.sumTotalQuantity();
         long totalAvailable = skuRepository.sumAvailableQuantity();
 

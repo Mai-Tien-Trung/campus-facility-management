@@ -2,7 +2,11 @@ package com.capstone.campus_facility_management.controller;
 
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.dto.request.AiAnalyzeRequest;
+import com.capstone.campus_facility_management.dto.request.AiInventoryInsightRequest;
+import com.capstone.campus_facility_management.dto.request.AiWarrantyInsightRequest;
 import com.capstone.campus_facility_management.dto.response.AiAnalyzeResponse;
+import com.capstone.campus_facility_management.dto.response.AiInventoryInsightResponse;
+import com.capstone.campus_facility_management.dto.response.AiWarrantyInsightResponse;
 import com.capstone.campus_facility_management.service.AiService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -26,5 +30,21 @@ public class AiController {
                 .build();
                 
         return ResponseEntity.ok(ApiResponse.ok(response, "Analysis generated successfully."));
+    }
+
+    @PostMapping("/warranty-insights")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<AiWarrantyInsightResponse>> generateWarrantyInsights(
+            @RequestBody(required = false) AiWarrantyInsightRequest request) {
+        AiWarrantyInsightResponse response = aiService.generateWarrantyInsights(request);
+        return ResponseEntity.ok(ApiResponse.ok(response, "Warranty insights generated successfully."));
+    }
+
+    @PostMapping("/inventory-insights")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<AiInventoryInsightResponse>> generateInventoryInsights(
+            @RequestBody(required = false) AiInventoryInsightRequest request) {
+        AiInventoryInsightResponse response = aiService.generateInventoryInsights(request);
+        return ResponseEntity.ok(ApiResponse.ok(response, "Inventory insights generated successfully."));
     }
 }

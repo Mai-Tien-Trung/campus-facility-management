@@ -42,6 +42,8 @@ public interface EquipmentRepository extends JpaRepository<Equipment, UUID>,
     Optional<Equipment> findFirstByNameIgnoreCaseAndCategoryIdAndBrandIsNullAndDeletedAtIsNull(
             String name, UUID categoryId);
 
+    long countByDeletedAtIsNull();
+
     // ── Audit Session — scope queries ────────────────────────────────────────
 
     /** Toàn bộ equipment chưa soft-delete (scope = ALL) */
