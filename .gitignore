@@ -57,3 +57,6 @@ implementation-notes.md
 # Claude auto-backup checkpoints (KHÔNG commit — checkpoint nội bộ của Claude)
 .backups/
 FE_ticket/
+.cursor/
+.gitignore
+/docs

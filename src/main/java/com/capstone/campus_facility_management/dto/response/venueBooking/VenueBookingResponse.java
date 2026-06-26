@@ -42,4 +42,16 @@ public class VenueBookingResponse {
     private String venueImageUrl;
     /** Mô tả ngắn về phòng. Có thể null. */
     private String venueDescription;
+
+    // ─── Check-in/Checkout warnings ─────────────────────────────────────────────
+    /** Cờ báo check-in trễ (true nếu check-in sau giờ bắt đầu sự kiện) */
+    private Boolean isLateCheckIn;
+    /** Số phút check-in trễ (0 nếu đúng giờ hoặc check-in sớm) */
+    private Long lateCheckInMinutes;
+    /** Cờ báo checkout sớm (true nếu checkout trước giờ kết thúc dự kiến) */
+    private Boolean isEarlyCheckout;
+    /** Số phút checkout sớm (0 nếu checkout đúng giờ hoặc checkout trễ) */
+    private Long earlyCheckoutMinutes;
+    /** Cảnh báo cho FE hiển thị (nếu có) */
+    private String warningMessage;
 }
