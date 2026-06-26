@@ -4,15 +4,19 @@ import com.capstone.campus_facility_management.dto.response.penalty.PenaltyRespo
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.entity.VenueBooking;
 import com.capstone.campus_facility_management.entity.VenueBookingPenalty;
+import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingPenaltyRepository;
+import com.capstone.campus_facility_management.repository.VenueBookingRepository;
 import com.capstone.campus_facility_management.service.VenueBookingPenaltyService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
@@ -23,6 +27,19 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
 
     private final VenueBookingPenaltyRepository penaltyRepository;
     private final UserRepository userRepository;
+    private final VenueBookingRepository venueBookingRepository;
+
+    /**
+     * Số tokens bị trừ khi NO_SHOW.
+     */
+    @Value("${app.booking.penalty-tokens:10}")
+    private int penaltyTokens;
+
+    /**
+     * Thời gian hiệu lực của penalty (ngày).
+     */
+    @Value("${app.booking.penalty-validity-days:30}")
+    private int penaltyValidityDays;
 
     @Override
     @Transactional
@@ -50,6 +67,25 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
 
         log.info("Applied penalty to user {}: {} tokens deducted, reason: {}, expires: {}",
                 user.getId(), tokensToDeduct, reason, expiresAt);
+    }
+
+    @Override
+    @Transactional
+    public void applyNoShowPenalty(UUID userId, Integer bookingId, long lateMinutes) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
+
+        VenueBooking booking = venueBookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Booking not found with id: " + bookingId));
+
+        String reason = String.format(
+                "NO_SHOW: Không check-in trong vòng %d phút sau giờ bắt đầu sự kiện. Booking ID: %d, Sự kiện: %s",
+                lateMinutes, bookingId, booking.getEventName()
+        );
+
+        Instant expiresAt = Instant.now().plus(penaltyValidityDays, ChronoUnit.DAYS);
+
+        applyPenalty(user, booking, penaltyTokens, reason, expiresAt);
     }
 
     @Override

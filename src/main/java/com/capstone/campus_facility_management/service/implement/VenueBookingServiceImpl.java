@@ -28,6 +28,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 @Service
@@ -44,6 +45,25 @@ public class VenueBookingServiceImpl implements VenueBookingService {
      */
     @Value("${app.booking.cancel-window-hours:1}")
     private int cancelWindowHours;
+
+    /**
+     * Thời gian tối thiểu trước khi sự kiện bắt đầu để được phép check-in (phút).
+     */
+    @Value("${app.booking.check-in-advance-minutes:30}")
+    private int checkInAdvanceMinutes;
+
+    /**
+     * Thời gian cho phép chỉnh sửa booking trước khi bắt đầu (giờ).
+     * Sau thời gian này, booking chỉ có thể check-in.
+     */
+    @Value("${app.booking.edit-window-hours:24}")
+    private int editWindowHours;
+
+    /**
+     * Thời gian trễ check-in tối đa (phút) trước khi bị đánh dấu NO_SHOW.
+     */
+    @Value("${app.booking.late-check-in-threshold-minutes:30}")
+    private int lateCheckInThresholdMinutes;
 
     // ─── BUSINESS RULES ────────────────────────────────────────────────────────
     @Override
@@ -112,14 +132,36 @@ public class VenueBookingServiceImpl implements VenueBookingService {
             throw new BadRequestException("Only confirmed bookings can be checked out");
         }
 
-        // Mark as completed and set check-in status to CHECKED_IN (if not already)
-        booking.setStatus(VenueBookingStatus.COMPLETED);
+        // Check if checkout is early
+        boolean isEarly = VenueBookingValidator.isCheckoutEarly(booking.getEndTime());
+        long earlyMinutes = VenueBookingValidator.getEarlyCheckoutMinutes(booking.getEndTime());
+
+        // Track early checkout info
+        if (isEarly && earlyMinutes > 0) {
+            booking.setIsEarlyCheckout(true);
+            booking.setEarlyCheckoutMinutes((int) earlyMinutes);
+        }
+
+        // Auto check-in if not checked in yet (user forgot to check in before checkout)
         if (booking.getCheckInStatus() == null || booking.getCheckInStatus() == VenueCheckInStatus.NOT_CHECKED_IN) {
             booking.setCheckInStatus(VenueCheckInStatus.CHECKED_IN);
         }
 
+        // Mark as completed
+        booking.setStatus(VenueBookingStatus.COMPLETED);
+
         VenueBooking saved = venueBookingRepository.save(booking);
-        return toResponse(saved);
+        VenueBookingResponse response = toResponse(saved);
+
+        // Add early checkout warning if applicable
+        if (isEarly && earlyMinutes > 0) {
+            response.setIsEarlyCheckout(true);
+            response.setEarlyCheckoutMinutes(earlyMinutes);
+            response.setWarningMessage("Bạn đã checkout sớm " + earlyMinutes + " phút trước giờ kết thúc dự kiến. " +
+                    "Nếu bạn cần sử dụng phòng lâu hơn, vui lòng liên hệ admin.");
+        }
+
+        return response;
     }
 
     @Override
@@ -336,10 +378,33 @@ public class VenueBookingServiceImpl implements VenueBookingService {
             throw new BadRequestException("Booking is already checked in");
         }
 
+        // Validate check-in time (must be within allowed window before start)
+        VenueBookingValidator.validateCheckInTime(booking.getStartTime(), checkInAdvanceMinutes);
+
+        // Check if check-in is late
+        boolean isLate = VenueBookingValidator.isCheckInLate(booking.getStartTime());
+        long lateMinutes = VenueBookingValidator.getCheckInDelayMinutes(booking.getStartTime());
+
+        // Track late check-in info
+        if (isLate && lateMinutes > 0) {
+            booking.setIsLateCheckIn(true);
+            booking.setLateCheckInMinutes((int) lateMinutes);
+        }
+
         booking.setCheckInStatus(VenueCheckInStatus.CHECKED_IN);
         VenueBooking saved = venueBookingRepository.save(booking);
 
-        return toResponse(saved);
+        VenueBookingResponse response = toResponse(saved);
+
+        // Add late check-in warning if applicable
+        if (isLate && lateMinutes > 0) {
+            response.setIsLateCheckIn(true);
+            response.setLateCheckInMinutes(lateMinutes);
+            response.setWarningMessage("Bạn đã check-in trễ " + lateMinutes + " phút so với giờ bắt đầu sự kiện. " +
+                    "Việc check-in trễ nhiều lần có thể ảnh hưởng đến độ tin cậy của bạn.");
+        }
+
+        return response;
     }
 
     @Override
@@ -390,6 +455,26 @@ public class VenueBookingServiceImpl implements VenueBookingService {
             throw new BadRequestException("Only confirmed bookings can be updated");
         }
 
+        // Validate edit window - cannot edit if booking has already started
+        Instant now = Instant.now();
+        if (now.isAfter(booking.getStartTime())) {
+            throw new BadRequestException(
+                    "Booking cannot be updated after the start time has passed. " +
+                    "You can only check in to the venue."
+            );
+        }
+
+        // Validate edit window hours (cannot edit too close to start time)
+        if (editWindowHours > 0) {
+            Instant editDeadline = booking.getStartTime().minus(editWindowHours, ChronoUnit.HOURS);
+            if (now.isAfter(editDeadline)) {
+                throw new BadRequestException(
+                        "Booking cannot be updated within " + editWindowHours + " hour(s) before the start time. " +
+                        "You can only check in to the venue. Please contact admin for changes."
+                );
+            }
+        }
+
         // Resolve actual values (use existing if not provided)
         Instant newStartTime = request.getStartTime() != null ? request.getStartTime() : booking.getStartTime();
         Instant newEndTime = request.getEndTime() != null ? request.getEndTime() : booking.getEndTime();
@@ -431,6 +516,10 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         if (request.getEventName() != null && !request.getEventName().isBlank()) {
             booking.setEventName(request.getEventName());
         }
+
+        // Track edit info
+        booking.setLastEditedAt(Instant.now());
+        booking.setEditCount(booking.getEditCount() != null ? booking.getEditCount() + 1 : 1);
 
         VenueBooking saved = venueBookingRepository.save(booking);
         return toResponse(saved);

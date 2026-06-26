@@ -25,6 +25,7 @@ public final class VenueBookingValidator {
     private static final int OPERATING_START_HOUR = 6;
     private static final int OPERATING_END_HOUR = 18;
     private static final long BUFFER_TIME_MINUTES = 15;
+    public static final long TIME_SLOT_INCREMENT_MINUTES = 15;
 
 
     public static void validateCreateRequest(VenueBookingCreateRequest request) {
@@ -55,6 +56,27 @@ public final class VenueBookingValidator {
         }
         if (!endTime.isAfter(startTime)) {
             throw new BadRequestException("End time must be after start time");
+        }
+
+        // Validate 15-minute time slot increments
+        LocalDateTime startLocal = LocalDateTime.ofInstant(startTime, DEFAULT_ZONE);
+        LocalDateTime endLocal = LocalDateTime.ofInstant(endTime, DEFAULT_ZONE);
+
+        int startMinutes = startLocal.getMinute();
+        int endMinutes = endLocal.getMinute();
+
+        if (startMinutes % TIME_SLOT_INCREMENT_MINUTES != 0) {
+            throw new BadRequestException(
+                    "Booking start time must be on a 15-minute increment (00, 15, 30, 45). " +
+                    "Current: " + startMinutes + " minutes"
+            );
+        }
+
+        if (endMinutes % TIME_SLOT_INCREMENT_MINUTES != 0) {
+            throw new BadRequestException(
+                    "Booking end time must be on a 15-minute increment (00, 15, 30, 45). " +
+                    "Current: " + endMinutes + " minutes"
+            );
         }
     }
 
@@ -161,5 +183,88 @@ public final class VenueBookingValidator {
 
     public static int getOperatingEndHour() {
         return OPERATING_END_HOUR;
+    }
+
+    /**
+     * Validate that booking start time is within the allowed time before event start.
+     * Users can check in up to this many minutes before the scheduled start time.
+     */
+    public static void validateCheckInTime(Instant bookingStartTime, int allowedMinutesBefore) {
+        if (bookingStartTime == null) {
+            throw new BadRequestException("Booking start time is required");
+        }
+
+        Instant now = Instant.now();
+        Instant earliestCheckInTime = bookingStartTime.minus(allowedMinutesBefore, ChronoUnit.MINUTES);
+
+        if (now.isBefore(earliestCheckInTime)) {
+            throw new BadRequestException(
+                    "Cannot check in yet. Check-in opens " + allowedMinutesBefore + " minutes before the scheduled start time."
+            );
+        }
+    }
+
+    /**
+     * Check if check-in is late (after booking start time).
+     */
+    public static boolean isCheckInLate(Instant bookingStartTime) {
+        if (bookingStartTime == null) {
+            return false;
+        }
+        return Instant.now().isAfter(bookingStartTime);
+    }
+
+    /**
+     * Calculate how many minutes late the check-in is.
+     */
+    public static long getCheckInDelayMinutes(Instant bookingStartTime) {
+        if (bookingStartTime == null) {
+            return 0;
+        }
+        Instant now = Instant.now();
+        if (now.isBefore(bookingStartTime)) {
+            return 0;
+        }
+        return ChronoUnit.MINUTES.between(bookingStartTime, now);
+    }
+
+    /**
+     * Validate that checkout is not too early (should be after a minimum duration).
+     * Default minimum booking duration is 30 minutes.
+     */
+    public static void validateMinimumBookingDuration(Instant startTime, Instant endTime, int minimumMinutes) {
+        if (startTime == null || endTime == null) {
+            return;
+        }
+        long durationMinutes = ChronoUnit.MINUTES.between(startTime, endTime);
+        if (durationMinutes < minimumMinutes) {
+            throw new BadRequestException(
+                    "Booking duration must be at least " + minimumMinutes + " minutes"
+            );
+        }
+    }
+
+    /**
+     * Check if checkout is early compared to the scheduled end time.
+     */
+    public static boolean isCheckoutEarly(Instant bookingEndTime) {
+        if (bookingEndTime == null) {
+            return false;
+        }
+        return Instant.now().isBefore(bookingEndTime);
+    }
+
+    /**
+     * Calculate how many minutes early the checkout is.
+     */
+    public static long getEarlyCheckoutMinutes(Instant bookingEndTime) {
+        if (bookingEndTime == null) {
+            return 0;
+        }
+        Instant now = Instant.now();
+        if (now.isAfter(bookingEndTime)) {
+            return 0;
+        }
+        return ChronoUnit.MINUTES.between(now, bookingEndTime);
     }
 }
