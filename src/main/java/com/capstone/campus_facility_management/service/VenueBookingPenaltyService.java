@@ -21,6 +21,16 @@ public interface VenueBookingPenaltyService {
     void applyPenalty(User user, VenueBooking venueBooking, int tokensToDeduct, String reason, Instant expiresAt);
 
     /**
+     * Apply a penalty for NO_SHOW booking.
+     * Convenience method that creates the penalty with appropriate expiry.
+     *
+     * @param userId       User ID to penalize
+     * @param bookingId    Booking ID that was NO_SHOW
+     * @param lateMinutes  Number of minutes late (used for penalty calculation)
+     */
+    void applyNoShowPenalty(UUID userId, Integer bookingId, long lateMinutes);
+
+    /**
      * Get the user's current effective credibility tokens.
      */
     int getEffectiveCredibilityTokens(UUID userId);

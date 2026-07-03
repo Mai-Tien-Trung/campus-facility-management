@@ -39,6 +39,22 @@ public interface VenueBookingRepository extends JpaRepository<VenueBooking, Inte
             """)
     List<VenueBooking> findActiveBookings(@Param("now") Instant now);
 
+    /**
+     * Tìm các booking có thể bị đánh dấu NO_SHOW.
+     * Điều kiện:
+     * - Status = CONFIRMED
+     * - endTime đã qua (booking đã kết thúc)
+     * - checkInStatus = NOT_CHECKED_IN
+     */
+    @Query("""
+                select vb
+                from VenueBooking vb
+                where vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CONFIRMED
+                  and vb.endTime < :now
+                  and vb.checkInStatus = com.capstone.campus_facility_management.common.enums.VenueCheckInStatus.NOT_CHECKED_IN
+            """)
+    List<VenueBooking> findPotentialNoShows(@Param("now") Instant now);
+
 
 
     @Query("""
