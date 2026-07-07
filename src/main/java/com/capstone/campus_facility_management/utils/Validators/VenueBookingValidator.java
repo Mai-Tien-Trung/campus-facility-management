@@ -2,6 +2,7 @@ package com.capstone.campus_facility_management.utils.Validators;
 
 import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
 import com.capstone.campus_facility_management.common.enums.VenueCheckInStatus;
+import com.capstone.campus_facility_management.config.VenueBookingProperties;
 import com.capstone.campus_facility_management.dto.request.venueBooking.VenueBookingUpdateRequest;
 import com.capstone.campus_facility_management.dto.request.venueBooking.VenueBookingCreateRequest;
 import com.capstone.campus_facility_management.entity.VenueBooking;
@@ -22,11 +23,28 @@ public final class VenueBookingValidator {
     private VenueBookingValidator(){    }
 
     private static final ZoneId DEFAULT_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
-    private static final int OPERATING_START_HOUR = 6;
-    private static final int OPERATING_END_HOUR = 18;
-    private static final long BUFFER_TIME_MINUTES = 15;
-    public static final long TIME_SLOT_INCREMENT_MINUTES = 15;
+    
+    private static VenueBookingProperties properties;
+    
+    public static void setProperties(VenueBookingProperties props) {
+        properties = props;
+    }
 
+    private static int getOperatingStartHour() {
+        return properties != null ? properties.getOperatingStartHour() : 6;
+    }
+
+    private static int getOperatingEndHour() {
+        return properties != null ? properties.getOperatingEndHour() : 18;
+    }
+
+    private static long getBufferTimeMinutes() {
+        return properties != null ? properties.getBufferTimeMinutes() : 15;
+    }
+
+    private static long getTimeSlotIncrementMinutes() {
+        return properties != null ? properties.getTimeSlotIncrementMinutes() : 15;
+    }
 
     public static void validateCreateRequest(VenueBookingCreateRequest request) {
         if (request == null) {
@@ -58,39 +76,42 @@ public final class VenueBookingValidator {
             throw new BadRequestException("End time must be after start time");
         }
 
-        // Validate 15-minute time slot increments
+        long slotIncrement = getTimeSlotIncrementMinutes();
         LocalDateTime startLocal = LocalDateTime.ofInstant(startTime, DEFAULT_ZONE);
         LocalDateTime endLocal = LocalDateTime.ofInstant(endTime, DEFAULT_ZONE);
 
         int startMinutes = startLocal.getMinute();
         int endMinutes = endLocal.getMinute();
 
-        if (startMinutes % TIME_SLOT_INCREMENT_MINUTES != 0) {
+        if (startMinutes % slotIncrement != 0) {
             throw new BadRequestException(
-                    "Booking start time must be on a 15-minute increment (00, 15, 30, 45). " +
+                    "Booking start time must be on a " + slotIncrement + "-minute increment (00, 15, 30, 45). " +
                     "Current: " + startMinutes + " minutes"
             );
         }
 
-        if (endMinutes % TIME_SLOT_INCREMENT_MINUTES != 0) {
+        if (endMinutes % slotIncrement != 0) {
             throw new BadRequestException(
-                    "Booking end time must be on a 15-minute increment (00, 15, 30, 45). " +
+                    "Booking end time must be on a " + slotIncrement + "-minute increment (00, 15, 30, 45). " +
                     "Current: " + endMinutes + " minutes"
             );
         }
     }
 
     public static void validateWithinOperatingHours(Instant startTime, Instant endTime) {
+        int startHour = getOperatingStartHour();
+        int endHour = getOperatingEndHour();
+        
         LocalDateTime startLocal = LocalDateTime.ofInstant(startTime, DEFAULT_ZONE);
         LocalDateTime endLocal = LocalDateTime.ofInstant(endTime, DEFAULT_ZONE);
 
-        if (startLocal.getHour() < OPERATING_START_HOUR) {
-            throw new BadRequestException("Booking must start at or after 6:00 AM");
+        if (startLocal.getHour() < startHour) {
+            throw new BadRequestException("Booking must start at or after " + startHour + ":00 AM");
         }
 
-        if (endLocal.getHour() > OPERATING_END_HOUR ||
-                (endLocal.getHour() == OPERATING_END_HOUR && (endLocal.getMinute() > 0 || endLocal.getSecond() > 0))) {
-            throw new BadRequestException("Booking must end at or before 6:00 PM");
+        if (endLocal.getHour() > endHour ||
+                (endLocal.getHour() == endHour && (endLocal.getMinute() > 0 || endLocal.getSecond() > 0))) {
+            throw new BadRequestException("Booking must end at or before " + endHour + ":00 PM");
         }
     }
 
@@ -120,9 +141,10 @@ public final class VenueBookingValidator {
     }
 
     public static void validateBufferBetweenBookings(Instant startTime, Instant endTime, Integer venueId, VenueBookingRepository repository, Integer excludeBookingId) {
-
-        Instant startWithBuffer = startTime.minus(BUFFER_TIME_MINUTES, ChronoUnit.MINUTES);
-        Instant endWithBuffer = endTime.plus(BUFFER_TIME_MINUTES, ChronoUnit.MINUTES);
+        long bufferMinutes = getBufferTimeMinutes();
+        
+        Instant startWithBuffer = startTime.minus(bufferMinutes, ChronoUnit.MINUTES);
+        Instant endWithBuffer = endTime.plus(bufferMinutes, ChronoUnit.MINUTES);
 
         List<VenueBooking> conflictingBookings = repository.findBookingsNearTimeSlot(
                 venueId,
@@ -130,7 +152,6 @@ public final class VenueBookingValidator {
                 endWithBuffer
         );
 
-        // Exclude the current booking if updating
         if (excludeBookingId != null) {
             conflictingBookings = conflictingBookings.stream()
                     .filter(b -> !b.getId().equals(excludeBookingId))
@@ -140,11 +161,10 @@ public final class VenueBookingValidator {
         if (!conflictingBookings.isEmpty()) {
             throw new ConflictException(
                     "Time slot overlaps with another booking or violates the minimum "
-                            + BUFFER_TIME_MINUTES + "-minute buffer rule."
+                            + bufferMinutes + "-minute buffer rule."
             );
         }
     }
-
 
     public static void validateNoOverlap(Instant startTime, Instant endTime, Integer venueId, VenueBookingRepository repository) {
         validateNoOverlap(startTime, endTime, venueId, repository, null);
@@ -158,7 +178,6 @@ public final class VenueBookingValidator {
         );
 
         if (hasConflict && excludeBookingId != null) {
-            // Double-check: fetch the overlapping bookings and exclude current one
             List<VenueBooking> overlapping = repository.findBookingsNearTimeSlot(venueId, startTime, endTime);
             hasConflict = overlapping.stream()
                     .anyMatch(b -> !b.getId().equals(excludeBookingId));
@@ -173,22 +192,6 @@ public final class VenueBookingValidator {
         return ChronoUnit.MINUTES.between(time1, time2);
     }
 
-    public static long getBufferTimeMinutes() {
-        return BUFFER_TIME_MINUTES;
-    }
-
-    public static int getOperatingStartHour() {
-        return OPERATING_START_HOUR;
-    }
-
-    public static int getOperatingEndHour() {
-        return OPERATING_END_HOUR;
-    }
-
-    /**
-     * Validate that booking start time is within the allowed time before event start.
-     * Users can check in up to this many minutes before the scheduled start time.
-     */
     public static void validateCheckInTime(Instant bookingStartTime, int allowedMinutesBefore) {
         if (bookingStartTime == null) {
             throw new BadRequestException("Booking start time is required");
@@ -204,9 +207,6 @@ public final class VenueBookingValidator {
         }
     }
 
-    /**
-     * Check if check-in is late (after booking start time).
-     */
     public static boolean isCheckInLate(Instant bookingStartTime) {
         if (bookingStartTime == null) {
             return false;
@@ -214,9 +214,6 @@ public final class VenueBookingValidator {
         return Instant.now().isAfter(bookingStartTime);
     }
 
-    /**
-     * Calculate how many minutes late the check-in is.
-     */
     public static long getCheckInDelayMinutes(Instant bookingStartTime) {
         if (bookingStartTime == null) {
             return 0;
@@ -228,10 +225,6 @@ public final class VenueBookingValidator {
         return ChronoUnit.MINUTES.between(bookingStartTime, now);
     }
 
-    /**
-     * Validate that checkout is not too early (should be after a minimum duration).
-     * Default minimum booking duration is 30 minutes.
-     */
     public static void validateMinimumBookingDuration(Instant startTime, Instant endTime, int minimumMinutes) {
         if (startTime == null || endTime == null) {
             return;
@@ -244,9 +237,6 @@ public final class VenueBookingValidator {
         }
     }
 
-    /**
-     * Check if checkout is early compared to the scheduled end time.
-     */
     public static boolean isCheckoutEarly(Instant bookingEndTime) {
         if (bookingEndTime == null) {
             return false;
@@ -254,9 +244,6 @@ public final class VenueBookingValidator {
         return Instant.now().isBefore(bookingEndTime);
     }
 
-    /**
-     * Calculate how many minutes early the checkout is.
-     */
     public static long getEarlyCheckoutMinutes(Instant bookingEndTime) {
         if (bookingEndTime == null) {
             return 0;

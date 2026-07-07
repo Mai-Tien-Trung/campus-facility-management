@@ -1,0 +1,49 @@
+package com.capstone.campus_facility_management.repository;
+
+import com.capstone.campus_facility_management.entity.BookingExtensionRequest;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+
+import java.util.List;
+import java.util.UUID;
+
+@Repository
+public interface BookingExtensionRequestRepository extends JpaRepository<BookingExtensionRequest, UUID> {
+
+    List<BookingExtensionRequest> findByBookingId(Integer bookingId);
+
+    List<BookingExtensionRequest> findByUserId(UUID userId);
+
+    /**
+     * Get all extension requests with optional status filter, ordered by most recent first.
+     */
+    @Query("""
+            SELECT e FROM BookingExtensionRequest e
+            WHERE (:status IS NULL OR e.status = :status)
+            ORDER BY e.createdAt DESC
+            """)
+    List<BookingExtensionRequest> findAllFiltered(
+            @Param("status") BookingExtensionRequest.ExtensionStatus status
+    );
+
+    /**
+     * Get extension requests decided by a specific admin, with optional status filter.
+     * Ordered by decidedAt DESC so the most recent decisions show first.
+     *
+     * @param deciderId admin user id (null → all deciders)
+     * @param status    status filter (null → any)
+     */
+    @Query("""
+            SELECT e FROM BookingExtensionRequest e
+            WHERE e.decidedBy IS NOT NULL
+              AND (:deciderId IS NULL OR e.decidedBy = :deciderId)
+              AND (:status IS NULL OR e.status = :status)
+            ORDER BY e.decidedAt DESC
+            """)
+    List<BookingExtensionRequest> findDecisionsByAdmin(
+            @Param("deciderId") UUID deciderId,
+            @Param("status") BookingExtensionRequest.ExtensionStatus status
+    );
+}

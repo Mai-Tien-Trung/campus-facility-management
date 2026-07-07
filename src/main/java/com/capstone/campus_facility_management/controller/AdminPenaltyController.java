@@ -32,6 +32,26 @@ public class AdminPenaltyController {
         return ResponseEntity.ok(ApiResponse.ok(penalties, "All penalties retrieved successfully."));
     }
 
+    /**
+     * Get active (not yet restored) penalties for a specific user.
+     */
+    @GetMapping("/users/{userId}")
+    public ResponseEntity<ApiResponse<List<PenaltyResponse>>> getActivePenaltiesByUser(
+            @PathVariable("userId") UUID userId
+    ) {
+        List<PenaltyResponse> penalties = penaltyService.getActivePenaltiesByUser(userId);
+        return ResponseEntity.ok(ApiResponse.ok(penalties, "User active penalties retrieved successfully."));
+    }
+
+    /**
+     * Get the user's effective credibility token count.
+     */
+    @GetMapping("/users/{userId}/credibility")
+    public ResponseEntity<ApiResponse<Integer>> getUserCredibility(@PathVariable("userId") UUID userId) {
+        int tokens = penaltyService.getEffectiveCredibilityTokens(userId);
+        return ResponseEntity.ok(ApiResponse.ok(tokens, "User credibility tokens retrieved successfully."));
+    }
+
     @PostMapping("/{id}/restore")
     public ResponseEntity<ApiResponse<PenaltyResponse>> restorePenalty(@PathVariable("id") UUID id) {
         PenaltyResponse restored = penaltyService.restorePenaltyById(id);

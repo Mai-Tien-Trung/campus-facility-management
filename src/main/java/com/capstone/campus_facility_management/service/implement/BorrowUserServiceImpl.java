@@ -54,6 +54,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     private final BorrowNotificationService borrowNotificationService;
     private final BorrowTimingProperties borrowTiming;
     private final EquipmentBorrowPenaltyService equipmentBorrowPenaltyService;
+    private final com.capstone.campus_facility_management.service.UserBlacklistService blacklistService;
 
     private static final List<BorrowStatus> HISTORY_STATUSES = List.of(
             BorrowStatus.APPROVED,
@@ -75,6 +76,9 @@ public class BorrowUserServiceImpl implements BorrowUserService {
         
         // Check user credibility before allowing new borrow request
         equipmentBorrowPenaltyService.checkBorrowEligibility(requesterId);
+        
+        // Check if user is blacklisted
+        blacklistService.checkNotBlacklisted(requesterId);
 
         // DRAFT: chiếm slot theo thời gian ngay khi tạo (tính vào overlappingDemand).
         // KHÔNG lock kho vật lý (availableQuantity / SKU) — chỉ admin confirm mới lock.

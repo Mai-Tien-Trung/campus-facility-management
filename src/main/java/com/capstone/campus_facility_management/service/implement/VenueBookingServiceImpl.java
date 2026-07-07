@@ -16,6 +16,7 @@ import com.capstone.campus_facility_management.repository.VenueBookingRepository
 import com.capstone.campus_facility_management.repository.VenueRepository;
 import com.capstone.campus_facility_management.service.VenueBookingService;
 import com.capstone.campus_facility_management.utils.Validators.VenueBookingValidator;
+import com.capstone.campus_facility_management.config.VenueBookingProperties;
 import com.capstone.campus_facility_management.dto.request.venueBooking.VenueBookingUpdateRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -38,6 +39,13 @@ public class VenueBookingServiceImpl implements VenueBookingService {
     private final VenueBookingRepository venueBookingRepository;
     private final VenueRepository venueRepository;
     private final UserRepository userRepository;
+    private final com.capstone.campus_facility_management.service.UserBlacklistService blacklistService;
+    private final VenueBookingProperties venueBookingProperties;
+
+    @jakarta.annotation.PostConstruct
+    public void init() {
+        VenueBookingValidator.setProperties(venueBookingProperties);
+    }
 
     /**
      * Cửa sổ hủy booking (giờ) — BE spec mục 3.2.
@@ -78,6 +86,9 @@ public class VenueBookingServiceImpl implements VenueBookingService {
 
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + email));
+
+        // Check if user is blacklisted
+        blacklistService.checkNotBlacklisted(user.getId());
 
         Venue venue = venueRepository.findById(request.getVenueId())
                 .orElseThrow(() -> new ResourceNotFoundException("Venue not found with id: " + request.getVenueId()));
