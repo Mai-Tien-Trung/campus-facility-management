@@ -98,6 +98,15 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public int getEffectiveCredibilityTokensByEmail(String email) {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new IllegalArgumentException("User not found: " + email));
+
+        return user.getCredibilityTokens();
+    }
+
+    @Override
     @Transactional
     public int restoreExpiredPenalties() {
         List<VenueBookingPenalty> expiredPenalties = penaltyRepository.findExpiredUnrestoredPenalties(Instant.now());

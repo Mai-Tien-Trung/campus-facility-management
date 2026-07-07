@@ -4,18 +4,22 @@ import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.dto.request.venue.VenueRequest;
 import com.capstone.campus_facility_management.dto.response.venueBooking.VenueBookingResponse;
 import com.capstone.campus_facility_management.dto.response.VenueResponse;
+import com.capstone.campus_facility_management.service.CloudinaryService;
 import com.capstone.campus_facility_management.service.VenueBookingService;
 import com.capstone.campus_facility_management.service.VenueService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/venues")
@@ -24,6 +28,7 @@ public class VenueController {
 
     private final VenueService venueService;
     private final VenueBookingService venueBookingService;
+    private final CloudinaryService cloudinaryService;
 
     // -------------------------------------------------------
     // GET ALL
@@ -112,6 +117,27 @@ public class VenueController {
         venueService.deleteVenue(id);
         return ResponseEntity.ok(
                 ApiResponse.ok("Venue deleted successfully.")
+        );
+    }
+
+    // -------------------------------------------------------
+    // UPLOAD IMAGE — admin uploads a venue image to Cloudinary
+    // and receives the secure URL to use in VenueRequest.imageUrls
+    // -------------------------------------------------------
+    /**
+     * Upload a venue image (jpg/png/webp, max 5MB).
+     * Returns the Cloudinary URL which the FE can then attach to the venue form.
+     *
+     * <p>Content-Type: multipart/form-data
+     * <br>Form field: "file" (image/*)
+     */
+    @PostMapping(value = "/upload-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('ADMIN')")
+    public ResponseEntity<ApiResponse<Map<String, String>>> uploadVenueImage(
+            @RequestParam("file") MultipartFile file) {
+        String imageUrl = cloudinaryService.uploadFile(file, "venues");
+        return ResponseEntity.ok(
+                ApiResponse.ok(Map.of("imageUrl", imageUrl), "Image uploaded successfully.")
         );
     }
 }

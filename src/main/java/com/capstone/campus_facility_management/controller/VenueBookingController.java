@@ -4,9 +4,13 @@ import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
 import com.capstone.campus_facility_management.dto.request.venueBooking.VenueBookingCreateRequest;
 import com.capstone.campus_facility_management.dto.request.venueBooking.VenueBookingUpdateRequest;
+import com.capstone.campus_facility_management.dto.request.venueBooking.ExtensionRequestDto;
+import com.capstone.campus_facility_management.dto.request.venueBooking.ExtensionDecisionDto;
 import com.capstone.campus_facility_management.dto.response.SuggestedEquipmentResponse;
 import com.capstone.campus_facility_management.dto.response.venueBooking.VenueBookingResponse;
+import com.capstone.campus_facility_management.dto.response.venueBooking.ExtensionRequestResponse;
 import com.capstone.campus_facility_management.service.VenueBookingService;
+import com.capstone.campus_facility_management.service.BookingExtensionService;
 import com.capstone.campus_facility_management.service.EquipmentSuggestionService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +31,7 @@ import java.util.UUID;
 public class VenueBookingController {
 
     private final VenueBookingService venueBookingService;
+    private final BookingExtensionService bookingExtensionService;
     private final EquipmentSuggestionService equipmentSuggestionService;
 
     /**
@@ -238,5 +243,55 @@ public class VenueBookingController {
         return ResponseEntity.ok(
                 ApiResponse.ok(suggestions, "Equipment suggestions retrieved successfully.")
         );
+    }
+
+    // ─── Extension Request Endpoints ─────────────────────────────────────────────
+
+    /**
+     * Submit an extension request for a booking.
+     * Actor: User
+     */
+    @PostMapping("/{id}/extension")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<ExtensionRequestResponse>> submitExtensionRequest(
+            @PathVariable("id") Integer bookingId,
+            @Valid @RequestBody ExtensionRequestDto request,
+            jakarta.servlet.http.HttpServletRequest httpRequest
+    ) {
+        UUID userId = (UUID) httpRequest.getAttribute(com.capstone.campus_facility_management.config.JwtAuthFilter.JWT_USER_ID_ATTRIBUTE);
+        ExtensionRequestResponse response = bookingExtensionService.submitExtensionRequest(userId, bookingId, request);
+        return ResponseEntity.ok(ApiResponse.ok(response, "Extension request submitted successfully."));
+    }
+
+    /**
+     * Get extension requests for the current user.
+     * Actor: User
+     */
+    @GetMapping("/{id}/extensions")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<List<ExtensionRequestResponse>>> getMyExtensionRequests(
+            jakarta.servlet.http.HttpServletRequest httpRequest
+    ) {
+        UUID userId = (UUID) httpRequest.getAttribute(com.capstone.campus_facility_management.config.JwtAuthFilter.JWT_USER_ID_ATTRIBUTE);
+        List<ExtensionRequestResponse> responses = bookingExtensionService.getExtensionRequestsByUser(userId);
+        return ResponseEntity.ok(ApiResponse.ok(responses, "Extension requests retrieved successfully."));
+    }
+
+    /**
+     * Get extension requests for a specific booking.
+     * Actor: User (owner of the booking) or ADMIN.
+     * Useful for booking-detail page.
+     */
+    @GetMapping("/{id}/extensions/by-booking")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<List<ExtensionRequestResponse>>> getExtensionRequestsByBooking(
+            @PathVariable("id") Integer bookingId,
+            Authentication authentication
+    ) {
+        String email = authentication.getName();
+        boolean isAdmin = isAdmin(authentication);
+        List<ExtensionRequestResponse> responses = bookingExtensionService
+                .getExtensionRequestsForBooking(bookingId, email, isAdmin);
+        return ResponseEntity.ok(ApiResponse.ok(responses, "Extension requests for booking retrieved successfully."));
     }
 }

@@ -36,6 +36,12 @@ public interface VenueBookingPenaltyService {
     int getEffectiveCredibilityTokens(UUID userId);
 
     /**
+     * Convenience: get the credibility tokens for a user by email.
+     * Throws if user not found.
+     */
+    int getEffectiveCredibilityTokensByEmail(String email);
+
+    /**
      * Restore tokens for all expired penalties.
      * Called by scheduled job.
      */
