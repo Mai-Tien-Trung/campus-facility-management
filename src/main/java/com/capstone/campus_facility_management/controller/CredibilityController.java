@@ -29,6 +29,7 @@ import java.util.UUID;
 public class CredibilityController {
 
     private final VenueBookingPenaltyService penaltyService;
+    private final com.capstone.campus_facility_management.service.EquipmentBorrowPenaltyService equipmentBorrowPenaltyService;
 
     @GetMapping("/{userId}/credibility")
     @PreAuthorize("isAuthenticated()")
@@ -52,6 +53,21 @@ public class CredibilityController {
         ensureOwnerOrAdmin(userId, authentication, request);
         List<PenaltyResponse> penalties = penaltyService.getActivePenaltiesByUser(userId);
         return ResponseEntity.ok(ApiResponse.ok(penalties, "Active penalties retrieved successfully."));
+    }
+
+    /**
+     * Get user's equipment borrow penalties (NOT_COLLECTED violations).
+     */
+    @GetMapping("/{userId}/penalties/equipment-borrow")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<Integer>> getEquipmentBorrowActivePenaltyTokens(
+            @PathVariable UUID userId,
+            Authentication authentication,
+            HttpServletRequest request
+    ) {
+        ensureOwnerOrAdmin(userId, authentication, request);
+        int activeTokens = equipmentBorrowPenaltyService.getActivePenaltyTokens(userId);
+        return ResponseEntity.ok(ApiResponse.ok(activeTokens, "Equipment borrow active penalty tokens retrieved."));
     }
 
     private void ensureOwnerOrAdmin(UUID targetUserId, Authentication authentication, HttpServletRequest request) {
