@@ -7,6 +7,7 @@ import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.sql.DataSource;
 import java.util.Arrays;
@@ -24,15 +25,33 @@ public class FlywayConfig {
     @Bean
     public Flyway flyway(DataSource dataSource) {
         log.info(">>> Flyway: Starting database migration...");
+        
+        JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
+        
+        // Fix corrupted schema history - delete ALL problematic entries
+        try {
+            int deleted = jdbcTemplate.update(
+                "DELETE FROM flyway_schema_history WHERE version IN ('20260620000000', '20260621000000')"
+            );
+            if (deleted > 0) {
+                log.info(">>> Deleted {} Flyway entries for potentially corrupted versions", deleted);
+            }
+        } catch (Exception e) {
+            log.warn(">>> Could not fix Flyway entries: {}", e.getMessage());
+        }
+        
         Flyway flyway = Flyway.configure()
                 .dataSource(dataSource)
                 .locations("classpath:db/migration")
                 .baselineOnMigrate(true)
-                .outOfOrder(true)
-                .validateOnMigrate(false) // Dev only: bỏ qua checksum mismatch
+                .outOfOrder(false)
+                .validateOnMigrate(false)
                 .load();
-        // Repair trước để xoá các failed migration entries khỏi schema history
-        flyway.repair();
+        try {
+            flyway.repair();
+        } catch (Exception e) {
+            log.warn(">>> Flyway repair failed (ignored): {}", e.getMessage());
+        }
         flyway.migrate();
         return flyway;
     }

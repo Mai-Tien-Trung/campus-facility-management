@@ -26,6 +26,7 @@ import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import com.capstone.campus_facility_management.service.CloudinaryService;
 import com.capstone.campus_facility_management.service.BorrowUserService;
+import com.capstone.campus_facility_management.service.EquipmentBorrowPenaltyService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -52,6 +53,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     private final BorrowInventoryHelper inventoryHelper;
     private final BorrowNotificationService borrowNotificationService;
     private final BorrowTimingProperties borrowTiming;
+    private final EquipmentBorrowPenaltyService equipmentBorrowPenaltyService;
 
     private static final List<BorrowStatus> HISTORY_STATUSES = List.of(
             BorrowStatus.APPROVED,
@@ -70,6 +72,9 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     @Transactional
     public BorrowResponse createBorrowRequest(BorrowCreateRequest request, UUID requesterId) {
         validateBorrowDates(request);
+        
+        // Check user credibility before allowing new borrow request
+        equipmentBorrowPenaltyService.checkBorrowEligibility(requesterId);
 
         // DRAFT: chiếm slot theo thời gian ngay khi tạo (tính vào overlappingDemand).
         // KHÔNG lock kho vật lý (availableQuantity / SKU) — chỉ admin confirm mới lock.
