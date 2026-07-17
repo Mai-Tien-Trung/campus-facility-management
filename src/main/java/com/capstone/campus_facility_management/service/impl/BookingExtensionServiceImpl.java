@@ -1,16 +1,16 @@
 package com.capstone.campus_facility_management.service.impl;
 
 import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
+import com.capstone.campus_facility_management.common.enums.VenueCheckInStatus;
+import com.capstone.campus_facility_management.config.VenueBookingProperties;
 import com.capstone.campus_facility_management.dto.request.venueBooking.ExtensionDecisionDto;
 import com.capstone.campus_facility_management.dto.request.venueBooking.ExtensionRequestDto;
 import com.capstone.campus_facility_management.dto.response.venueBooking.ExtensionRequestResponse;
 import com.capstone.campus_facility_management.entity.BookingExtensionRequest;
-import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.entity.VenueBooking;
 import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.BookingExtensionRequestRepository;
-import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
 import com.capstone.campus_facility_management.service.BookingExtensionService;
 import com.capstone.campus_facility_management.utils.Validators.VenueBookingValidator;
@@ -33,7 +33,7 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
 
     private final BookingExtensionRequestRepository extensionRepository;
     private final VenueBookingRepository bookingRepository;
-    private final UserRepository userRepository;
+    private final VenueBookingProperties venueBookingProperties;
 
     @Override
     @Transactional
@@ -41,25 +41,83 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
         VenueBooking booking = bookingRepository.findById(bookingId)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found with id: " + bookingId));
 
+        // S1: Owner only
         if (booking.getUser() == null || !booking.getUser().getId().equals(userId)) {
             throw new BadRequestException("You can only request extension for your own booking");
         }
 
+        // S2: Booking must be CONFIRMED
         if (booking.getStatus() != VenueBookingStatus.CONFIRMED) {
             throw new BadRequestException("Only confirmed bookings can be extended");
         }
 
-        OffsetDateTime newEndTime = request.getNewEndTime();
-        Instant newEndTimeInstant = newEndTime.toInstant();
+        Instant now = Instant.now();
         Instant bookingEndTime = booking.getEndTime();
-        
-        if (newEndTime == null || !newEndTime.isAfter(OffsetDateTime.ofInstant(bookingEndTime, ZoneOffset.UTC))) {
+        Instant startTimeInstant = booking.getStartTime();
+
+        // S3: Single in-flight – no other PENDING extension for this booking
+        if (extensionRepository.existsByBookingIdAndStatus(
+                bookingId, BookingExtensionRequest.ExtensionStatus.PENDING)) {
+            throw new BadRequestException("This booking already has a pending extension request");
+        }
+
+        // S4: Submission deadline – must submit before endTime − lead minutes
+        int approvalLeadMinutes = venueBookingProperties.getExtensionApprovalLeadMinutes();
+        Instant submissionDeadline = bookingEndTime.minus(approvalLeadMinutes, java.time.temporal.ChronoUnit.MINUTES);
+        if (now.isAfter(submissionDeadline)) {
+            throw new BadRequestException(
+                    "Extension must be submitted at least " + approvalLeadMinutes
+                            + " minutes before the booking end time");
+        }
+
+        // S6: Check-in coupling – if past grace and not checked in, block extension
+        int graceMinutes = venueBookingProperties.getExtensionCheckinGraceMinutes();
+        if (now.isAfter(startTimeInstant.plus(graceMinutes, java.time.temporal.ChronoUnit.MINUTES))
+                && booking.getCheckInStatus() != VenueCheckInStatus.CHECKED_IN) {
+            throw new BadRequestException(
+                    "Cannot extend a booking that has not been checked in");
+        }
+
+        // Validate newEndTime
+        OffsetDateTime newEndTime = request.getNewEndTime();
+        if (newEndTime == null) {
+            throw new BadRequestException("New end time is required");
+        }
+        Instant newEndTimeInstant = newEndTime.toInstant();
+
+        // S7: newEndTime must be after current endTime
+        if (!newEndTimeInstant.isAfter(bookingEndTime)) {
             throw new BadRequestException("New end time must be after the current end time");
         }
 
-        Instant startTimeInstant = booking.getStartTime();
+        // S8: newEndTime must be in the future (no past extensions)
+        if (!newEndTimeInstant.isAfter(now)) {
+            throw new BadRequestException("New end time must be in the future");
+        }
+
+        // S9: newEndTime cannot exceed endTime + maxExtensionHours (using existing config)
+        int maxExtHours = venueBookingProperties.getMaxExtensionHours();
+        Instant maxAllowedEndTime = bookingEndTime.plus(maxExtHours, java.time.temporal.ChronoUnit.HOURS);
+        if (newEndTimeInstant.isAfter(maxAllowedEndTime)) {
+            throw new BadRequestException(
+                    "Extension cannot exceed " + maxExtHours
+                            + " hours beyond the current end time");
+        }
+
+        // S10: Must be within operating hours
         VenueBookingValidator.validateTimeRange(startTimeInstant, newEndTimeInstant);
         VenueBookingValidator.validateWithinOperatingHours(startTimeInstant, newEndTimeInstant);
+
+        // S11: Max number of APPROVED extensions per booking
+        int maxExtensions = venueBookingProperties.getMaxExtensionsPerBooking();
+        if (maxExtensions > 0) {
+            long approvedCount = extensionRepository
+                    .findByBookingIdAndStatus(bookingId, BookingExtensionRequest.ExtensionStatus.APPROVED).size();
+            if (approvedCount >= maxExtensions) {
+                throw new BadRequestException(
+                        "Maximum " + maxExtensions + " extensions per booking reached");
+            }
+        }
 
         BookingExtensionRequest extension = BookingExtensionRequest.builder()
                 .booking(booking)
@@ -78,10 +136,13 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
 
     @Override
     @Transactional
-    public ExtensionRequestResponse processExtensionRequest(UUID extensionId, UUID adminId, boolean approve, ExtensionDecisionDto decision) {
+    public ExtensionRequestResponse processExtensionRequest(UUID extensionId, UUID adminId,
+            boolean approve, ExtensionDecisionDto decision) {
         BookingExtensionRequest extension = extensionRepository.findById(extensionId)
-                .orElseThrow(() -> new ResourceNotFoundException("Extension request not found with id: " + extensionId));
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Extension request not found with id: " + extensionId));
 
+        // A1: Extension must be PENDING
         if (extension.getStatus() != BookingExtensionRequest.ExtensionStatus.PENDING) {
             throw new BadRequestException("This extension request has already been processed");
         }
@@ -91,13 +152,27 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
         }
 
         Instant now = Instant.now();
+        Instant startTimeInstant = extension.getBooking().getStartTime();
 
         if (approve) {
             VenueBooking booking = extension.getBooking();
             OffsetDateTime newEndTime = extension.getNewEndTime();
             Instant newEndTimeInstant = newEndTime.toInstant();
-            Instant startTimeInstant = booking.getStartTime();
 
+            // A2: Re-check booking is still CONFIRMED (race: NO_SHOW may have been set by scheduler)
+            if (booking.getStatus() != VenueBookingStatus.CONFIRMED) {
+                throw new BadRequestException(
+                        "Booking is no longer active (current status: " + booking.getStatus()
+                                + "). Cannot approve extension.");
+            }
+
+            // A3: Re-check newEndTime is still in the future
+            if (!newEndTimeInstant.isAfter(now)) {
+                throw new BadRequestException(
+                        "Cannot approve: new end time is already in the past");
+            }
+
+            // A4/A5: No overlap + buffer with new endTime
             VenueBookingValidator.validateNoOverlap(startTimeInstant, newEndTimeInstant,
                     booking.getVenue().getId(), bookingRepository, booking.getId());
             VenueBookingValidator.validateBufferBetweenBookings(startTimeInstant, newEndTimeInstant,
@@ -122,6 +197,24 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
         BookingExtensionRequest saved = extensionRepository.save(extension);
         return toResponse(saved);
     }
+
+    @Override
+    @Transactional
+    public void rejectPendingExtensions(Integer bookingId, String reason) {
+        List<BookingExtensionRequest> pending = extensionRepository
+                .findByBookingIdAndStatus(bookingId, BookingExtensionRequest.ExtensionStatus.PENDING);
+        Instant now = Instant.now();
+        for (BookingExtensionRequest ext : pending) {
+            ext.setStatus(BookingExtensionRequest.ExtensionStatus.REJECTED);
+            ext.setDecidedAt(now);
+            ext.setAdminNote(reason);
+            extensionRepository.save(ext);
+            log.info("Auto-rejected extension {} for booking {} — reason: {}",
+                    ext.getId(), bookingId, reason);
+        }
+    }
+
+    // ─── Read-only queries ────────────────────────────────────────────────────
 
     @Override
     @Transactional(readOnly = true)
@@ -173,15 +266,18 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<ExtensionRequestResponse> getExtensionRequestsForBooking(Integer bookingId, String email, boolean isAdmin) {
+    public List<ExtensionRequestResponse> getExtensionRequestsForBooking(
+            Integer bookingId, String email, boolean isAdmin) {
         if (bookingId == null) {
             throw new BadRequestException("Booking id is required");
         }
 
         VenueBooking booking = bookingRepository.findById(bookingId)
-                .orElseThrow(() -> new ResourceNotFoundException("Booking not found with id: " + bookingId));
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Booking not found with id: " + bookingId));
 
-        if (!isAdmin && (booking.getUser() == null || !booking.getUser().getEmail().equals(email))) {
+        if (!isAdmin && (booking.getUser() == null
+                || !booking.getUser().getEmail().equals(email))) {
             throw new AccessDeniedException(
                     "You are not allowed to view extensions for this booking");
         }
@@ -190,6 +286,8 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
                 .map(this::toResponse)
                 .toList();
     }
+
+    // ─── Mapper ───────────────────────────────────────────────────────────────
 
     private ExtensionRequestResponse toResponse(BookingExtensionRequest extension) {
         VenueBooking booking = extension.getBooking();
@@ -202,7 +300,8 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
                 .eventName(booking != null ? booking.getEventName() : null)
                 .userId(extension.getUser() != null ? extension.getUser().getId() : null)
                 .userEmail(extension.getUser() != null ? extension.getUser().getEmail() : null)
-                .originalEndTime(originalEndTime != null ? originalEndTime.atOffset(ZoneOffset.UTC) : null)
+                .originalEndTime(originalEndTime != null
+                        ? originalEndTime.atOffset(ZoneOffset.UTC) : null)
                 .newEndTime(newEndTime)
                 .reason(extension.getReason())
                 .status(extension.getStatus())
