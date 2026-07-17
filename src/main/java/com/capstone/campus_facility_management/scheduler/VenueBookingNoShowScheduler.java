@@ -2,7 +2,9 @@ package com.capstone.campus_facility_management.scheduler;
 
 import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
 import com.capstone.campus_facility_management.common.enums.VenueCheckInStatus;
+import com.capstone.campus_facility_management.entity.BookingExtensionRequest;
 import com.capstone.campus_facility_management.entity.VenueBooking;
+import com.capstone.campus_facility_management.repository.BookingExtensionRequestRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
 import com.capstone.campus_facility_management.service.VenueBookingPenaltyService;
 import lombok.RequiredArgsConstructor;
@@ -17,14 +19,14 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 /**
- * Scheduler để phát hiện và đánh dấu các booking bị NO_SHOW.
+ * Scheduler to detect and mark bookings as NO_SHOW.
  *
- * <p>Logic:
  * <ul>
- *   <li>Chạy mỗi 5 phút</li>
- *   <li>Tìm các booking CONFIRMED mà endTime đã qua và checkInStatus = NOT_CHECKED_IN</li>
- *   <li>Đánh dấu status = NO_SHOW</li>
- *   <li>Áp dụng penalty nếu trễ quá ngưỡng cho phép</li>
+ *   <li>Runs every 5 minutes</li>
+ *   <li>Finds CONFIRMED bookings where startTime + 30 min has passed and checkInStatus = NOT_CHECKED_IN</li>
+ *   <li>Marks status = NO_SHOW</li>
+ *   <li>Applies penalty if late beyond threshold</li>
+ *   <li>C1 cascade: rejects all PENDING extensions for that booking</li>
  * </ul>
  */
 @Component
@@ -33,18 +35,22 @@ import java.util.List;
 public class VenueBookingNoShowScheduler {
 
     private final VenueBookingRepository venueBookingRepository;
+    private final BookingExtensionRequestRepository extensionRepository;
     private final VenueBookingPenaltyService penaltyService;
 
     /**
-     * Ngưỡng trễ check-in (phút) để áp dụng penalty.
-     * Mặc định: check-in sau giờ bắt đầu + 15 phút.
+     * Grace period after startTime (minutes) before a booking is considered a no-show.
+     */
+    @Value("${app.booking.late-check-in-threshold-minutes:30}")
+    private int lateCheckInThresholdMinutes;
+
+    /**
+     * Late-check-in threshold for applying a penalty (minutes past startTime).
+     * Defaults to 15 — configurable via app.booking.penalty-late-checkin-minutes.
      */
     @Value("${app.booking.penalty-late-checkin-minutes:15}")
     private int penaltyLateCheckInMinutes;
 
-    /**
-     * Scheduler chạy mỗi 5 phút để phát hiện NO_SHOW.
-     */
     @Scheduled(cron = "0 */5 * * * *")
     @Transactional
     public void detectNoShows() {
@@ -52,13 +58,13 @@ public class VenueBookingNoShowScheduler {
 
         try {
             Instant now = Instant.now();
-            List<VenueBooking> potentialNoShows = venueBookingRepository.findPotentialNoShows(now);
+            Instant noShowCutoff = now.minus(lateCheckInThresholdMinutes, ChronoUnit.MINUTES);
+            List<VenueBooking> potentialNoShows = venueBookingRepository.findPotentialNoShows(noShowCutoff);
 
             int markedCount = 0;
             int penaltyAppliedCount = 0;
 
             for (VenueBooking booking : potentialNoShows) {
-                // Re-check: only mark as NO_SHOW if still not checked in
                 if (booking.getCheckInStatus() == VenueCheckInStatus.NOT_CHECKED_IN
                         && booking.getStatus() == VenueBookingStatus.CONFIRMED) {
 
@@ -72,16 +78,18 @@ public class VenueBookingNoShowScheduler {
                             booking.getVenue() != null ? booking.getVenue().getName() : "unknown",
                             booking.getStartTime());
 
+                    // C1 cascade: auto-reject all PENDING extensions for this booking
+                    rejectPendingExtensions(booking.getId());
+
                     // Apply penalty if late beyond threshold
                     long lateMinutes = calculateLateMinutes(booking.getStartTime(), now);
                     if (lateMinutes >= penaltyLateCheckInMinutes && booking.getUser() != null) {
                         try {
-                            penaltyService.applyNoShowPenalty(booking.getUser().getId(), booking.getId(), lateMinutes);
-
-                            // Track penalty on booking
+                            penaltyService.applyNoShowPenalty(
+                                    booking.getUser().getId(), booking.getId(), lateMinutes);
                             booking.setPenaltyApplied(true);
+                            booking.setPenaltyTokens(penaltyLateCheckInMinutes);
                             venueBookingRepository.save(booking);
-
                             penaltyAppliedCount++;
                             log.info("Penalty applied for NO_SHOW booking {}: late {} minutes",
                                     booking.getId(), lateMinutes);
@@ -98,6 +106,23 @@ public class VenueBookingNoShowScheduler {
             }
         } catch (Exception e) {
             log.error("Error during NO_SHOW detection", e);
+        }
+    }
+
+    /**
+     * C1 cascade – rejects every PENDING extension for a booking that has
+     * reached a terminal state (NO_SHOW / CANCELLED / COMPLETED).
+     */
+    private void rejectPendingExtensions(Integer bookingId) {
+        List<BookingExtensionRequest> pending = extensionRepository
+                .findByBookingIdAndStatus(bookingId, BookingExtensionRequest.ExtensionStatus.PENDING);
+        Instant now = Instant.now();
+        for (BookingExtensionRequest ext : pending) {
+            ext.setStatus(BookingExtensionRequest.ExtensionStatus.REJECTED);
+            ext.setDecidedAt(now);
+            ext.setAdminNote("Tự động từ chối: booking đã bị NO_SHOW");
+            extensionRepository.save(ext);
+            log.info("Auto-rejected extension {} for NO_SHOW booking {}", ext.getId(), bookingId);
         }
     }
 

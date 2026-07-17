@@ -46,4 +46,23 @@ public interface BookingExtensionRequestRepository extends JpaRepository<Booking
             @Param("deciderId") UUID deciderId,
             @Param("status") BookingExtensionRequest.ExtensionStatus status
     );
+
+    /**
+     * S3 – true when the given booking already has an extension in the given status.
+     * Used to enforce single in-flight extension (no two PENDING requests for the same booking).
+     */
+    boolean existsByBookingIdAndStatus(
+            @Param("bookingId") Integer bookingId,
+            @Param("status") BookingExtensionRequest.ExtensionStatus status
+    );
+
+    /**
+     * C1 – fetch all extension requests for a booking that are in a specific status.
+     * Used for cascade cleanup: when a booking is marked NO_SHOW / CANCELLED / COMPLETED,
+     * any PENDING extensions are auto-rejected.
+     */
+    List<BookingExtensionRequest> findByBookingIdAndStatus(
+            @Param("bookingId") Integer bookingId,
+            @Param("status") BookingExtensionRequest.ExtensionStatus status
+    );
 }

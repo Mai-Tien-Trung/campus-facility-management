@@ -69,4 +69,13 @@ public interface BookingExtensionService {
      * Get extension requests by user.
      */
     List<ExtensionRequestResponse> getExtensionRequestsByUser(UUID userId);
+
+    /**
+     * C1 cascade – reject all PENDING extensions for a booking when the booking
+     * reaches a terminal state (NO_SHOW / CANCELLED / COMPLETED).
+     *
+     * @param bookingId the booking whose pending extensions should be rejected
+     * @param reason   audit note written into adminNote (e.g. "Tự động từ chối: booking đã bị NO_SHOW")
+     */
+    void rejectPendingExtensions(Integer bookingId, String reason);
 }

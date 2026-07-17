@@ -14,6 +14,8 @@ import com.capstone.campus_facility_management.exception.ResourceNotFoundExcepti
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
 import com.capstone.campus_facility_management.repository.VenueRepository;
+import com.capstone.campus_facility_management.service.BookingExtensionService;
+import com.capstone.campus_facility_management.service.UserBlacklistService;
 import com.capstone.campus_facility_management.service.VenueBookingService;
 import com.capstone.campus_facility_management.utils.Validators.VenueBookingValidator;
 import com.capstone.campus_facility_management.config.VenueBookingProperties;
@@ -39,7 +41,8 @@ public class VenueBookingServiceImpl implements VenueBookingService {
     private final VenueBookingRepository venueBookingRepository;
     private final VenueRepository venueRepository;
     private final UserRepository userRepository;
-    private final com.capstone.campus_facility_management.service.UserBlacklistService blacklistService;
+    private final UserBlacklistService blacklistService;
+    private final BookingExtensionService extensionService;
     private final VenueBookingProperties venueBookingProperties;
 
     @jakarta.annotation.PostConstruct
@@ -162,6 +165,11 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         booking.setStatus(VenueBookingStatus.COMPLETED);
 
         VenueBooking saved = venueBookingRepository.save(booking);
+
+        // C1 cascade: reject any PENDING extensions when booking is completed
+        extensionService.rejectPendingExtensions(bookingId,
+                "Tự động từ chối: booking đã được checkout");
+
         VenueBookingResponse response = toResponse(saved);
 
         // Add early checkout warning if applicable
@@ -293,6 +301,11 @@ public class VenueBookingServiceImpl implements VenueBookingService {
 
         booking.setStatus(VenueBookingStatus.CANCELLED);
         VenueBooking saved = venueBookingRepository.save(booking);
+
+        // C1 cascade: reject any PENDING extensions when booking is cancelled
+        extensionService.rejectPendingExtensions(id,
+                "Tự động từ chối: booking đã bị hủy");
+
         return toResponse(saved);
     }
 

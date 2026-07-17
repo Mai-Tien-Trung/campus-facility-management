@@ -16,4 +16,7 @@ public class VenueBookingProperties {
     private int bufferTimeMinutes = 15;
     private int timeSlotIncrementMinutes = 15;
     private int maxExtensionHours = 4;
+    private int extensionApprovalLeadMinutes = 15;
+    private int extensionCheckinGraceMinutes = 10;
+    private int maxExtensionsPerBooking = 2;
 }
