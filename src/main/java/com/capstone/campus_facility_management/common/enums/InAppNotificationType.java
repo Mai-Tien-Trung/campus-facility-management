@@ -20,7 +20,11 @@ public enum InAppNotificationType {
     BORROW_HANDOVER(Audience.USER, "Bàn giao thiết bị thành công"),
     BORROW_NOT_COLLECTED(Audience.USER, "Không đến nhận thiết bị"),
     RETURN_CONFIRMED(Audience.USER, "Đã xác nhận trả thiết bị"),
-    PICKUP_REMINDER(Audience.USER, "Nhắc lịch nhận thiết bị");
+    PICKUP_REMINDER(Audience.USER, "Nhắc lịch nhận thiết bị"),
+
+    BORROW_EXTENSION_APPROVED(Audience.USER, "Yêu cầu gia hạn đã được duyệt"),
+    BORROW_EXTENSION_REJECTED(Audience.USER, "Yêu cầu gia hạn đã bị từ chối"),
+    EXTENSION_CONFLICT(Audience.ADMIN, "Xung đột gia hạn mượn cần xử lý");
 
     private final Audience audience;
     private final String defaultTitle;
@@ -42,6 +46,8 @@ public enum InAppNotificationType {
             case USER_NOT_COLLECTED, USER_NOT_COLLECTED_AUTO -> BORROW_NOT_COLLECTED;
             case USER_RETURN_CONFIRMED -> RETURN_CONFIRMED;
             case USER_PICKUP_REMINDER -> PICKUP_REMINDER;
+            case USER_EXTENSION_APPROVED -> BORROW_EXTENSION_APPROVED;
+            case USER_EXTENSION_REJECTED -> BORROW_EXTENSION_REJECTED;
         };
     }
 }

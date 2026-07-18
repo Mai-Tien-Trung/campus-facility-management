@@ -28,6 +28,16 @@ public class ConflictGroupResponse {
      */
     private String conflictGroupKey;
 
+    /** Loại xung đột: {@code BORROW_VS_BORROW} (tính động) hoặc {@code EXTENSION_VS_BORROW} (đã lưu). */
+    @Builder.Default
+    private String conflictType = "BORROW_VS_BORROW";
+
+    /** ID xung đột đã lưu — chỉ có với {@code EXTENSION_VS_BORROW}; null với nhóm tính động. */
+    private UUID conflictId;
+
+    /** Thông tin yêu cầu gia hạn — chỉ có với {@code EXTENSION_VS_BORROW}. */
+    private ExtensionInfo extensionRequest;
+
     private UUID equipmentId;
     private String equipmentName;
     private ManagementType managementType;
@@ -76,5 +86,23 @@ public class ConflictGroupResponse {
         private OffsetDateTime expectedReturnDate;
         private int requestedQuantity;
         private OffsetDateTime createdAt;
+    }
+
+    /** Thông tin bên gia hạn trong một xung đột {@code EXTENSION_VS_BORROW}. */
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    public static class ExtensionInfo {
+        private UUID extensionId;
+        private UUID borrowRequestId;
+        private String requesterName;
+        private String requesterEmail;
+        private String eventPurpose;
+        private OffsetDateTime originalReturnDate;
+        private OffsetDateTime newReturnDate;
+        private String reason;
+        private int requestedQuantity;
     }
 }

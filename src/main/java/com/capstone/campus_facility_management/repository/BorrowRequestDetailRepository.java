@@ -159,4 +159,30 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
               )
             """, nativeQuery = true)
     List<String> findAllConflictingDetailIds();
+
+    /**
+     * Các dòng thiết bị của đơn khác trùng khung gia hạn [windowStart, windowEnd)
+     * cho một thiết bị, lọc theo danh sách trạng thái, loại trừ đơn hiện tại.
+     *
+     * <p>Chỉ lấy dòng chưa bị từ chối. Service tự phân loại hard/soft dựa trên
+     * {@code request.status} và cờ {@code confirmedByAdmin}. Dùng cho luồng gia hạn.</p>
+     */
+    @Query("""
+            SELECT d FROM BorrowRequestDetail d
+            JOIN FETCH d.borrowRequest r
+            JOIN FETCH d.equipment e
+            WHERE e.id = :equipmentId
+              AND r.id <> :excludeRequestId
+              AND r.status IN :statuses
+              AND d.disapprovedByAdmin = false
+              AND r.expectedBorrowDate < :windowEnd
+              AND r.expectedReturnDate > :windowStart
+            """)
+    List<BorrowRequestDetail> findOverlappingLinesForExtension(
+            @Param("equipmentId") UUID equipmentId,
+            @Param("windowStart") OffsetDateTime windowStart,
+            @Param("windowEnd") OffsetDateTime windowEnd,
+            @Param("statuses") List<BorrowStatus> statuses,
+            @Param("excludeRequestId") UUID excludeRequestId
+    );
 }

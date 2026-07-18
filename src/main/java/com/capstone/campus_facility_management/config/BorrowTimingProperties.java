@@ -18,6 +18,7 @@ public class BorrowTimingProperties {
     private Draft draft = new Draft();
     private Pickup pickup = new Pickup();
     private Email email = new Email();
+    private Extension extension = new Extension();
 
     @Data
     public static class Draft {
@@ -44,5 +45,14 @@ public class BorrowTimingProperties {
         private Duration pendingPeriod = Duration.ofHours(24);
         /** Nhắc user trước ngày nhận thiết bị. Mặc định: 24 giờ. */
         private Duration pickupBefore = Duration.ofHours(24);
+    }
+
+    @Data
+    public static class Extension {
+        /**
+         * User phải gửi yêu cầu gia hạn trước thời điểm trả hiện tại một khoảng tối thiểu
+         * (expectedReturnDate − submitBefore). Mặc định: 24 giờ.
+         */
+        private Duration submitBefore = Duration.ofHours(24);
     }
 }

@@ -6,18 +6,25 @@ import com.capstone.campus_facility_management.dto.request.borrow.BorrowDisappro
 import com.capstone.campus_facility_management.dto.request.borrow.ResolveConflictRequest;
 import com.capstone.campus_facility_management.dto.response.borrow.ConflictGroupResponse;
 import com.capstone.campus_facility_management.dto.response.borrow.ConflictSummaryResponse;
+import com.capstone.campus_facility_management.entity.BorrowExtensionRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
+import com.capstone.campus_facility_management.entity.BorrowScheduleConflict;
+import com.capstone.campus_facility_management.entity.BorrowScheduleConflict.ConflictStatus;
+import com.capstone.campus_facility_management.entity.BorrowScheduleConflictParticipant;
+import com.capstone.campus_facility_management.entity.BorrowScheduleConflictParticipant.ParticipantType;
 import com.capstone.campus_facility_management.entity.Equipment;
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.BorrowRequestDetailRepository;
+import com.capstone.campus_facility_management.repository.BorrowScheduleConflictRepository;
 import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.BorrowAdminService;
 import com.capstone.campus_facility_management.service.BorrowConflictService;
+import com.capstone.campus_facility_management.service.BorrowExtensionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -46,6 +53,8 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
     private final EquipmentRepository equipmentRepository;
     private final BorrowAdminService borrowAdminService;
     private final BorrowInventoryHelper inventoryHelper;
+    private final BorrowScheduleConflictRepository scheduleConflictRepository;
+    private final BorrowExtensionService borrowExtensionService;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Public API
@@ -79,7 +88,86 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
 
         // Sort by earliest overlap window start
         groups.sort(Comparator.comparing(g -> g.getOverlapWindow().getStart()));
+
+        // Append persisted extension conflicts (EXTENSION_VS_BORROW).
+        groups.addAll(buildExtensionConflictGroups());
         return groups;
+    }
+
+    /** Ánh xạ các xung đột gia hạn đang mở sang cùng cấu trúc ConflictGroupResponse. */
+    private List<ConflictGroupResponse> buildExtensionConflictGroups() {
+        List<BorrowScheduleConflict> open =
+                scheduleConflictRepository.findByStatusOrderByOverlapStart(ConflictStatus.OPEN);
+        if (open.isEmpty()) {
+            return List.of();
+        }
+        List<ConflictGroupResponse> result = new ArrayList<>();
+        for (BorrowScheduleConflict conflict : open) {
+            BorrowExtensionRequest extension = conflict.getExtension();
+            Equipment equipment = conflict.getEquipment();
+
+            List<ConflictGroupResponse.ConflictLineResponse> lines = new ArrayList<>();
+            ConflictGroupResponse.ExtensionInfo extensionInfo = null;
+
+            for (BorrowScheduleConflictParticipant p : conflict.getParticipants()) {
+                if (p.getParticipantType() == ParticipantType.EXTENSION) {
+                    BorrowRequest borrow = extension.getBorrowRequest();
+                    User requester = borrow != null
+                            ? userRepository.findById(borrow.getRequesterId()).orElse(null) : null;
+                    extensionInfo = ConflictGroupResponse.ExtensionInfo.builder()
+                            .extensionId(extension.getId())
+                            .borrowRequestId(p.getBorrowRequestId())
+                            .requesterName(requester != null ? requester.getFullName() : null)
+                            .requesterEmail(requester != null ? requester.getEmail() : null)
+                            .eventPurpose(borrow != null ? borrow.getEventPurpose() : null)
+                            .originalReturnDate(extension.getOriginalReturnDate())
+                            .newReturnDate(extension.getNewReturnDate())
+                            .reason(extension.getReason())
+                            .requestedQuantity(p.getRequestedQuantity())
+                            .build();
+                } else {
+                    BorrowRequestDetail detail = detailRepository.findById(p.getDetailId()).orElse(null);
+                    if (detail == null) {
+                        continue;
+                    }
+                    BorrowRequest req = detail.getBorrowRequest();
+                    User user = userRepository.findById(req.getRequesterId()).orElse(null);
+                    lines.add(ConflictGroupResponse.ConflictLineResponse.builder()
+                            .requestId(req.getId())
+                            .detailId(detail.getId())
+                            .requesterName(user != null ? user.getFullName() : null)
+                            .requesterEmail(user != null ? user.getEmail() : null)
+                            .eventPurpose(req.getEventPurpose())
+                            .eventLocation(req.getEventLocation())
+                            .expectedBorrowDate(req.getExpectedBorrowDate())
+                            .expectedReturnDate(req.getExpectedReturnDate())
+                            .requestedQuantity(detail.getRequestedQuantity())
+                            .createdAt(req.getCreatedAt())
+                            .build());
+                }
+            }
+
+            result.add(ConflictGroupResponse.builder()
+                    .conflictGroupKey("EXT::" + conflict.getId())
+                    .conflictType("EXTENSION_VS_BORROW")
+                    .conflictId(conflict.getId())
+                    .extensionRequest(extensionInfo)
+                    .equipmentId(equipment.getId())
+                    .equipmentName(equipment.getName())
+                    .managementType(equipment.getManagementType())
+                    .effectiveSupply(conflict.getEffectiveSupply())
+                    .totalQuantity(equipment.getTotalQuantity())
+                    .availableQuantity(Math.max(0, equipment.getAvailableQuantity()))
+                    .totalDemand(conflict.getTotalDemand())
+                    .shortage(conflict.getShortage())
+                    .overlapWindow(ConflictGroupResponse.OverlapWindow.builder()
+                            .start(conflict.getOverlapStart())
+                            .end(conflict.getOverlapEnd())
+                            .build())
+                    .lines(lines)
+                    .build());
+        }
+        return result;
     }
 
     @Override
@@ -87,7 +175,7 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
     public ConflictSummaryResponse getSummary() {
         List<ConflictGroupResponse> groups = getConflictGroups();
         int undecidedLines = groups.stream()
-                .mapToInt(g -> g.getLines().size())
+                .mapToInt(g -> g.getLines() != null ? g.getLines().size() : 0)
                 .sum();
         return ConflictSummaryResponse.builder()
                 .openConflictGroups(groups.size())
@@ -97,20 +185,25 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
 
     @Override
     @Transactional
-    public void resolveConflict(ResolveConflictRequest request) {
+    public void resolveConflict(ResolveConflictRequest request, UUID adminId) {
+        List<UUID> approveIds = request.getApproveDetailIds() != null
+                ? request.getApproveDetailIds() : List.of();
+        List<UUID> disapproveIds = request.getDisapproveDetailIds() != null
+                ? request.getDisapproveDetailIds() : List.of();
+
         // Validate no overlap between approve and disapprove lists
-        Set<UUID> approveSet = new HashSet<>(request.getApproveDetailIds());
-        boolean duplicateFound = request.getDisapproveDetailIds().stream()
-                .anyMatch(approveSet::contains);
+        Set<UUID> approveSet = new HashSet<>(approveIds);
+        boolean duplicateFound = disapproveIds.stream().anyMatch(approveSet::contains);
         if (duplicateFound) {
             throw new BadRequestException(
                     "Một dòng không thể vừa được duyệt vừa bị từ chối.");
         }
 
-        List<UUID> approveIds = request.getApproveDetailIds() != null
-                ? request.getApproveDetailIds() : List.of();
-        List<UUID> disapproveIds = request.getDisapproveDetailIds() != null
-                ? request.getDisapproveDetailIds() : List.of();
+        // Extension conflict branch (EXTENSION_VS_BORROW).
+        if (request.getConflictId() != null) {
+            resolveExtensionConflict(request, adminId, approveIds, disapproveIds);
+            return;
+        }
 
         if (approveIds.isEmpty() && disapproveIds.isEmpty()) {
             throw new BadRequestException("Phải chọn ít nhất một dòng để duyệt hoặc từ chối.");
@@ -146,6 +239,45 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
         }
 
         log.info("Conflict resolved: approved={}, disapproved={}", approved, disapproved);
+    }
+
+    /**
+     * Giải quyết xung đột gia hạn: admin duyệt/từ chối gia hạn, đồng thời duyệt/từ chối
+     * các dòng PENDING tranh chấp. Ghi lý do quyết định vào audit.
+     */
+    private void resolveExtensionConflict(ResolveConflictRequest request, UUID adminId,
+                                          List<UUID> approveIds, List<UUID> disapproveIds) {
+        BorrowScheduleConflict conflict = scheduleConflictRepository.findById(request.getConflictId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Extension conflict not found: " + request.getConflictId()));
+        if (conflict.getStatus() != ConflictStatus.OPEN) {
+            throw new BadRequestException("Xung đột này đã được giải quyết.");
+        }
+        boolean approveExtension = Boolean.TRUE.equals(request.getApproveExtension());
+        String note = request.getRejectNote().trim();
+
+        BorrowDisapproveDetailRequest disapprovePayload = new BorrowDisapproveDetailRequest();
+        disapprovePayload.setNote(note);
+
+        // Approve winning PENDING lines (only meaningful when rejecting the extension).
+        for (UUID detailId : approveIds) {
+            BorrowRequestDetail detail = findUndecidedDetail(detailId);
+            borrowAdminService.confirmBorrowDetail(detail.getBorrowRequest().getId(), detailId);
+        }
+        // Disapprove losing PENDING lines.
+        for (UUID detailId : disapproveIds) {
+            BorrowRequestDetail detail = findUndecidedDetail(detailId);
+            borrowAdminService.disapproveBorrowDetail(detail.getBorrowRequest().getId(), detailId, disapprovePayload);
+        }
+
+        UUID extensionId = conflict.getExtension().getId();
+        if (approveExtension) {
+            borrowExtensionService.applyExtensionApproval(extensionId, adminId, note);
+        } else {
+            borrowExtensionService.applyExtensionRejection(extensionId, adminId, note);
+        }
+        log.info("Extension conflict {} resolved by admin {}: approveExtension={}, approvedLines={}, disapprovedLines={}",
+                conflict.getId(), adminId, approveExtension, approveIds.size(), disapproveIds.size());
     }
 
     // ─────────────────────────────────────────────────────────────────────────

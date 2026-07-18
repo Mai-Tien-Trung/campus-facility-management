@@ -38,6 +38,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.Collections;
 import java.util.List;
@@ -111,8 +112,18 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
     @Override
     @Transactional
     public BorrowResponse createUrgentBorrowRequest(UrgentBorrowRequest request, UUID adminId) {
-        if (!request.getExpectedBorrowDate().isBefore(request.getExpectedReturnDate())) {
-            throw new BadRequestException("Expected borrow date must be before expected return date.");
+        OffsetDateTime expectedBorrow = request.getExpectedBorrowDate();
+        OffsetDateTime expectedReturn = request.getExpectedReturnDate();
+
+        if (!expectedBorrow.isBefore(expectedReturn)) {
+            throw new BadRequestException("Ngày trả phải sau ngày mượn.");
+        }
+
+        Duration minDuration = borrowTiming.getDraft().getWindowPeriod();
+        if (expectedReturn.isBefore(expectedBorrow.plus(minDuration))) {
+            String label = DurationDisplayUtil.formatVietnamese(minDuration);
+            throw new BadRequestException(
+                    "Thời gian trả phải cách thời gian mượn ít nhất " + label + ".");
         }
 
         User requester = userRepository.findById(request.getRequesterId())

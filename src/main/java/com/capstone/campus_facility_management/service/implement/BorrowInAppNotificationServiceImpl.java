@@ -6,6 +6,7 @@ import com.capstone.campus_facility_management.config.BorrowTimingProperties;
 import com.capstone.campus_facility_management.utils.DurationDisplayUtil;
 import com.capstone.campus_facility_management.dto.response.BorrowNotificationPayload;
 import com.capstone.campus_facility_management.dto.response.NotificationResponse;
+import com.capstone.campus_facility_management.entity.BorrowExtensionRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.entity.InAppNotification;
 import com.capstone.campus_facility_management.entity.User;
@@ -31,6 +32,7 @@ import java.util.UUID;
 public class BorrowInAppNotificationServiceImpl implements BorrowInAppNotificationService {
 
     private static final String REF_TYPE_BORROW = "borrow";
+    private static final String REF_TYPE_EXTENSION = "extension";
     private static final DateTimeFormatter DATE_TIME_FORMATTER =
             DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy", Locale.forLanguageTag("vi-VN"));
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -39,6 +41,7 @@ public class BorrowInAppNotificationServiceImpl implements BorrowInAppNotificati
     private final InAppNotificationRepository notificationRepository;
     private final UserRepository userRepository;
     private final BorrowInAppIdempotencyService idempotencyService;
+    private final BorrowExtensionInAppIdempotencyService extensionIdempotencyService;
     private final SseNotificationService sseNotificationService;
 
     @Override
@@ -87,6 +90,76 @@ public class BorrowInAppNotificationServiceImpl implements BorrowInAppNotificati
         String body = buildBody(emailType, request, extraContext);
         String idempotencyKey = type.name() + ":" + dateBucket();
         deliverBucketed(request, type, requesterId, idempotencyKey, type.getDefaultTitle(), body);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void notifyRequesterExtension(BorrowEmailType emailType, BorrowExtensionRequest extension,
+                                         String body) {
+        BorrowRequest borrow = extension.getBorrowRequest();
+        UUID requesterId = borrow.getRequesterId();
+        if (!userRepository.existsById(requesterId)) {
+            log.warn("[InApp] requester not found: {}", requesterId);
+            return;
+        }
+        InAppNotificationType type = InAppNotificationType.fromBorrowEmail(emailType);
+        deliverExtensionOnce(extension, borrow, type, requesterId, type.getDefaultTitle(), body);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void notifyAdminsExtensionConflict(BorrowExtensionRequest extension, String body) {
+        BorrowRequest borrow = extension.getBorrowRequest();
+        InAppNotificationType type = InAppNotificationType.EXTENSION_CONFLICT;
+        for (User admin : userRepository.findActiveAdmins()) {
+            deliverExtensionOnce(extension, borrow, type, admin.getId(), type.getDefaultTitle(), body);
+        }
+    }
+
+    private void deliverExtensionOnce(BorrowExtensionRequest extension, BorrowRequest borrow,
+                                      InAppNotificationType type, UUID userId,
+                                      String title, String body) {
+        if (!extensionIdempotencyService.markSent(extension.getId(), type.name(), userId)) {
+            log.debug("[InApp] {} skipped for user {} extension {}", type, userId, extension.getId());
+            return;
+        }
+        persistAndPushExtension(extension, borrow, type, userId, title, body);
+    }
+
+    private void persistAndPushExtension(BorrowExtensionRequest extension, BorrowRequest borrow,
+                                         InAppNotificationType type, UUID userId,
+                                         String title, String body) {
+        InAppNotification saved = notificationRepository.save(InAppNotification.builder()
+                .userId(userId)
+                .type(type.name())
+                .title(title)
+                .body(body)
+                .refId(borrow.getId())
+                .refType(REF_TYPE_EXTENSION)
+                .read(false)
+                .build());
+
+        BorrowNotificationPayload payload = BorrowNotificationPayload.builder()
+                .type(type.name())
+                .requestId(borrow.getId())
+                .eventPurpose(borrow.getEventPurpose())
+                .status(borrow.getStatus())
+                .message(body)
+                .timestamp(OffsetDateTime.now())
+                .build();
+
+        NotificationResponse sseData = NotificationResponse.builder()
+                .id(saved.getId())
+                .type(saved.getType())
+                .title(saved.getTitle())
+                .message(saved.getBody())
+                .isRead(false)
+                .referenceId(saved.getRefId())
+                .createdAt(saved.getCreatedAt())
+                .build();
+
+        sseNotificationService.sendToUser(userId, type.name(), sseData);
+        log.debug("[InApp] {} persisted + SSE for user {} extension {}", type, userId, extension.getId());
     }
 
     private void deliverOnce(BorrowRequest request, InAppNotificationType type, UUID userId,
@@ -166,6 +239,8 @@ public class BorrowInAppNotificationServiceImpl implements BorrowInAppNotificati
             case USER_RETURN_CONFIRMED -> "Đơn \"" + purpose + "\" đã hoàn tất — admin đã xác nhận trả.";
             case USER_PICKUP_REMINDER -> "Nhắc nhận thiết bị cho \"" + purpose + "\""
                     + (extra != null ? " — " + extra : "") + ".";
+            case USER_EXTENSION_APPROVED, USER_EXTENSION_REJECTED ->
+                    "Thông báo gia hạn cho \"" + purpose + "\".";
         };
     }
 

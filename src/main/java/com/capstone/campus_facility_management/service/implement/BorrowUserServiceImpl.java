@@ -35,6 +35,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +56,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     private final BorrowTimingProperties borrowTiming;
     private final EquipmentBorrowPenaltyService equipmentBorrowPenaltyService;
     private final com.capstone.campus_facility_management.service.UserBlacklistService blacklistService;
+    private final com.capstone.campus_facility_management.service.BorrowExtensionService borrowExtensionService;
 
     private static final List<BorrowStatus> HISTORY_STATUSES = List.of(
             BorrowStatus.APPROVED,
@@ -171,6 +173,8 @@ public class BorrowUserServiceImpl implements BorrowUserService {
         borrowRequest.setStatus(BorrowStatus.CANCELLED);
         borrowRequestRepository.save(borrowRequest);
         log.info("DRAFT cancelled: id={}, requester={}", id, requesterId);
+        // DRAFT finalized → revalidate any extension waiting on this request.
+        borrowExtensionService.revalidateWaitingExtensions(id);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -196,6 +200,8 @@ public class BorrowUserServiceImpl implements BorrowUserService {
         BorrowRequest saved = borrowRequestRepository.save(request);
         log.info("DRAFT→PENDING (manual submit): id={}, requester={}", id, requesterId);
         borrowNotificationService.onRequestCreated(saved);
+        // DRAFT left the draft pool → revalidate any extension waiting on it.
+        borrowExtensionService.revalidateWaitingExtensions(id);
         return borrowRequestMapper.toResponse(saved);
     }
 
@@ -269,6 +275,9 @@ public class BorrowUserServiceImpl implements BorrowUserService {
         borrowRequest.setActualReturnDate(OffsetDateTime.now());
 
         BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
+        // Borrow is being returned → any open extension is moot.
+        borrowExtensionService.cancelOpenExtensionsForBorrow(
+                requestId, "Đơn mượn đã được nộp trả nên yêu cầu gia hạn bị huỷ.");
         log.info("Return submitted: requestId={}, requesterId={}", requestId, requesterId);
         borrowNotificationService.onReturnSubmitted(saved);
         return borrowRequestMapper.toResponse(saved);
@@ -279,14 +288,23 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     // ─────────────────────────────────────────────────────────────────────────
 
     /**
-     * Validates that expectedBorrowDate is strictly before expectedReturnDate.
+     * Validates that expectedReturnDate is strictly after expectedBorrowDate AND
+     * is at least {@code app.borrow.draft.window-period} after expectedBorrowDate.
      * Accepts the abstract payload so it works for both create and update.
      */
     private void validateBorrowDates(BorrowRequestPayload payload) {
         OffsetDateTime borrow = BorrowTimeWindowUtil.truncateToMinute(payload.getExpectedBorrowDate());
         OffsetDateTime ret = BorrowTimeWindowUtil.truncateToMinute(payload.getExpectedReturnDate());
+
         if (!borrow.isBefore(ret)) {
-            throw new BadRequestException("Expected borrow date must be before expected return date.");
+            throw new BadRequestException("Ngày trả phải sau ngày mượn.");
+        }
+
+        Duration minDuration = borrowTiming.getDraft().getWindowPeriod();
+        if (ret.isBefore(borrow.plus(minDuration))) {
+            String label = DurationDisplayUtil.formatVietnamese(minDuration);
+            throw new BadRequestException(
+                    "Thời gian trả phải cách thời gian mượn ít nhất " + label + ".");
         }
     }
 

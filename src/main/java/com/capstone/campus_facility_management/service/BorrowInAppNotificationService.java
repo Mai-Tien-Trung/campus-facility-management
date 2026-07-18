@@ -1,6 +1,7 @@
 package com.capstone.campus_facility_management.service;
 
 import com.capstone.campus_facility_management.common.enums.BorrowEmailType;
+import com.capstone.campus_facility_management.entity.BorrowExtensionRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 
 /**
@@ -15,4 +16,8 @@ public interface BorrowInAppNotificationService {
     void notifyRequester(BorrowEmailType emailType, BorrowRequest request);
 
     void notifyRequesterReminder(BorrowEmailType emailType, BorrowRequest request, String extraContext);
+
+    void notifyRequesterExtension(BorrowEmailType emailType, BorrowExtensionRequest extension, String body);
+
+    void notifyAdminsExtensionConflict(BorrowExtensionRequest extension, String body);
 }

@@ -28,6 +28,7 @@ public class BorrowDraftPromotionScheduler {
     private final BorrowRequestRepository borrowRequestRepository;
     private final BorrowNotificationService borrowNotificationService;
     private final BorrowTimingProperties borrowTiming;
+    private final com.capstone.campus_facility_management.service.BorrowExtensionService borrowExtensionService;
 
     /** Chạy mỗi 5 phút. */
     @Scheduled(cron = "0 */5 * * * *")
@@ -46,6 +47,8 @@ public class BorrowDraftPromotionScheduler {
                 borrowRequestRepository.save(request);
                 // Thông báo admin về đơn mượn mới (chỉ gửi sau khi hết cửa sổ DRAFT)
                 borrowNotificationService.onRequestCreated(request);
+                // DRAFT rời pool → revalidate extension đang chờ đơn này.
+                borrowExtensionService.revalidateWaitingExtensions(request.getId());
                 log.info("DRAFT→PENDING promoted: id={}, requester={}", request.getId(), request.getRequesterId());
             }
 

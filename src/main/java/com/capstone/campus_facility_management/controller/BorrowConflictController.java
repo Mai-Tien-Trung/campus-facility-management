@@ -1,10 +1,12 @@
 package com.capstone.campus_facility_management.controller;
 
 import com.capstone.campus_facility_management.common.ApiResponse;
+import com.capstone.campus_facility_management.config.JwtAuthFilter;
 import com.capstone.campus_facility_management.dto.request.borrow.ResolveConflictRequest;
 import com.capstone.campus_facility_management.dto.response.borrow.ConflictGroupResponse;
 import com.capstone.campus_facility_management.dto.response.borrow.ConflictSummaryResponse;
 import com.capstone.campus_facility_management.service.BorrowConflictService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -12,6 +14,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/admin/borrow-conflicts")
@@ -49,8 +52,10 @@ public class BorrowConflictController {
      */
     @PostMapping("/resolve")
     public ResponseEntity<ApiResponse<Void>> resolveConflict(
-            @Valid @RequestBody ResolveConflictRequest request) {
-        borrowConflictService.resolveConflict(request);
+            @Valid @RequestBody ResolveConflictRequest request,
+            HttpServletRequest httpRequest) {
+        UUID adminId = (UUID) httpRequest.getAttribute(JwtAuthFilter.JWT_USER_ID_ATTRIBUTE);
+        borrowConflictService.resolveConflict(request, adminId);
         return ResponseEntity.ok(ApiResponse.ok(null, "Xung đột đã được giải quyết."));
     }
 }

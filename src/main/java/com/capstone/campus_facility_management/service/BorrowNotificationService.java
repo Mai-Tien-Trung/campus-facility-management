@@ -1,6 +1,7 @@
 package com.capstone.campus_facility_management.service;
 
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
+import com.capstone.campus_facility_management.entity.BorrowExtensionRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 
 /**
@@ -49,4 +50,17 @@ public interface BorrowNotificationService {
 
     /** Gmail reminder một lần/đơn cho user về lịch nhận thiết bị (U7 — không in-app). */
     void remindUserPickup(BorrowRequest request, java.time.Duration timeUntilDeadline);
+
+    /**
+     * Yêu cầu gia hạn được duyệt — gửi in-app + Gmail cho người mượn.
+     *
+     * @param byAdmin {@code true} nếu admin duyệt qua module xung đột; {@code false} nếu hệ thống tự duyệt
+     */
+    void onExtensionApproved(BorrowExtensionRequest extension, boolean byAdmin);
+
+    /** Yêu cầu gia hạn bị từ chối — gửi in-app + Gmail cho người mượn. */
+    void onExtensionRejected(BorrowExtensionRequest extension, boolean byAdmin);
+
+    /** Yêu cầu gia hạn vào xung đột với đơn PENDING — chỉ in-app cho admin. */
+    void onExtensionConflictOpened(BorrowExtensionRequest extension);
 }

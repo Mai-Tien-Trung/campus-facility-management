@@ -2,8 +2,10 @@ package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.BorrowEmailType;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
+import com.capstone.campus_facility_management.common.enums.InAppNotificationType;
 import com.capstone.campus_facility_management.config.BorrowTimingProperties;
 import com.capstone.campus_facility_management.utils.DurationDisplayUtil;
+import com.capstone.campus_facility_management.entity.BorrowExtensionRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.repository.UserRepository;
@@ -41,7 +43,9 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
             BorrowEmailType.USER_APPROVED,
             BorrowEmailType.USER_REJECTED,
             BorrowEmailType.USER_RETURN_CONFIRMED,
-            BorrowEmailType.USER_PICKUP_REMINDER);
+            BorrowEmailType.USER_PICKUP_REMINDER,
+            BorrowEmailType.USER_EXTENSION_APPROVED,
+            BorrowEmailType.USER_EXTENSION_REJECTED);
 
     /** In-app: không gửi A4 (huỷ DRAFT), U3 (bàn giao tại chỗ), U7 (chỉ Gmail). */
     private static final Set<BorrowEmailType> IN_APP_ENABLED = EnumSet.of(
@@ -52,7 +56,9 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
             BorrowEmailType.USER_REJECTED,
             BorrowEmailType.USER_NOT_COLLECTED,
             BorrowEmailType.USER_NOT_COLLECTED_AUTO,
-            BorrowEmailType.USER_RETURN_CONFIRMED);
+            BorrowEmailType.USER_RETURN_CONFIRMED,
+            BorrowEmailType.USER_EXTENSION_APPROVED,
+            BorrowEmailType.USER_EXTENSION_REJECTED);
 
     private static final DateTimeFormatter DATE_TIME_FORMATTER =
             DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy", Locale.forLanguageTag("vi-VN"));
@@ -61,6 +67,7 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
     private final EmailService emailService;
     private final UserRepository userRepository;
     private final BorrowEmailIdempotencyService idempotencyService;
+    private final BorrowExtensionEmailIdempotencyService extensionEmailIdempotencyService;
     private final BorrowInAppNotificationService inAppNotificationService;
     private final BorrowTimingProperties borrowTiming;
 
@@ -151,6 +158,37 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
         sendUserEmail(type, request, model);
     }
 
+    @Override
+    public void onExtensionApproved(BorrowExtensionRequest extension, boolean byAdmin) {
+        BorrowRequest borrow = extension.getBorrowRequest();
+        BorrowEmailType type = BorrowEmailType.USER_EXTENSION_APPROVED;
+        Map<String, Object> model = extensionUserModel(extension, borrow, byAdmin);
+        sendExtensionUserEmail(type, extension, model);
+        deferInApp(type, () -> inAppNotificationService.notifyRequesterExtension(
+                type, extension, extensionApprovedBody(extension, borrow, byAdmin)));
+    }
+
+    @Override
+    public void onExtensionRejected(BorrowExtensionRequest extension, boolean byAdmin) {
+        BorrowRequest borrow = extension.getBorrowRequest();
+        BorrowEmailType type = BorrowEmailType.USER_EXTENSION_REJECTED;
+        Map<String, Object> model = extensionUserModel(extension, borrow, byAdmin);
+        model.put("rejectReason", nullSafe(extension.getRejectReason()));
+        sendExtensionUserEmail(type, extension, model);
+        deferInApp(type, () -> inAppNotificationService.notifyRequesterExtension(
+                type, extension, extensionRejectedBody(extension, borrow)));
+    }
+
+    @Override
+    public void onExtensionConflictOpened(BorrowExtensionRequest extension) {
+        BorrowRequest borrow = extension.getBorrowRequest();
+        InAppNotificationType type = InAppNotificationType.EXTENSION_CONFLICT;
+        String body = "Yêu cầu gia hạn cho \"" + nullSafe(borrow.getEventPurpose())
+                + "\" cần admin giải quyết xung đột với đơn mượn khác.";
+        deferInAppExtension(type, () ->
+                inAppNotificationService.notifyAdminsExtensionConflict(extension, body));
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // Recipient routing
     // ─────────────────────────────────────────────────────────────────────────
@@ -179,6 +217,27 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
             return;
         }
         sendOneShot(type, request, email, model);
+    }
+
+    private void sendExtensionUserEmail(BorrowEmailType type, BorrowExtensionRequest extension,
+                                      Map<String, Object> model) {
+        if (!EMAIL_ENABLED.contains(type)) {
+            return;
+        }
+        BorrowRequest borrow = extension.getBorrowRequest();
+        String email = lookupRequesterEmail(borrow);
+        if (email == null) {
+            return;
+        }
+        UUID extensionId = extension.getId();
+        deferAfterCommit(() -> {
+            if (extensionEmailIdempotencyService.markSent(extensionId, type.name(), email)) {
+                emailService.sendBorrowEmail(type, email, model);
+            } else {
+                log.debug("[BorrowExtensionEmail] {} skipped — already sent to {} for extension {}",
+                        type, email, extensionId);
+            }
+        });
     }
 
     private String lookupRequesterEmail(BorrowRequest request) {
@@ -241,6 +300,10 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
         deferAfterCommit(() -> safeRunInApp(action));
     }
 
+    private void deferInAppExtension(InAppNotificationType type, Runnable action) {
+        deferAfterCommit(() -> safeRunInApp(action));
+    }
+
     private void safeRunInApp(Runnable action) {
         try {
             action.run();
@@ -282,6 +345,36 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
         Map<String, Object> model = baseUserModel(request);
         model.put("actualReturnDate", formatDate(request.getActualReturnDate()));
         return model;
+    }
+
+    private Map<String, Object> extensionUserModel(BorrowExtensionRequest extension,
+                                                   BorrowRequest borrow, boolean byAdmin) {
+        Map<String, Object> model = baseUserModel(borrow);
+        model.put("originalReturnDate", formatDate(extension.getOriginalReturnDate()));
+        model.put("newReturnDate", formatDate(extension.getNewReturnDate()));
+        model.put("extensionReason", nullSafe(extension.getReason()));
+        model.put("approvedByAdmin", byAdmin);
+        model.put("approvalMessage", byAdmin
+                ? "Quản trị viên đã duyệt yêu cầu gia hạn mượn thiết bị của bạn."
+                : "Hệ thống đã tự động duyệt yêu cầu gia hạn vì thiết bị còn trống trong khoảng thời gian gia hạn.");
+        return model;
+    }
+
+    private String extensionApprovedBody(BorrowExtensionRequest extension, BorrowRequest borrow,
+                                         boolean byAdmin) {
+        String purpose = nullSafe(borrow.getEventPurpose());
+        String prefix = byAdmin ? "Admin đã duyệt gia hạn" : "Gia hạn đã được tự động duyệt";
+        return prefix + " cho \"" + purpose + "\". Hạn trả mới: "
+                + formatDate(extension.getNewReturnDate()) + ".";
+    }
+
+    private String extensionRejectedBody(BorrowExtensionRequest extension, BorrowRequest borrow) {
+        String purpose = nullSafe(borrow.getEventPurpose());
+        String reason = extension.getRejectReason();
+        if (reason != null && !reason.isBlank()) {
+            return "Yêu cầu gia hạn cho \"" + purpose + "\" đã bị từ chối. Lý do: " + reason;
+        }
+        return "Yêu cầu gia hạn cho \"" + purpose + "\" đã bị từ chối.";
     }
 
     private Map<String, Object> baseModel(BorrowRequest request) {

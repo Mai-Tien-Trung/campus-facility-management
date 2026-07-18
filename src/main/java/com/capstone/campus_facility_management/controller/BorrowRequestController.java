@@ -4,10 +4,13 @@ import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.config.JwtAuthFilter;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowCreateRequest;
+import com.capstone.campus_facility_management.dto.request.borrow.BorrowExtensionRequestDto;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowUpdateRequest;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.ReturnEquipmentRequest;
+import com.capstone.campus_facility_management.dto.response.borrow.BorrowExtensionResponse;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
 import com.capstone.campus_facility_management.exception.BadRequestException;
+import com.capstone.campus_facility_management.service.BorrowExtensionService;
 import com.capstone.campus_facility_management.service.BorrowUserService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -23,6 +26,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.List;
 import java.util.Map;
 
 import java.util.UUID;
@@ -33,6 +37,7 @@ import java.util.UUID;
 public class BorrowRequestController {
 
     private final BorrowUserService borrowRequestService;
+    private final BorrowExtensionService borrowExtensionService;
 
     // ── POST /api/v1/borrow-requests ─────────────────────────────────────────
 
@@ -187,6 +192,58 @@ public class BorrowRequestController {
         UUID requesterId = resolveRequesterId(httpRequest);
         BorrowResponse result = borrowRequestService.returnEquipment(id, requesterId, request, allFiles);
         return ResponseEntity.ok(ApiResponse.ok(result, "Return request submitted successfully."));
+    }
+
+    // ── POST /api/v1/borrow-requests/{id}/extension ──────────────────────────
+
+    /**
+     * User gửi yêu cầu gia hạn cho đơn mượn đang BORROWED.
+     * Kết quả: APPROVED (tự duyệt) / REJECTED (trùng đơn đã duyệt) /
+     * IN_CONFLICT (trùng đơn PENDING → admin xử lý) / PENDING (chờ đơn DRAFT).
+     */
+    @PostMapping("/{id}/extension")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<BorrowExtensionResponse>> submitExtension(
+            @PathVariable UUID id,
+            @Valid @RequestBody BorrowExtensionRequestDto request,
+            HttpServletRequest httpRequest) {
+
+        UUID requesterId = resolveRequesterId(httpRequest);
+        BorrowExtensionResponse result = borrowExtensionService.submitExtension(id, requesterId, request);
+        return ResponseEntity.ok(ApiResponse.ok(result, result.getMessage()));
+    }
+
+    // ── POST /api/v1/borrow-requests/{id}/extension/preview ──────────────────
+
+    /**
+     * Xem trước kết quả gia hạn mà không lưu — giúp FE hiển thị "có thể gia hạn" trước khi gửi.
+     */
+    @PostMapping("/{id}/extension/preview")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<BorrowExtensionResponse>> previewExtension(
+            @PathVariable UUID id,
+            @Valid @RequestBody BorrowExtensionRequestDto request,
+            HttpServletRequest httpRequest) {
+
+        UUID requesterId = resolveRequesterId(httpRequest);
+        BorrowExtensionResponse result = borrowExtensionService.previewExtension(id, requesterId, request);
+        return ResponseEntity.ok(ApiResponse.ok(result, "OK"));
+    }
+
+    // ── GET /api/v1/borrow-requests/{id}/extensions ──────────────────────────
+
+    /**
+     * Lịch sử yêu cầu gia hạn của một đơn mượn (chỉ chủ đơn xem được).
+     */
+    @GetMapping("/{id}/extensions")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<List<BorrowExtensionResponse>>> getExtensions(
+            @PathVariable UUID id,
+            HttpServletRequest httpRequest) {
+
+        UUID requesterId = resolveRequesterId(httpRequest);
+        List<BorrowExtensionResponse> result = borrowExtensionService.getExtensionsForBorrow(id, requesterId);
+        return ResponseEntity.ok(ApiResponse.ok(result, "Extension history retrieved."));
     }
 
     // ── Helper ────────────────────────────────────────────────────────────────

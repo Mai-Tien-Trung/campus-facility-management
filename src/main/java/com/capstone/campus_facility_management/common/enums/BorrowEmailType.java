@@ -75,6 +75,18 @@ public enum BorrowEmailType {
     USER_PICKUP_REMINDER(
             "borrow-user-pickup-reminder",
             "[Campus FM] Nhắc lịch nhận thiết bị sắp tới",
+            Audience.USER),
+
+    /** U8 — Yêu cầu gia hạn mượn được duyệt (admin hoặc tự động) */
+    USER_EXTENSION_APPROVED(
+            "borrow-user-extension-approved",
+            "[Campus FM] Yêu cầu gia hạn mượn đã được duyệt",
+            Audience.USER),
+
+    /** U9 — Yêu cầu gia hạn mượn bị từ chối */
+    USER_EXTENSION_REJECTED(
+            "borrow-user-extension-rejected",
+            "[Campus FM] Yêu cầu gia hạn mượn đã bị từ chối",
             Audience.USER);
 
     private final String templateName;

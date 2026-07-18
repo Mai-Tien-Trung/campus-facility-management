@@ -5,6 +5,7 @@ import com.capstone.campus_facility_management.dto.response.borrow.ConflictGroup
 import com.capstone.campus_facility_management.dto.response.borrow.ConflictSummaryResponse;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Phát hiện và giải quyết xung đột mượn thiết bị ở cấp độ dòng thiết bị.
@@ -31,7 +32,11 @@ public interface BorrowConflictService {
      * Giải quyết xung đột trong một thao tác nguyên tử:
      * duyệt các dòng thắng và từ chối tất cả dòng thua với cùng một lý do.
      *
-     * @param request chứa approveDetailIds, disapproveDetailIds và rejectNote
+     * <p>Với xung đột gia hạn ({@code conflictId} != null), thêm quyết định duyệt/từ chối
+     * chính yêu cầu gia hạn qua cờ {@code approveExtension}.</p>
+     *
+     * @param request chứa approveDetailIds, disapproveDetailIds, rejectNote và (tuỳ chọn) conflictId/approveExtension
+     * @param adminId admin đang xử lý (ghi vào audit)
      */
-    void resolveConflict(ResolveConflictRequest request);
+    void resolveConflict(ResolveConflictRequest request, UUID adminId);
 }
