@@ -51,6 +51,10 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     @Override
     @Transactional
     public AuditSessionResponse createSession(CreateAuditSessionRequest request) {
+        if (request.getBatchId() != null && request.getScope() == AuditScope.BY_SERIAL) {
+            throw new BadRequestException("batchId chỉ áp dụng cho phiếu kiểm kê BY_QUANTITY.");
+        }
+
         UUID createdBy = getCurrentUserId();
 
         // 1. Tạo phiếu
@@ -63,7 +67,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         session = sessionRepository.save(session);
 
         // 2. Query equipment theo scope
-        List<Equipment> equipments = queryEquipmentByScope(request.getScope());
+        List<Equipment> equipments = queryEquipmentByScope(request);
 
         // Guard: không có thiết bị nào phù hợp scope
         if (equipments.isEmpty()) {
@@ -75,7 +79,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         List<AuditSessionItem> items = new ArrayList<>();
         for (Equipment equipment : equipments) {
             if (equipment.getManagementType() == ManagementType.BY_QUANTITY) {
-                items.addAll(buildByQuantityItems(session.getId(), equipment));
+                items.addAll(buildByQuantityItems(session.getId(), equipment, request.getBatchId()));
             } else {
                 items.addAll(buildBySerialItems(session.getId(), equipment));
             }
@@ -418,12 +422,16 @@ public class AuditSessionServiceImpl implements AuditSessionService {
      * Query equipment theo AuditScope — Fix 1: dùng query thẳng trong repository,
      * không load toàn bộ rồi filter trong Java.
      */
-    private List<Equipment> queryEquipmentByScope(AuditScope scope) {
-        return switch (scope) {
-            case ALL        -> equipmentRepository.findByDeletedAtIsNull();
-            case BY_SERIAL  -> equipmentRepository.findByDeletedAtIsNullAndManagementType(ManagementType.BY_SERIAL);
-            case BY_QUANTITY -> equipmentRepository.findByDeletedAtIsNullAndManagementType(ManagementType.BY_QUANTITY);
+    private List<Equipment> queryEquipmentByScope(CreateAuditSessionRequest request) {
+        ManagementType managementType = switch (request.getScope()) {
+            case ALL -> null;
+            case BY_SERIAL -> ManagementType.BY_SERIAL;
+            case BY_QUANTITY -> ManagementType.BY_QUANTITY;
         };
+        return equipmentRepository.findAuditCandidates(
+                managementType,
+                request.getCategoryId(),
+                request.getEquipmentId());
     }
 
     /**
@@ -431,9 +439,18 @@ public class AuditSessionServiceImpl implements AuditSessionService {
      * Phase 1: ưu tiên 1 row / lô nhập còn usableQuantity.
      * Fallback legacy: nếu thiết bị có tồn nhưng chưa có batch, vẫn tạo 1 row / equipment.
      */
-    private List<AuditSessionItem> buildByQuantityItems(UUID sessionId, Equipment equipment) {
-        List<ImportBatch> batches = importBatchRepository
-                .findByEquipmentIdAndUsableQuantityGreaterThanOrderByCreatedAtDesc(equipment.getId(), 0);
+    private List<AuditSessionItem> buildByQuantityItems(UUID sessionId, Equipment equipment, UUID requestedBatchId) {
+        List<ImportBatch> batches;
+        if (requestedBatchId != null) {
+            batches = importBatchRepository.findById(requestedBatchId)
+                    .filter(batch -> batch.getEquipment().getId().equals(equipment.getId()))
+                    .filter(batch -> batch.getUsableQuantity() > 0)
+                    .map(List::of)
+                    .orElse(List.of());
+        } else {
+            batches = importBatchRepository
+                    .findByEquipmentIdAndUsableQuantityGreaterThanOrderByCreatedAtDesc(equipment.getId(), 0);
+        }
 
         if (batches.isEmpty()) {
             if (equipment.getTotalQuantity() <= 0) {

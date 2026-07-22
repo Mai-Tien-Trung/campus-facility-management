@@ -28,7 +28,7 @@ public class AuditSessionScan {
     private UUID auditSessionId;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "audit_session_item_id", nullable = false)
+    @JoinColumn(name = "audit_session_item_id")
     private AuditSessionItem auditSessionItem;
 
     @Column(name = "equipment_id", nullable = false, updatable = false)

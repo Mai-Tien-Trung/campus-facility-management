@@ -51,4 +51,17 @@ public interface EquipmentRepository extends JpaRepository<Equipment, UUID>,
 
     /** Chỉ equipment theo ManagementType chưa soft-delete (scope = BY_SERIAL / BY_QUANTITY) */
     List<Equipment> findByDeletedAtIsNullAndManagementType(ManagementType managementType);
+
+    @Query("""
+            SELECT e FROM Equipment e
+            WHERE e.deletedAt IS NULL
+              AND (:managementType IS NULL OR e.managementType = :managementType)
+              AND (:categoryId IS NULL OR e.category.id = :categoryId)
+              AND (:equipmentId IS NULL OR e.id = :equipmentId)
+            """)
+    List<Equipment> findAuditCandidates(
+            @Param("managementType") ManagementType managementType,
+            @Param("categoryId") UUID categoryId,
+            @Param("equipmentId") UUID equipmentId
+    );
 }

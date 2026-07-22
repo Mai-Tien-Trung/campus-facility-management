@@ -6,6 +6,8 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.util.UUID;
+
 @Getter
 @Setter
 public class CreateAuditSessionRequest {
@@ -18,4 +20,13 @@ public class CreateAuditSessionRequest {
 
     @NotNull(message = "Scope không được để trống")
     private AuditScope scope;
+
+    /** Optional: giới hạn phiếu theo danh mục thiết bị. */
+    private UUID categoryId;
+
+    /** Optional: giới hạn phiếu theo một thiết bị cụ thể. */
+    private UUID equipmentId;
+
+    /** Optional: giới hạn phiếu theo một lô nhập cụ thể (chỉ áp dụng BY_QUANTITY Phase 1). */
+    private UUID batchId;
 }
