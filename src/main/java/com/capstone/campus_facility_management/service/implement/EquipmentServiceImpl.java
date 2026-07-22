@@ -22,6 +22,7 @@ import com.capstone.campus_facility_management.entity.EquipmentSku;
 import com.capstone.campus_facility_management.entity.Equipment;
 import com.capstone.campus_facility_management.entity.EquipmentBrand;
 import com.capstone.campus_facility_management.entity.EquipmentCategory;
+import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
@@ -886,6 +887,131 @@ public class EquipmentServiceImpl implements EquipmentService {
         return sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
 
+    // ─────────────────────────────────────────────────────────
+    // B2 — EXPORT BY_QUANTITY BATCH LABELS XLSX
+    // ─────────────────────────────────────────────────────────
+    @Override
+    @Transactional(readOnly = true)
+    public byte[] exportBatchLabels(UUID equipmentId, UUID batchId) {
+        Equipment equipment = findOrThrow(equipmentId);
+        if (equipment.getManagementType() != ManagementType.BY_QUANTITY) {
+            throw new BadRequestException("Chỉ hỗ trợ xuất tem lô cho thiết bị quản lý theo số lượng.");
+        }
+
+        ImportBatch batch = importBatchRepository.findById(batchId)
+                .orElseThrow(() -> new ResourceNotFoundException("Import batch not found with id: " + batchId));
+        if (!batch.getEquipment().getId().equals(equipmentId)) {
+            throw new BadRequestException("Lô nhập kho không thuộc thiết bị đã chọn.");
+        }
+        if (batch.getQuantity() <= 0) {
+            throw new BadRequestException("Lô nhập kho không có số lượng hợp lệ để xuất tem.");
+        }
+
+        try (XSSFWorkbook workbook = new XSSFWorkbook();
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+
+            Sheet sheet = workbook.createSheet("Tem kiem ke");
+            CreationHelper creationHelper = workbook.getCreationHelper();
+
+            CellStyle titleStyle = workbook.createCellStyle();
+            Font titleFont = workbook.createFont();
+            titleFont.setBold(true);
+            titleFont.setFontHeightInPoints((short) 14);
+            titleStyle.setFont(titleFont);
+
+            CellStyle headerStyle = workbook.createCellStyle();
+            Font headerFont = workbook.createFont();
+            headerFont.setBold(true);
+            headerFont.setColor(IndexedColors.WHITE.getIndex());
+            headerStyle.setFont(headerFont);
+            headerStyle.setFillForegroundColor(IndexedColors.DARK_TEAL.getIndex());
+            headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            headerStyle.setAlignment(HorizontalAlignment.CENTER);
+            headerStyle.setBorderBottom(BorderStyle.THIN);
+            headerStyle.setBorderTop(BorderStyle.THIN);
+            headerStyle.setBorderLeft(BorderStyle.THIN);
+            headerStyle.setBorderRight(BorderStyle.THIN);
+
+            CellStyle dataStyle = workbook.createCellStyle();
+            dataStyle.setBorderBottom(BorderStyle.THIN);
+            dataStyle.setBorderTop(BorderStyle.THIN);
+            dataStyle.setBorderLeft(BorderStyle.THIN);
+            dataStyle.setBorderRight(BorderStyle.THIN);
+
+            CellStyle dateStyle = workbook.createCellStyle();
+            dateStyle.cloneStyleFrom(dataStyle);
+            dateStyle.setDataFormat(creationHelper.createDataFormat().getFormat("dd/mm/yyyy"));
+
+            Row titleRow = sheet.createRow(0);
+            Cell titleCell = titleRow.createCell(0);
+            titleCell.setCellValue("Danh sách tem kiểm kê lô " + batch.getBatchCode());
+            titleCell.setCellStyle(titleStyle);
+
+            Row metaRow = sheet.createRow(1);
+            metaRow.createCell(0).setCellValue("Thiết bị");
+            metaRow.createCell(1).setCellValue(equipment.getName());
+            metaRow.createCell(2).setCellValue("Số lượng tem");
+            metaRow.createCell(3).setCellValue(batch.getQuantity());
+
+            String[] headers = {
+                    "Mã tem",
+                    "Giá trị quét",
+                    "Mã lô",
+                    "STT trong lô",
+                    "Tên thiết bị",
+                    "Danh mục",
+                    "Thương hiệu",
+                    "Số lượng lô",
+                    "Bắt đầu BH",
+                    "Hạn bảo hành",
+                    "Hợp đồng",
+                    "Nhà cung cấp",
+                    "Ghi chú"
+            };
+
+            Row headerRow = sheet.createRow(3);
+            for (int i = 0; i < headers.length; i++) {
+                Cell cell = headerRow.createCell(i);
+                cell.setCellValue(headers[i]);
+                cell.setCellStyle(headerStyle);
+            }
+
+            int sequenceWidth = Math.max(4, String.valueOf(batch.getQuantity()).length());
+            for (int index = 1; index <= batch.getQuantity(); index++) {
+                Row row = sheet.createRow(index + 3);
+                String labelNo = String.format("%0" + sequenceWidth + "d", index);
+                String labelCode = batch.getBatchCode() + "-" + labelNo;
+
+                setCell(row, 0, labelCode, dataStyle);
+                setCell(row, 1, labelCode, dataStyle);
+                setCell(row, 2, batch.getBatchCode(), dataStyle);
+                setCell(row, 3, labelNo, dataStyle);
+                setCell(row, 4, equipment.getName(), dataStyle);
+                setCell(row, 5, equipment.getCategory() != null ? equipment.getCategory().getName() : "", dataStyle);
+                setCell(row, 6, equipment.getBrand() != null ? equipment.getBrand().getName() : "", dataStyle);
+                setCell(row, 7, batch.getQuantity(), dataStyle);
+                setDateCell(row, 8, batch.getWarrantyStartedAt(), dateStyle);
+                setDateCell(row, 9, batch.getWarrantyExpiresAt(), dateStyle);
+                setCell(row, 10, batch.getContractNumber(), dataStyle);
+                setCell(row, 11, batch.getSupplier(), dataStyle);
+                setCell(row, 12, batch.getNote(), dataStyle);
+            }
+
+            sheet.createFreezePane(0, 4);
+            for (int i = 0; i < headers.length; i++) {
+                sheet.autoSizeColumn(i);
+            }
+
+            workbook.write(out);
+            log.info("Exported batch labels XLSX for batch [{}]: {} labels", batch.getBatchCode(), batch.getQuantity());
+            return out.toByteArray();
+
+        } catch (IOException e) {
+            log.error("Failed to generate batch labels XLSX", e);
+            throw new RuntimeException("Không thể tạo file Excel tem kiểm kê: " + e.getMessage(), e);
+        }
+    }
+
     /**
      * Escape giá trị CSV: wrap trong dấu ngoặc kép, escape ngoặc kép bên trong.
      * Dùng cho các field text có thể chứa dấu phẩy hoặc ngoặc kép.
@@ -893,6 +1019,26 @@ public class EquipmentServiceImpl implements EquipmentService {
     private String csvEscape(String value) {
         if (value == null) return "";
         return value.replace("\"", "\"\"");
+    }
+
+    private void setCell(Row row, int columnIndex, String value, CellStyle style) {
+        Cell cell = row.createCell(columnIndex);
+        cell.setCellValue(value == null ? "" : value);
+        cell.setCellStyle(style);
+    }
+
+    private void setCell(Row row, int columnIndex, int value, CellStyle style) {
+        Cell cell = row.createCell(columnIndex);
+        cell.setCellValue(value);
+        cell.setCellStyle(style);
+    }
+
+    private void setDateCell(Row row, int columnIndex, OffsetDateTime value, CellStyle style) {
+        Cell cell = row.createCell(columnIndex);
+        if (value != null) {
+            cell.setCellValue(java.util.Date.from(value.toInstant()));
+        }
+        cell.setCellStyle(style);
     }
 
     // ─────────────────────────────────────────────────────────

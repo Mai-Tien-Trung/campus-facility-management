@@ -265,6 +265,29 @@ public class EquipmentController {
         return ResponseEntity.ok(ApiResponse.ok(batches, "Import batches retrieved successfully."));
     }
 
+    // ── API B2: GET /api/v1/equipments/{id}/batches/{batchId}/labels/export ────────────
+    /**
+     * Tải danh sách mã tem kiểm kê cho 1 lô BY_QUANTITY.
+     * Mã tem được sinh theo format: {batchCode}-{sequence}, ví dụ IMP-GHN-20260722-001-0001.
+     * Không tạo SKU và không tạo bản ghi tem riêng trong database.
+     */
+    @GetMapping("/{id}/batches/{batchId}/labels/export")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<byte[]> exportBatchLabels(
+            @PathVariable UUID id,
+            @PathVariable UUID batchId) {
+
+        byte[] xlsx = equipmentService.exportBatchLabels(id, batchId);
+        String filename = "tem_kiem_ke_lo_" + batchId + ".xlsx";
+
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + filename + "\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType(
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(xlsx);
+    }
+
     // ── API #20: PUT /api/v1/equipments/items/{itemId}/status ──────────
     /**
      * Cập nhật trạng thái mã SKU theo matrix hợp lệ.

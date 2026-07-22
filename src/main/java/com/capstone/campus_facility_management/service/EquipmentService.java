@@ -165,6 +165,12 @@ public interface EquipmentService {
     byte[] exportEquipmentSkusCsv(UUID equipmentId, SkuStatus status);
 
     /**
+     * B2 — Export danh sách mã tem kiểm kê của 1 lô BY_QUANTITY ra Excel.
+     * Mỗi tem được sinh từ batchCode + số thứ tự trong lô, không tạo bản ghi tem riêng.
+     */
+    byte[] exportBatchLabels(UUID equipmentId, UUID batchId);
+
+    /**
      * W1 — Cập nhật thông tin bảo hành của 1 SKU (application/json).
      * - warrantyStartedAt != null  → cập nhật ngày bắt đầu bảo hành
      * - warrantyExpiresAt != null  → cập nhật ngày hết hạn
