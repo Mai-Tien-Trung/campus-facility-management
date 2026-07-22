@@ -13,7 +13,7 @@ import java.util.UUID;
  * Mỗi row đại diện cho 1 đơn vị kiểm kê:</p>
  * <ul>
  *   <li><b>BY_SERIAL:</b>   1 row / SKU — {@code skuId NOT NULL}, {@code countedQuantity NULL}</li>
- *   <li><b>BY_QUANTITY:</b> 1 row / thiết bị — {@code skuId NULL}, {@code countedQuantity nullable}</li>
+ *   <li><b>BY_QUANTITY:</b> 1 row / lô nhập — {@code batchId NOT NULL}, {@code skuId NULL}</li>
  * </ul>
  *
  * <p>Không extend BaseEntity vì {@code updated_at} được quản lý bằng
@@ -38,6 +38,13 @@ public class AuditSessionItem {
 
     @Column(name = "equipment_id", nullable = false, updatable = false)
     private UUID equipmentId;
+
+    /**
+     * UUID của lô nhập. NOT NULL với BY_QUANTITY batch-audit item.
+     * NULL với BY_SERIAL và các item legacy không có lô.
+     */
+    @Column(name = "batch_id", updatable = false)
+    private UUID batchId;
 
     // ── BY_SERIAL fields ──────────────────────────────────────────────────────
 
@@ -78,8 +85,9 @@ public class AuditSessionItem {
     // ── BY_QUANTITY fields ────────────────────────────────────────────────────
 
     /**
-     * Snapshot {@code total_quantity} của thiết bị tại thời điểm tạo phiếu.
-     * Dùng để tính delta khi complete: {@code delta = countedQuantity - systemQuantity}.
+     * Snapshot số lượng hệ thống tại thời điểm tạo phiếu.
+     * BY_QUANTITY batch item dùng usable_quantity của lô.
+     * Legacy quantity item dùng total_quantity của thiết bị.
      */
     @Column(name = "system_quantity")
     private Integer systemQuantity;

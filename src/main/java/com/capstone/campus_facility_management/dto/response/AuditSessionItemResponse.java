@@ -15,6 +15,8 @@ public class AuditSessionItemResponse {
     private UUID id;
     private UUID equipmentId;
     private String equipmentName;
+    private UUID batchId;
+    private String batchCode;
 
     // ── BY_SERIAL fields ──────────────────────────────────────────────────────
 

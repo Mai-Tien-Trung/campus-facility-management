@@ -25,6 +25,21 @@ public class ImportBatch extends BaseEntity {
     @Column(nullable = false)
     private int quantity;
 
+    /**
+     * Số lượng còn dùng được trong lô cho thiết bị BY_QUANTITY.
+     * Với BY_SERIAL, giá trị này vẫn được khởi tạo theo quantity nhưng không thay
+     * thế trạng thái SKU.
+     */
+    @Column(name = "usable_quantity", nullable = false)
+    private int usableQuantity;
+
+    /**
+     * Số lượng đã xác nhận mất sau kiểm kê cho thiết bị BY_QUANTITY.
+     */
+    @Column(name = "lost_quantity", nullable = false)
+    @Builder.Default
+    private int lostQuantity = 0;
+
     @Column(name = "warranty_expires_at")
     private OffsetDateTime warrantyExpiresAt;
 

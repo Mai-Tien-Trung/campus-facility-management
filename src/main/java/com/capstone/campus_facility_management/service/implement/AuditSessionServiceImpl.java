@@ -39,6 +39,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     private final AuditSessionItemRepository itemRepository;
     private final EquipmentRepository equipmentRepository;
     private final EquipmentSkuRepository skuRepository;
+    private final ImportBatchRepository importBatchRepository;
     private final EquipmentAuditRepository auditRepository;
     private final UserRepository userRepository;
     private final EquipmentSkuLogService skuLogService;
@@ -74,10 +75,14 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         List<AuditSessionItem> items = new ArrayList<>();
         for (Equipment equipment : equipments) {
             if (equipment.getManagementType() == ManagementType.BY_QUANTITY) {
-                items.add(buildByQuantityItem(session.getId(), equipment));
+                items.addAll(buildByQuantityItems(session.getId(), equipment));
             } else {
                 items.addAll(buildBySerialItems(session.getId(), equipment));
             }
+        }
+        if (items.isEmpty()) {
+            throw new BadRequestException(
+                    "Không có tồn kho cần kiểm trong scope: " + request.getScope());
         }
         itemRepository.saveAll(items);
 
@@ -116,16 +121,23 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         Map<UUID, String> nameCache = equipmentRepository.findAllById(equipmentIds).stream()
                 .collect(Collectors.toMap(Equipment::getId, Equipment::getName));
 
+        Set<UUID> batchIds = allItems.stream()
+                .map(AuditSessionItem::getBatchId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<UUID, String> batchCodeCache = importBatchRepository.findAllById(batchIds).stream()
+                .collect(Collectors.toMap(ImportBatch::getId, ImportBatch::getBatchCode));
+
         // Phân nhóm: BY_SERIAL (skuId != null) | BY_QUANTITY (skuId == null)
         Map<Boolean, List<AuditSessionItem>> grouped = allItems.stream()
                 .collect(Collectors.partitioningBy(i -> i.getSkuId() != null));
 
         List<AuditSessionItemResponse> bySerialItems = grouped.get(true).stream()
-                .map(i -> toItemResponse(i, false, nameCache))
+                .map(i -> toItemResponse(i, false, nameCache, batchCodeCache))
                 .toList();
 
         List<AuditSessionItemResponse> byQuantityItems = grouped.get(false).stream()
-                .map(i -> toItemResponse(i, false, nameCache))
+                .map(i -> toItemResponse(i, false, nameCache, batchCodeCache))
                 .toList();
 
         return AuditSessionDetailResponse.builder()
@@ -203,21 +215,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
 
         // ── BY_QUANTITY ──────────────────────────────────────────────────────
         List<AuditSessionItem> byQuantityItems = itemRepository.findByQuantityItemsWithCount(sessionId);
-        for (AuditSessionItem item : byQuantityItems) {
-            // Fix 5: guard null trước khi tính delta — null = admin bỏ qua, giữ nguyên
-            if (item.getCountedQuantity() == null) continue;
-            int delta = item.getCountedQuantity() - item.getSystemQuantity();
-            if (delta == 0) continue; // không có gì thay đổi
-
-            // Reuse logic cũ qua overloaded method — sessionId được gắn vào audit record
-            CreateAuditRequest auditRequest = new CreateAuditRequest();
-            auditRequest.setEquipmentId(item.getEquipmentId());
-            auditRequest.setNewQty(item.getCountedQuantity());
-            auditRequest.setReason("Kiểm kê định kỳ — phiếu: " + session.getName());
-
-            equipmentAuditService.createAudit(auditRequest, sessionId);
-            log.info("BY_QUANTITY audit: equipmentId={}, delta={}", item.getEquipmentId(), delta);
-        }
+        handleByQuantityComplete(session, byQuantityItems, adminId);
 
         // ── BY_SERIAL ────────────────────────────────────────────────────────
         List<UUID> serialEquipmentIds = itemRepository.findDistinctEquipmentIdsBySerialInSession(sessionId);
@@ -237,6 +235,103 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     // ────────────────────────────────────────────────────────────────────────
     // Private helpers
     // ────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Hoàn tất các item BY_QUANTITY.
+     *
+     * <p>Phase 1 chuyển BY_QUANTITY sang 1 item / batch. Vì vậy không được dùng
+     * countedQuantity của từng item để set thẳng totalQuantity của equipment.
+     * Thay vào đó cập nhật usable/lost ở batch rồi aggregate delta theo equipment.</p>
+     */
+    private void handleByQuantityComplete(
+            AuditSession session,
+            List<AuditSessionItem> byQuantityItems,
+            UUID adminId
+    ) {
+        if (byQuantityItems.isEmpty()) return;
+
+        Map<UUID, Integer> equipmentDeltas = new HashMap<>();
+        List<AuditSessionItem> legacyItems = new ArrayList<>();
+
+        for (AuditSessionItem item : byQuantityItems) {
+            if (item.getCountedQuantity() == null) continue;
+
+            if (item.getBatchId() == null) {
+                legacyItems.add(item);
+                continue;
+            }
+
+            ImportBatch batch = importBatchRepository.findByIdWithLock(item.getBatchId())
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Không tìm thấy lô nhập: " + item.getBatchId()));
+
+            int counted = item.getCountedQuantity();
+            if (counted > batch.getQuantity()) {
+                throw new BadRequestException(
+                        "Số lượng đếm được của lô " + batch.getBatchCode()
+                                + " không được vượt quá số lượng nhập ban đầu.");
+            }
+
+            int systemQuantity = item.getSystemQuantity() != null
+                    ? item.getSystemQuantity()
+                    : batch.getUsableQuantity();
+            int delta = counted - systemQuantity;
+            if (delta == 0) continue;
+
+            batch.setUsableQuantity(counted);
+            if (delta < 0) {
+                batch.setLostQuantity(batch.getLostQuantity() + Math.abs(delta));
+            } else {
+                batch.setLostQuantity(Math.max(0, batch.getLostQuantity() - delta));
+            }
+            importBatchRepository.save(batch);
+
+            equipmentDeltas.merge(item.getEquipmentId(), delta, Integer::sum);
+            log.info("BY_QUANTITY batch audit: batch={}, counted={}, system={}, delta={}",
+                    batch.getBatchCode(), counted, systemQuantity, delta);
+        }
+
+        for (AuditSessionItem legacyItem : legacyItems) {
+            CreateAuditRequest auditRequest = new CreateAuditRequest();
+            auditRequest.setEquipmentId(legacyItem.getEquipmentId());
+            auditRequest.setNewQty(legacyItem.getCountedQuantity());
+            auditRequest.setReason("Kiểm kê định kỳ — phiếu: " + session.getName());
+            equipmentAuditService.createAudit(auditRequest, session.getId());
+            log.info("BY_QUANTITY legacy audit: equipmentId={}, newQty={}",
+                    legacyItem.getEquipmentId(), legacyItem.getCountedQuantity());
+        }
+
+        for (Map.Entry<UUID, Integer> entry : equipmentDeltas.entrySet()) {
+            int totalDelta = entry.getValue();
+            if (totalDelta == 0) continue;
+
+            Equipment equipment = equipmentRepository.findByIdWithLock(entry.getKey())
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Không tìm thấy thiết bị: " + entry.getKey()));
+
+            int previousQty = equipment.getTotalQuantity();
+            int newQty = previousQty + totalDelta;
+            int newAvailable = Math.max(0, Math.min(equipment.getAvailableQuantity() + totalDelta, newQty));
+
+            equipment.setTotalQuantity(newQty);
+            equipment.setAvailableQuantity(newAvailable);
+            equipmentRepository.save(equipment);
+
+            EquipmentAudit audit = EquipmentAudit.builder()
+                    .equipment(equipment)
+                    .previousQty(previousQty)
+                    .newQty(newQty)
+                    .reason("Kiểm kê định kỳ theo lô — phiếu: " + session.getName()
+                            + " (delta=" + totalDelta + ")")
+                    .createdBy(adminId)
+                    .sessionId(session.getId())
+                    .build();
+            auditRepository.save(audit);
+
+            log.info("BY_QUANTITY equipment aggregate audit: equipmentId={}, delta={}, newQty={}",
+                    entry.getKey(), totalDelta, newQty);
+        }
+    }
 
     /**
      * Xử lý hoàn thành kiểm kê BY_SERIAL cho 1 thiết bị.
@@ -332,14 +427,33 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     }
 
     /**
-     * Tạo 1 AuditSessionItem cho thiết bị BY_QUANTITY.
+     * Tạo AuditSessionItem cho thiết bị BY_QUANTITY.
+     * Phase 1: ưu tiên 1 row / lô nhập còn usableQuantity.
+     * Fallback legacy: nếu thiết bị có tồn nhưng chưa có batch, vẫn tạo 1 row / equipment.
      */
-    private AuditSessionItem buildByQuantityItem(UUID sessionId, Equipment equipment) {
-        return AuditSessionItem.builder()
-                .sessionId(sessionId)
-                .equipmentId(equipment.getId())
-                .systemQuantity(equipment.getTotalQuantity())
-                .build();
+    private List<AuditSessionItem> buildByQuantityItems(UUID sessionId, Equipment equipment) {
+        List<ImportBatch> batches = importBatchRepository
+                .findByEquipmentIdAndUsableQuantityGreaterThanOrderByCreatedAtDesc(equipment.getId(), 0);
+
+        if (batches.isEmpty()) {
+            if (equipment.getTotalQuantity() <= 0) {
+                return List.of();
+            }
+            return List.of(AuditSessionItem.builder()
+                    .sessionId(sessionId)
+                    .equipmentId(equipment.getId())
+                    .systemQuantity(equipment.getTotalQuantity())
+                    .build());
+        }
+
+        return batches.stream()
+                .map(batch -> AuditSessionItem.builder()
+                        .sessionId(sessionId)
+                        .equipmentId(equipment.getId())
+                        .batchId(batch.getId())
+                        .systemQuantity(batch.getUsableQuantity())
+                        .build())
+                .toList();
     }
 
     /**
@@ -431,8 +545,10 @@ public class AuditSessionServiceImpl implements AuditSessionService {
      * Fix 4: Mapping với nameCache — dùng cho A3 (nhiều items, 1 query trước đó).
      */
     private AuditSessionItemResponse toItemResponse(AuditSessionItem item, boolean alreadyConfirmed,
-                                                    Map<UUID, String> nameCache) {
+                                                    Map<UUID, String> nameCache,
+                                                    Map<UUID, String> batchCodeCache) {
         String equipmentName = nameCache.getOrDefault(item.getEquipmentId(), "Unknown");
+        String batchCode = item.getBatchId() != null ? batchCodeCache.get(item.getBatchId()) : null;
 
         Integer delta = null;
         if (item.getSkuId() == null && item.getCountedQuantity() != null
@@ -444,6 +560,8 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 .id(item.getId())
                 .equipmentId(item.getEquipmentId())
                 .equipmentName(equipmentName)
+                .batchId(item.getBatchId())
+                .batchCode(batchCode)
                 .skuId(item.getSkuId())
                 .skuCode(item.getSkuCode())
                 .isFound(item.getIsFound())
@@ -462,6 +580,16 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     private AuditSessionItemResponse toItemResponse(AuditSessionItem item, boolean alreadyConfirmed) {
         String equipmentName = equipmentRepository.findById(item.getEquipmentId())
                 .map(Equipment::getName).orElse("Unknown");
-        return toItemResponse(item, alreadyConfirmed, Map.of(item.getEquipmentId(), equipmentName));
+        Map<UUID, String> batchCodeCache = Map.of();
+        if (item.getBatchId() != null) {
+            batchCodeCache = importBatchRepository.findById(item.getBatchId())
+                    .map(batch -> Map.of(batch.getId(), batch.getBatchCode()))
+                    .orElse(Map.of());
+        }
+        return toItemResponse(
+                item,
+                alreadyConfirmed,
+                Map.of(item.getEquipmentId(), equipmentName),
+                batchCodeCache);
     }
 }

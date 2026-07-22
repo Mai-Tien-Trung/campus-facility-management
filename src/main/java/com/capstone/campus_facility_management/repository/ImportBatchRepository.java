@@ -2,8 +2,10 @@ package com.capstone.campus_facility_management.repository;
 
 import com.capstone.campus_facility_management.entity.ImportBatch;
 import com.capstone.campus_facility_management.repository.projection.WarrantySummaryProjection;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -11,6 +13,7 @@ import org.springframework.stereotype.Repository;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Repository
@@ -35,6 +38,15 @@ public interface ImportBatchRepository extends JpaRepository<ImportBatch, UUID>,
     );
 
     List<ImportBatch> findByEquipmentIdOrderByCreatedAtDesc(UUID equipmentId);
+
+    List<ImportBatch> findByEquipmentIdAndUsableQuantityGreaterThanOrderByCreatedAtDesc(
+            UUID equipmentId,
+            int usableQuantity
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT ib FROM ImportBatch ib WHERE ib.id = :id")
+    Optional<ImportBatch> findByIdWithLock(@Param("id") UUID id);
 
     @Query("""
             SELECT ib FROM ImportBatch ib
