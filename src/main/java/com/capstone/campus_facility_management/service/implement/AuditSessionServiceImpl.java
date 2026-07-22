@@ -1,6 +1,7 @@
 package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.*;
+import com.capstone.campus_facility_management.dto.request.CompleteAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.CreateAuditRequest;
 import com.capstone.campus_facility_management.dto.request.CreateAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.ScanSkuRequest;
@@ -408,11 +409,13 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     // ────────────────────────────────────────────────────────────────────────
     @Override
     @Transactional
-    public AuditSessionResponse completeSession(UUID sessionId) {
+    public AuditSessionResponse completeSession(UUID sessionId, CompleteAuditSessionRequest request) {
         AuditSession session = getSessionOrThrow(sessionId);
         assertInProgress(session);
 
         UUID adminId = getCurrentUserId();
+        validateConfirmedMissingLabels(sessionId, request);
+        appendCompletionNotes(session, request);
 
         // ── BY_QUANTITY ──────────────────────────────────────────────────────
         List<AuditSessionItem> byQuantityItems = itemRepository.findByQuantityItemsWithCount(sessionId);
@@ -436,6 +439,111 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     // ────────────────────────────────────────────────────────────────────────
     // Private helpers
     // ────────────────────────────────────────────────────────────────────────
+
+    private void validateConfirmedMissingLabels(UUID sessionId, CompleteAuditSessionRequest request) {
+        List<AuditSessionScan> missingScans = scanRepository
+                .findByAuditSessionIdAndScanResult(sessionId, AuditScanResult.MISSING);
+        if (missingScans.isEmpty()) {
+            List<String> submittedLabels = normalizeSubmittedLabels(request);
+            if (!submittedLabels.isEmpty()) {
+                throw new BadRequestException(
+                        "Phiếu kiểm kê không có mã tem MISSING, không cần gửi confirmedLostLabels.");
+            }
+            return;
+        }
+
+        List<String> submittedLabels = normalizeSubmittedLabels(request);
+        if (submittedLabels.isEmpty()) {
+            throw new BadRequestException(
+                    "Còn " + missingScans.size()
+                            + " mã tem MISSING. Admin cần xác nhận confirmedLostLabels trước khi complete.");
+        }
+
+        Map<String, AuditSessionScan> missingByCode = missingScans.stream()
+                .collect(Collectors.toMap(
+                        scan -> scan.getLabelCode().trim(),
+                        scan -> scan,
+                        (first, ignored) -> first));
+        Map<String, List<AuditSessionScan>> missingByLabelNo = missingScans.stream()
+                .filter(scan -> scan.getLabelNo() != null && !scan.getLabelNo().isBlank())
+                .collect(Collectors.groupingBy(scan -> scan.getLabelNo().trim()));
+
+        Set<String> confirmedCodes = new HashSet<>();
+        List<String> invalidLabels = new ArrayList<>();
+        List<String> ambiguousLabels = new ArrayList<>();
+
+        for (String submitted : submittedLabels) {
+            AuditSessionScan matchedByCode = missingByCode.get(submitted);
+            if (matchedByCode != null) {
+                confirmedCodes.add(matchedByCode.getLabelCode());
+                continue;
+            }
+
+            List<AuditSessionScan> matchesByLabelNo = missingByLabelNo.getOrDefault(submitted, List.of());
+            if (matchesByLabelNo.size() == 1) {
+                confirmedCodes.add(matchesByLabelNo.getFirst().getLabelCode());
+            } else if (matchesByLabelNo.size() > 1) {
+                ambiguousLabels.add(submitted);
+            } else {
+                invalidLabels.add(submitted);
+            }
+        }
+
+        if (!ambiguousLabels.isEmpty()) {
+            throw new BadRequestException(
+                    "Một số labelNo bị trùng ở nhiều lô, vui lòng gửi mã tem đầy đủ: "
+                            + previewLabels(ambiguousLabels));
+        }
+        if (!invalidLabels.isEmpty()) {
+            throw new BadRequestException(
+                    "confirmedLostLabels có mã không thuộc danh sách MISSING: "
+                            + previewLabels(invalidLabels));
+        }
+
+        List<String> unconfirmed = missingByCode.keySet().stream()
+                .filter(labelCode -> !confirmedCodes.contains(labelCode))
+                .sorted()
+                .toList();
+        if (!unconfirmed.isEmpty()) {
+            throw new BadRequestException(
+                    "Vẫn còn " + unconfirmed.size()
+                            + " mã MISSING chưa được xác nhận: " + previewLabels(unconfirmed));
+        }
+    }
+
+    private List<String> normalizeSubmittedLabels(CompleteAuditSessionRequest request) {
+        if (request == null || request.getConfirmedLostLabels() == null) {
+            return List.of();
+        }
+        return request.getConfirmedLostLabels().stream()
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(label -> !label.isBlank())
+                .distinct()
+                .toList();
+    }
+
+    private String previewLabels(List<String> labels) {
+        int previewSize = Math.min(labels.size(), 10);
+        String preview = String.join(", ", labels.subList(0, previewSize));
+        if (labels.size() > previewSize) {
+            return preview + ", ...";
+        }
+        return preview;
+    }
+
+    private void appendCompletionNotes(AuditSession session, CompleteAuditSessionRequest request) {
+        if (request == null || request.getNotes() == null || request.getNotes().isBlank()) {
+            return;
+        }
+
+        String noteToAppend = "[Complete] " + request.getNotes().trim();
+        if (session.getNotes() == null || session.getNotes().isBlank()) {
+            session.setNotes(noteToAppend);
+        } else {
+            session.setNotes(session.getNotes() + "\n" + noteToAppend);
+        }
+    }
 
     private List<BatchAuditContext> getBatchAuditContexts(UUID sessionId) {
         List<AuditSessionItem> items = itemRepository.findAllBySessionId(sessionId).stream()

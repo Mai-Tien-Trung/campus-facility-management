@@ -1,6 +1,7 @@
 package com.capstone.campus_facility_management.service;
 
 import com.capstone.campus_facility_management.dto.request.CreateAuditSessionRequest;
+import com.capstone.campus_facility_management.dto.request.CompleteAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.ScanSkuRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateItemQuantityRequest;
 import com.capstone.campus_facility_management.dto.response.AuditSessionDetailResponse;
@@ -71,10 +72,10 @@ public interface AuditSessionService {
     Page<AuditSessionScanResultResponse> getScanResults(UUID sessionId, AuditScanResult status, Pageable pageable);
 
     /**
-     * A6 — Submit phiếu → COMPLETED, cập nhật kho cho các thiết bị có chênh lệch.
+     * A8 — Submit phiếu → COMPLETED, cập nhật kho cho các thiết bị có chênh lệch.
      * BY_QUANTITY: bỏ qua nếu countedQuantity = null hoặc delta = 0.
      * BY_SERIAL: (is_found IS NULL OR false) AND isAutoConfirmed = false → đánh dấu LOST.
      * Trả 409 nếu phiếu đã COMPLETED.
      */
-    AuditSessionResponse completeSession(UUID sessionId);
+    AuditSessionResponse completeSession(UUID sessionId, CompleteAuditSessionRequest request);
 }

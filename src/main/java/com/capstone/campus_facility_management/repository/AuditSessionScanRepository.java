@@ -21,6 +21,11 @@ public interface AuditSessionScanRepository extends JpaRepository<AuditSessionSc
             Pageable pageable
     );
 
+    List<AuditSessionScan> findByAuditSessionIdAndScanResult(
+            UUID auditSessionId,
+            AuditScanResult scanResult
+    );
+
     boolean existsByAuditSessionIdAndLabelCodeAndScanResult(
             UUID auditSessionId,
             String labelCode,

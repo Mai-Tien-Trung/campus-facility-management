@@ -2,6 +2,7 @@ package com.capstone.campus_facility_management.controller;
 
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.common.enums.AuditScanResult;
+import com.capstone.campus_facility_management.dto.request.CompleteAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.CreateAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.ScanSkuRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateItemQuantityRequest;
@@ -137,9 +138,10 @@ public class AuditSessionController {
     @PostMapping("/api/v1/audit-sessions/{id}/complete")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<AuditSessionResponse>> completeSession(
-            @PathVariable UUID id) {
+            @PathVariable UUID id,
+            @RequestBody(required = false) CompleteAuditSessionRequest request) {
         return ResponseEntity.ok(
-                ApiResponse.ok(auditSessionService.completeSession(id),
+                ApiResponse.ok(auditSessionService.completeSession(id, request),
                         "Phiếu kiểm kê hoàn thành, kho đã được cập nhật."));
     }
 }
