@@ -1,21 +1,26 @@
 package com.capstone.campus_facility_management.controller;
 
 import com.capstone.campus_facility_management.common.ApiResponse;
+import com.capstone.campus_facility_management.common.enums.AuditScanResult;
 import com.capstone.campus_facility_management.dto.request.CreateAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.ScanSkuRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateItemQuantityRequest;
 import com.capstone.campus_facility_management.dto.response.AuditSessionDetailResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionItemResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionScanResultResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionScanSummaryResponse;
 import com.capstone.campus_facility_management.service.AuditSessionService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.UUID;
 
@@ -79,7 +84,56 @@ public class AuditSessionController {
                         "Cập nhật số lượng thành công."));
     }
 
-    // ── A6: POST /api/v1/audit-sessions/{id}/complete ────────────────────────
+    // ── A6: GET /api/v1/audit-sessions/{id}/scan-template/export ─────────────
+    @GetMapping("/api/v1/audit-sessions/{id}/scan-template/export")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<byte[]> exportScanTemplate(@PathVariable UUID id) {
+        byte[] xlsx = auditSessionService.exportScanTemplate(id);
+        String filename = "mau_scan_kiem_ke_" + id + ".xlsx";
+
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + filename + "\"")
+                .contentType(MediaType.parseMediaType(
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(xlsx);
+    }
+
+    // ── A7: POST /api/v1/audit-sessions/{id}/scans/import ───────────────────
+    @PostMapping(value = "/api/v1/audit-sessions/{id}/scans/import",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<AuditSessionScanSummaryResponse>> importBatchLabelScans(
+            @PathVariable UUID id,
+            @RequestParam("file") MultipartFile file) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(auditSessionService.importBatchLabelScans(id, file),
+                        "Import kết quả scan mã tem thành công."));
+    }
+
+    // ── A7.1: GET /api/v1/audit-sessions/{id}/scan-summary ──────────────────
+    @GetMapping("/api/v1/audit-sessions/{id}/scan-summary")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<AuditSessionScanSummaryResponse>> getScanSummary(
+            @PathVariable UUID id) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(auditSessionService.getScanSummary(id),
+                        "Tổng hợp kết quả scan mã tem."));
+    }
+
+    // ── A7.2: GET /api/v1/audit-sessions/{id}/scan-results ──────────────────
+    @GetMapping("/api/v1/audit-sessions/{id}/scan-results")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<Page<AuditSessionScanResultResponse>>> getScanResults(
+            @PathVariable UUID id,
+            @RequestParam(required = false) AuditScanResult status,
+            @PageableDefault(size = 50) Pageable pageable) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(auditSessionService.getScanResults(id, status, pageable),
+                        "Chi tiết kết quả scan mã tem."));
+    }
+
+    // ── A8: POST /api/v1/audit-sessions/{id}/complete ────────────────────────
     @PostMapping("/api/v1/audit-sessions/{id}/complete")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<AuditSessionResponse>> completeSession(

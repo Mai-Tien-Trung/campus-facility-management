@@ -6,8 +6,12 @@ import com.capstone.campus_facility_management.dto.request.UpdateItemQuantityReq
 import com.capstone.campus_facility_management.dto.response.AuditSessionDetailResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionItemResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionScanResultResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionScanSummaryResponse;
+import com.capstone.campus_facility_management.common.enums.AuditScanResult;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.UUID;
 
@@ -43,6 +47,28 @@ public interface AuditSessionService {
      */
     AuditSessionItemResponse updateItemQuantity(UUID sessionId, UUID itemId,
                                                 UpdateItemQuantityRequest request);
+
+    /**
+     * A6 — Tải file Excel để Admin scan mã tem BY_QUANTITY vào cột đầu tiên.
+     * File cũng kèm sheet danh sách mã tem kỳ vọng theo các lô trong phiếu.
+     */
+    byte[] exportScanTemplate(UUID sessionId);
+
+    /**
+     * A7 — Import file Excel chứa mã tem đã scan cho BY_QUANTITY.
+     * Kết quả import sẽ replace scan result cũ của phiên và cập nhật countedQuantity từng lô.
+     */
+    AuditSessionScanSummaryResponse importBatchLabelScans(UUID sessionId, MultipartFile file);
+
+    /**
+     * Xem tổng hợp kết quả scan/import mã tem BY_QUANTITY.
+     */
+    AuditSessionScanSummaryResponse getScanSummary(UUID sessionId);
+
+    /**
+     * Xem chi tiết từng dòng result: VALID, DUPLICATE, MISSING, UNKNOWN...
+     */
+    Page<AuditSessionScanResultResponse> getScanResults(UUID sessionId, AuditScanResult status, Pageable pageable);
 
     /**
      * A6 — Submit phiếu → COMPLETED, cập nhật kho cho các thiết bị có chênh lệch.

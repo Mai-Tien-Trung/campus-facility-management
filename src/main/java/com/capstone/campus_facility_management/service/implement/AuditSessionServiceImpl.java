@@ -8,6 +8,9 @@ import com.capstone.campus_facility_management.dto.request.UpdateItemQuantityReq
 import com.capstone.campus_facility_management.dto.response.AuditSessionDetailResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionItemResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionBatchScanSummaryResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionScanResultResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionScanSummaryResponse;
 import com.capstone.campus_facility_management.entity.*;
 import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ConflictException;
@@ -19,13 +22,18 @@ import com.capstone.campus_facility_management.service.EquipmentAuditService;
 import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.poi.ss.usermodel.*;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -44,6 +52,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     private final UserRepository userRepository;
     private final EquipmentSkuLogService skuLogService;
     private final EquipmentAuditService equipmentAuditService;
+    private final AuditSessionScanRepository scanRepository;
 
     // ────────────────────────────────────────────────────────────────────────
     // A1 — Tạo phiếu + Pre-populate items
@@ -207,7 +216,195 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     }
 
     // ────────────────────────────────────────────────────────────────────────
-    // A6 — Complete phiếu → cập nhật kho
+    // A6 — Export template scan mã tem BY_QUANTITY
+    // ────────────────────────────────────────────────────────────────────────
+    @Override
+    @Transactional(readOnly = true)
+    public byte[] exportScanTemplate(UUID sessionId) {
+        AuditSession session = getSessionOrThrow(sessionId);
+        List<BatchAuditContext> contexts = getBatchAuditContexts(sessionId);
+        if (contexts.isEmpty()) {
+            throw new BadRequestException("Phiếu kiểm kê không có lô BY_QUANTITY để scan mã tem.");
+        }
+
+        try (XSSFWorkbook workbook = new XSSFWorkbook();
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+
+            CellStyle headerStyle = workbook.createCellStyle();
+            Font headerFont = workbook.createFont();
+            headerFont.setBold(true);
+            headerFont.setColor(IndexedColors.WHITE.getIndex());
+            headerStyle.setFont(headerFont);
+            headerStyle.setFillForegroundColor(IndexedColors.DARK_TEAL.getIndex());
+            headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            headerStyle.setBorderBottom(BorderStyle.THIN);
+            headerStyle.setBorderTop(BorderStyle.THIN);
+            headerStyle.setBorderLeft(BorderStyle.THIN);
+            headerStyle.setBorderRight(BorderStyle.THIN);
+
+            CellStyle dataStyle = workbook.createCellStyle();
+            dataStyle.setBorderBottom(BorderStyle.THIN);
+            dataStyle.setBorderTop(BorderStyle.THIN);
+            dataStyle.setBorderLeft(BorderStyle.THIN);
+            dataStyle.setBorderRight(BorderStyle.THIN);
+
+            Sheet scanSheet = workbook.createSheet("Scan input");
+            Row scanHeader = scanSheet.createRow(0);
+            setCell(scanHeader, 0, "Mã đã quét", headerStyle);
+            setCell(scanHeader, 1, "Ghi chú", headerStyle);
+            scanSheet.createFreezePane(0, 1);
+            scanSheet.autoSizeColumn(0);
+            scanSheet.autoSizeColumn(1);
+
+            Sheet expectedSheet = workbook.createSheet("Expected labels");
+            String[] expectedHeaders = {
+                    "Mã tem",
+                    "Mã lô",
+                    "STT trong lô",
+                    "Tên thiết bị",
+                    "Số lượng hệ thống",
+                    "Số lượng lô"
+            };
+            Row expectedHeader = expectedSheet.createRow(0);
+            for (int i = 0; i < expectedHeaders.length; i++) {
+                setCell(expectedHeader, i, expectedHeaders[i], headerStyle);
+            }
+
+            int rowIndex = 1;
+            for (BatchAuditContext context : contexts) {
+                for (int sequence = 1; sequence <= context.batch().getQuantity(); sequence++) {
+                    Row row = expectedSheet.createRow(rowIndex++);
+                    String labelNo = context.formatLabelNo(sequence);
+                    setCell(row, 0, context.labelCode(sequence), dataStyle);
+                    setCell(row, 1, context.batch().getBatchCode(), dataStyle);
+                    setCell(row, 2, labelNo, dataStyle);
+                    setCell(row, 3, context.equipment().getName(), dataStyle);
+                    setCell(row, 4, context.item().getSystemQuantity(), dataStyle);
+                    setCell(row, 5, context.batch().getQuantity(), dataStyle);
+                }
+            }
+            expectedSheet.createFreezePane(0, 1);
+            for (int i = 0; i < expectedHeaders.length; i++) {
+                expectedSheet.autoSizeColumn(i);
+            }
+
+            workbook.write(out);
+            log.info("Exported scan template for session [{}] - {}", session.getId(), session.getName());
+            return out.toByteArray();
+        } catch (IOException e) {
+            log.error("Failed to generate scan template", e);
+            throw new RuntimeException("Không thể tạo file Excel kiểm kê mã tem: " + e.getMessage(), e);
+        }
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // A7 — Import file scan mã tem BY_QUANTITY
+    // ────────────────────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public AuditSessionScanSummaryResponse importBatchLabelScans(UUID sessionId, MultipartFile file) {
+        AuditSession session = getSessionOrThrow(sessionId);
+        assertInProgress(session);
+
+        List<BatchAuditContext> contexts = getBatchAuditContexts(sessionId);
+        if (contexts.isEmpty()) {
+            throw new BadRequestException("Phiếu kiểm kê không có lô BY_QUANTITY để import mã scan.");
+        }
+
+        List<String> scannedCodes = readScannedLabelCodes(file);
+        if (scannedCodes.isEmpty()) {
+            throw new BadRequestException("File import không có mã tem nào ở cột đầu tiên.");
+        }
+
+        UUID scannedBy = getCurrentUserId();
+        scanRepository.deleteByAuditSessionId(sessionId);
+
+        Map<UUID, BatchAuditContext> contextByItemId = contexts.stream()
+                .collect(Collectors.toMap(context -> context.item().getId(), context -> context));
+        Map<String, BatchAuditContext> contextByBatchCode = contexts.stream()
+                .collect(Collectors.toMap(context -> context.batch().getBatchCode(), context -> context));
+        List<String> batchCodesByLengthDesc = contextByBatchCode.keySet().stream()
+                .sorted(Comparator.comparingInt(String::length).reversed())
+                .toList();
+
+        List<AuditSessionScan> scans = new ArrayList<>();
+        Map<UUID, Set<String>> validLabelsByItem = new HashMap<>();
+
+        for (String rawCode : scannedCodes) {
+            ScanClassification classification = classifyScanCode(
+                    sessionId,
+                    rawCode,
+                    batchCodesByLengthDesc,
+                    contextByBatchCode,
+                    scannedBy,
+                    validLabelsByItem
+            );
+            scans.add(classification.scan());
+        }
+
+        for (BatchAuditContext context : contexts) {
+            Set<String> validLabels = validLabelsByItem.getOrDefault(context.item().getId(), Set.of());
+            for (int sequence = 1; sequence <= context.batch().getQuantity(); sequence++) {
+                String expectedCode = context.labelCode(sequence);
+                if (!validLabels.contains(expectedCode)) {
+                    scans.add(buildScan(
+                            sessionId,
+                            context.item(),
+                            context.equipment().getId(),
+                            context.formatLabelNo(sequence),
+                            expectedCode,
+                            AuditScanResult.MISSING,
+                            scannedBy
+                    ));
+                }
+            }
+
+            AuditSessionItem item = context.item();
+            item.setCountedQuantity(validLabels.size());
+            itemRepository.save(item);
+        }
+
+        scanRepository.saveAll(scans);
+        log.info("Imported batch label scans: sessionId={}, scannedRows={}, totalResults={}",
+                sessionId, scannedCodes.size(), scans.size());
+
+        return buildScanSummary(sessionId, contextByItemId, scanRepository.findByAuditSessionId(sessionId));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AuditSessionScanSummaryResponse getScanSummary(UUID sessionId) {
+        getSessionOrThrow(sessionId);
+        List<BatchAuditContext> contexts = getBatchAuditContexts(sessionId);
+        Map<UUID, BatchAuditContext> contextByItemId = contexts.stream()
+                .collect(Collectors.toMap(context -> context.item().getId(), context -> context));
+        return buildScanSummary(sessionId, contextByItemId, scanRepository.findByAuditSessionId(sessionId));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<AuditSessionScanResultResponse> getScanResults(
+            UUID sessionId,
+            AuditScanResult status,
+            Pageable pageable
+    ) {
+        getSessionOrThrow(sessionId);
+        Page<AuditSessionScan> page = status == null
+                ? scanRepository.findByAuditSessionId(sessionId, pageable)
+                : scanRepository.findByAuditSessionIdAndScanResult(sessionId, status, pageable);
+
+        Set<UUID> equipmentIds = page.getContent().stream()
+                .map(AuditSessionScan::getEquipmentId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<UUID, String> equipmentNameCache = equipmentRepository.findAllById(equipmentIds).stream()
+                .collect(Collectors.toMap(Equipment::getId, Equipment::getName));
+
+        return page.map(scan -> toScanResultResponse(scan, equipmentNameCache));
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // A8 — Complete phiếu → cập nhật kho
     // ────────────────────────────────────────────────────────────────────────
     @Override
     @Transactional
@@ -239,6 +436,355 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     // ────────────────────────────────────────────────────────────────────────
     // Private helpers
     // ────────────────────────────────────────────────────────────────────────
+
+    private List<BatchAuditContext> getBatchAuditContexts(UUID sessionId) {
+        List<AuditSessionItem> items = itemRepository.findAllBySessionId(sessionId).stream()
+                .filter(item -> item.getSkuId() == null)
+                .filter(item -> item.getBatchId() != null)
+                .toList();
+
+        Set<UUID> batchIds = items.stream()
+                .map(AuditSessionItem::getBatchId)
+                .collect(Collectors.toSet());
+        Map<UUID, ImportBatch> batchMap = importBatchRepository.findAllById(batchIds).stream()
+                .collect(Collectors.toMap(ImportBatch::getId, batch -> batch));
+
+        Set<UUID> equipmentIds = items.stream()
+                .map(AuditSessionItem::getEquipmentId)
+                .collect(Collectors.toSet());
+        Map<UUID, Equipment> equipmentMap = equipmentRepository.findAllById(equipmentIds).stream()
+                .collect(Collectors.toMap(Equipment::getId, equipment -> equipment));
+
+        List<BatchAuditContext> contexts = new ArrayList<>();
+        for (AuditSessionItem item : items) {
+            ImportBatch batch = batchMap.get(item.getBatchId());
+            Equipment equipment = equipmentMap.get(item.getEquipmentId());
+            if (batch == null || equipment == null) {
+                throw new ResourceNotFoundException(
+                        "Không thể resolve lô/thiết bị cho item kiểm kê: " + item.getId());
+            }
+            contexts.add(new BatchAuditContext(item, batch, equipment));
+        }
+        return contexts;
+    }
+
+    private List<String> readScannedLabelCodes(MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new BadRequestException("File import scan không được để trống.");
+        }
+
+        try (Workbook workbook = WorkbookFactory.create(file.getInputStream())) {
+            if (workbook.getNumberOfSheets() == 0) {
+                throw new BadRequestException("File Excel không có sheet dữ liệu.");
+            }
+
+            Sheet sheet = workbook.getSheetAt(0);
+            DataFormatter formatter = new DataFormatter(Locale.ROOT);
+            List<String> codes = new ArrayList<>();
+
+            for (Row row : sheet) {
+                Cell cell = row.getCell(0);
+                String value = formatter.formatCellValue(cell).trim();
+                if (value.isBlank() || isScanInputHeader(value)) {
+                    continue;
+                }
+                codes.add(value);
+            }
+            return codes;
+        } catch (IOException e) {
+            throw new BadRequestException("Không thể đọc file Excel scan: " + e.getMessage());
+        }
+    }
+
+    private boolean isScanInputHeader(String value) {
+        String normalized = value.trim().toLowerCase(Locale.ROOT);
+        return normalized.equals("mã đã quét")
+                || normalized.equals("ma da quet")
+                || normalized.equals("mã tem")
+                || normalized.equals("ma tem")
+                || normalized.equals("label code")
+                || normalized.equals("label_code")
+                || normalized.equals("scanned label code");
+    }
+
+    private ScanClassification classifyScanCode(
+            UUID sessionId,
+            String rawCode,
+            List<String> batchCodesByLengthDesc,
+            Map<String, BatchAuditContext> contextByBatchCode,
+            UUID scannedBy,
+            Map<UUID, Set<String>> validLabelsByItem
+    ) {
+        String labelCode = rawCode == null ? "" : rawCode.trim();
+        if (labelCode.isBlank()) {
+            return new ScanClassification(buildScan(
+                    sessionId, null, null, null, "", AuditScanResult.INVALID_FORMAT, scannedBy));
+        }
+
+        for (String batchCode : batchCodesByLengthDesc) {
+            String prefix = batchCode + "-";
+            if (!labelCode.startsWith(prefix)) {
+                continue;
+            }
+
+            BatchAuditContext context = contextByBatchCode.get(batchCode);
+            String labelNoPart = labelCode.substring(prefix.length()).trim();
+            if (!isDigits(labelNoPart)) {
+                return new ScanClassification(buildScan(
+                        sessionId,
+                        context.item(),
+                        context.equipment().getId(),
+                        labelNoPart,
+                        labelCode,
+                        AuditScanResult.INVALID_FORMAT,
+                        scannedBy));
+            }
+
+            Integer sequence = parseSequence(labelNoPart);
+            if (sequence == null) {
+                return new ScanClassification(buildScan(
+                        sessionId,
+                        context.item(),
+                        context.equipment().getId(),
+                        labelNoPart,
+                        labelCode,
+                        AuditScanResult.INVALID_FORMAT,
+                        scannedBy));
+            }
+            String normalizedLabelNo = context.formatLabelNo(sequence);
+            String normalizedLabelCode = context.labelCode(sequence);
+            if (sequence < 1 || sequence > context.batch().getQuantity()) {
+                return new ScanClassification(buildScan(
+                        sessionId,
+                        context.item(),
+                        context.equipment().getId(),
+                        normalizedLabelNo,
+                        normalizedLabelCode,
+                        AuditScanResult.OUT_OF_RANGE,
+                        scannedBy));
+            }
+
+            Set<String> validLabels = validLabelsByItem.computeIfAbsent(
+                    context.item().getId(), ignored -> new HashSet<>());
+            if (validLabels.contains(normalizedLabelCode)) {
+                return new ScanClassification(buildScan(
+                        sessionId,
+                        context.item(),
+                        context.equipment().getId(),
+                        normalizedLabelNo,
+                        normalizedLabelCode,
+                        AuditScanResult.DUPLICATE,
+                        scannedBy));
+            }
+
+            validLabels.add(normalizedLabelCode);
+            return new ScanClassification(buildScan(
+                    sessionId,
+                    context.item(),
+                    context.equipment().getId(),
+                    normalizedLabelNo,
+                    normalizedLabelCode,
+                    AuditScanResult.VALID,
+                    scannedBy));
+        }
+
+        ParsedLabelCode parsed = parseByLastDash(labelCode);
+        if (parsed == null || !isDigits(parsed.labelNo())) {
+            return new ScanClassification(buildScan(
+                    sessionId, null, null, null, labelCode, AuditScanResult.INVALID_FORMAT, scannedBy));
+        }
+
+        List<ImportBatch> existingBatches = importBatchRepository.findAllByBatchCode(parsed.batchCode());
+        if (!existingBatches.isEmpty()) {
+            UUID equipmentId = existingBatches.getFirst().getEquipment().getId();
+            return new ScanClassification(buildScan(
+                    sessionId,
+                    null,
+                    equipmentId,
+                    parsed.labelNo(),
+                    labelCode,
+                    AuditScanResult.WRONG_BATCH,
+                    scannedBy));
+        }
+
+        return new ScanClassification(buildScan(
+                sessionId,
+                null,
+                null,
+                parsed.labelNo(),
+                labelCode,
+                AuditScanResult.UNKNOWN,
+                scannedBy));
+    }
+
+    private ParsedLabelCode parseByLastDash(String labelCode) {
+        int lastDash = labelCode == null ? -1 : labelCode.lastIndexOf('-');
+        if (lastDash <= 0 || lastDash >= labelCode.length() - 1) {
+            return null;
+        }
+        return new ParsedLabelCode(labelCode.substring(0, lastDash), labelCode.substring(lastDash + 1));
+    }
+
+    private boolean isDigits(String value) {
+        return value != null && !value.isBlank() && value.chars().allMatch(Character::isDigit);
+    }
+
+    private Integer parseSequence(String value) {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private AuditSessionScan buildScan(
+            UUID sessionId,
+            AuditSessionItem item,
+            UUID equipmentId,
+            String labelNo,
+            String labelCode,
+            AuditScanResult result,
+            UUID scannedBy
+    ) {
+        return AuditSessionScan.builder()
+                .auditSessionId(sessionId)
+                .auditSessionItem(item)
+                .equipmentId(equipmentId)
+                .labelNo(labelNo)
+                .labelCode(labelCode)
+                .scanResult(result)
+                .scannedBy(scannedBy)
+                .build();
+    }
+
+    private AuditSessionScanSummaryResponse buildScanSummary(
+            UUID sessionId,
+            Map<UUID, BatchAuditContext> contextByItemId,
+            List<AuditSessionScan> scans
+    ) {
+        Map<AuditScanResult, Long> counts = scans.stream()
+                .collect(Collectors.groupingBy(
+                        AuditSessionScan::getScanResult,
+                        () -> new EnumMap<>(AuditScanResult.class),
+                        Collectors.counting()));
+
+        Map<UUID, List<AuditSessionScan>> scansByItemId = scans.stream()
+                .filter(scan -> scan.getAuditSessionItem() != null)
+                .collect(Collectors.groupingBy(scan -> scan.getAuditSessionItem().getId()));
+
+        List<AuditSessionBatchScanSummaryResponse> batches = contextByItemId.values().stream()
+                .sorted(Comparator
+                        .comparing((BatchAuditContext context) -> context.equipment().getName())
+                        .thenComparing(context -> context.batch().getBatchCode()))
+                .map(context -> {
+                    List<AuditSessionScan> itemScans = scansByItemId.getOrDefault(
+                            context.item().getId(), List.of());
+                    int validCount = countResult(itemScans, AuditScanResult.VALID);
+                    int missingCount = countResult(itemScans, AuditScanResult.MISSING);
+                    return AuditSessionBatchScanSummaryResponse.builder()
+                            .auditSessionItemId(context.item().getId())
+                            .equipmentId(context.equipment().getId())
+                            .equipmentName(context.equipment().getName())
+                            .batchId(context.batch().getId())
+                            .batchCode(context.batch().getBatchCode())
+                            .systemQuantity(context.item().getSystemQuantity())
+                            .batchQuantity(context.batch().getQuantity())
+                            .validCount(validCount)
+                            .missingCount(missingCount)
+                            .countedQuantity(context.item().getCountedQuantity())
+                            .build();
+                })
+                .toList();
+
+        int totalScannedRows = scans.stream()
+                .filter(scan -> scan.getScanResult() != AuditScanResult.MISSING)
+                .mapToInt(scan -> 1)
+                .sum();
+        int updatedItemCount = (int) contextByItemId.values().stream()
+                .filter(context -> context.item().getCountedQuantity() != null)
+                .count();
+
+        return AuditSessionScanSummaryResponse.builder()
+                .sessionId(sessionId)
+                .totalScannedRows(totalScannedRows)
+                .validCount(getCount(counts, AuditScanResult.VALID))
+                .duplicateCount(getCount(counts, AuditScanResult.DUPLICATE))
+                .missingCount(getCount(counts, AuditScanResult.MISSING))
+                .unknownCount(getCount(counts, AuditScanResult.UNKNOWN))
+                .wrongBatchCount(getCount(counts, AuditScanResult.WRONG_BATCH))
+                .outOfRangeCount(getCount(counts, AuditScanResult.OUT_OF_RANGE))
+                .invalidFormatCount(getCount(counts, AuditScanResult.INVALID_FORMAT))
+                .invalidTypeCount(getCount(counts, AuditScanResult.INVALID_TYPE))
+                .updatedItemCount(updatedItemCount)
+                .batches(batches)
+                .build();
+    }
+
+    private int countResult(List<AuditSessionScan> scans, AuditScanResult result) {
+        return (int) scans.stream()
+                .filter(scan -> scan.getScanResult() == result)
+                .count();
+    }
+
+    private int getCount(Map<AuditScanResult, Long> counts, AuditScanResult result) {
+        return counts.getOrDefault(result, 0L).intValue();
+    }
+
+    private AuditSessionScanResultResponse toScanResultResponse(
+            AuditSessionScan scan,
+            Map<UUID, String> equipmentNameCache
+    ) {
+        UUID itemId = scan.getAuditSessionItem() != null ? scan.getAuditSessionItem().getId() : null;
+        UUID equipmentId = scan.getEquipmentId();
+        return AuditSessionScanResultResponse.builder()
+                .id(scan.getId())
+                .auditSessionItemId(itemId)
+                .equipmentId(equipmentId)
+                .equipmentName(equipmentId != null ? equipmentNameCache.get(equipmentId) : null)
+                .labelNo(scan.getLabelNo())
+                .labelCode(scan.getLabelCode())
+                .scanResult(scan.getScanResult())
+                .scannedAt(scan.getScannedAt())
+                .build();
+    }
+
+    private void setCell(Row row, int columnIndex, String value, CellStyle style) {
+        Cell cell = row.createCell(columnIndex);
+        cell.setCellValue(value == null ? "" : value);
+        cell.setCellStyle(style);
+    }
+
+    private void setCell(Row row, int columnIndex, Integer value, CellStyle style) {
+        Cell cell = row.createCell(columnIndex);
+        if (value != null) {
+            cell.setCellValue(value);
+        }
+        cell.setCellStyle(style);
+    }
+
+    private record BatchAuditContext(
+            AuditSessionItem item,
+            ImportBatch batch,
+            Equipment equipment
+    ) {
+        int sequenceWidth() {
+            return Math.max(4, String.valueOf(batch.getQuantity()).length());
+        }
+
+        String formatLabelNo(int sequence) {
+            return String.format("%0" + sequenceWidth() + "d", sequence);
+        }
+
+        String labelCode(int sequence) {
+            return batch.getBatchCode() + "-" + formatLabelNo(sequence);
+        }
+    }
+
+    private record ParsedLabelCode(String batchCode, String labelNo) {
+    }
+
+    private record ScanClassification(AuditSessionScan scan) {
+    }
 
     /**
      * Hoàn tất các item BY_QUANTITY.

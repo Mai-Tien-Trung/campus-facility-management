@@ -39,6 +39,8 @@ public interface ImportBatchRepository extends JpaRepository<ImportBatch, UUID>,
 
     List<ImportBatch> findByEquipmentIdOrderByCreatedAtDesc(UUID equipmentId);
 
+    List<ImportBatch> findAllByBatchCode(String batchCode);
+
     List<ImportBatch> findByEquipmentIdAndUsableQuantityGreaterThanOrderByCreatedAtDesc(
             UUID equipmentId,
             int usableQuantity

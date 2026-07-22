@@ -31,7 +31,7 @@ public class AuditSessionScan {
     @JoinColumn(name = "audit_session_item_id")
     private AuditSessionItem auditSessionItem;
 
-    @Column(name = "equipment_id", nullable = false, updatable = false)
+    @Column(name = "equipment_id", updatable = false)
     private UUID equipmentId;
 
     @Column(name = "label_no", length = 10)
