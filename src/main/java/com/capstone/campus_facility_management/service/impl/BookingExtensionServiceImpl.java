@@ -20,6 +20,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -27,13 +28,28 @@ import java.util.List;
 import java.util.UUID;
 
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class BookingExtensionServiceImpl implements BookingExtensionService {
 
     private final BookingExtensionRequestRepository extensionRepository;
     private final VenueBookingRepository bookingRepository;
     private final VenueBookingProperties venueBookingProperties;
+    private final Clock clock;
+
+    /**
+     * Lombok-generated constructor for Spring DI; kept explicit so the
+     * extra {@code Clock} parameter is obvious to test setup.
+     */
+    public BookingExtensionServiceImpl(
+            BookingExtensionRequestRepository extensionRepository,
+            VenueBookingRepository bookingRepository,
+            VenueBookingProperties venueBookingProperties,
+            Clock clock) {
+        this.extensionRepository = extensionRepository;
+        this.bookingRepository = bookingRepository;
+        this.venueBookingProperties = venueBookingProperties;
+        this.clock = clock;
+    }
 
     @Override
     @Transactional
@@ -51,7 +67,7 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
             throw new BadRequestException("Only confirmed bookings can be extended");
         }
 
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         Instant bookingEndTime = booking.getEndTime();
         Instant startTimeInstant = booking.getStartTime();
 
@@ -105,7 +121,7 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
         }
 
         // S10: Must be within operating hours
-        VenueBookingValidator.validateTimeRange(startTimeInstant, newEndTimeInstant);
+        VenueBookingValidator.validateExtensionTimeRange(startTimeInstant, newEndTimeInstant);
         VenueBookingValidator.validateWithinOperatingHours(startTimeInstant, newEndTimeInstant);
 
         // S11: Max number of APPROVED extensions per booking
@@ -151,7 +167,7 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
             throw new BadRequestException("Admin note is required");
         }
 
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         Instant startTimeInstant = extension.getBooking().getStartTime();
 
         if (approve) {
@@ -203,7 +219,7 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
     public void rejectPendingExtensions(Integer bookingId, String reason) {
         List<BookingExtensionRequest> pending = extensionRepository
                 .findByBookingIdAndStatus(bookingId, BookingExtensionRequest.ExtensionStatus.PENDING);
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         for (BookingExtensionRequest ext : pending) {
             ext.setStatus(BookingExtensionRequest.ExtensionStatus.REJECTED);
             ext.setDecidedAt(now);

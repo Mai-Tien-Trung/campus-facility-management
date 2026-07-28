@@ -15,6 +15,7 @@ import com.capstone.campus_facility_management.service.EquipmentSuggestionServic
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -22,6 +23,8 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -155,6 +158,67 @@ public class VenueBookingController {
         boolean isAdmin = isAdmin(authentication);
         VenueBookingResponse response = venueBookingService.getBookingById(email, isAdmin, id);
         return ResponseEntity.ok(ApiResponse.ok(response, "Venue booking retrieved successfully."));
+    }
+
+    // ─── Calendar schedule (FE ticket 2026-07-24) ───────────────────────────────
+
+    /**
+     * Per-venue schedule across a time range, used by the calendar view.
+     *
+     * <p>Query params:</p>
+     * <ul>
+     *   <li>{@code from}    (required) ISO-8601 lower bound (inclusive)</li>
+     *   <li>{@code to}      (required) ISO-8601 upper bound (exclusive)</li>
+     *   <li>{@code status}  (optional, repeatable) — filter statuses. If omitted, returns all.</li>
+     * </ul>
+     *
+     * <p>Backs FE hook {@code useScheduleInRange(venues, from, to)} → this endpoint.
+     * Order is {@code startTime ASC}.</p>
+     *
+     * <p><b>FE integration note (2026-07-28, ticket 2026-07-24):</b>
+     * FE was originally asked to call {@code GET /venue-bookings/{venueId}/schedule}
+     * directly. We mounted the global counterpart at {@code /sessions/calendar}
+     * (NOT plain {@code /sessions}) to avoid clashing with the pre-existing
+     * admin paginated endpoint. If FE uses a single helper for both per-venue
+     * and global calls, the helper must dispatch on the path component.</p>
+     */
+    @GetMapping("/{venueId}/schedule")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<List<VenueBookingResponse>>> getVenueSchedule(
+            @PathVariable("venueId") Integer venueId,
+            @RequestParam("from") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
+            @RequestParam("to") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
+            @RequestParam(name = "status", required = false) Collection<VenueBookingStatus> statuses
+    ) {
+        List<VenueBookingResponse> result =
+                venueBookingService.getVenueScheduleByStatuses(venueId, from, to, statuses);
+        return ResponseEntity.ok(ApiResponse.ok(result, "Venue schedule retrieved successfully."));
+    }
+
+    /**
+     * Global sessions in a time range (all venues), used by the "All bookings" calendar.
+     *
+     * <p>Path is {@code /sessions/calendar} (not plain {@code /sessions}) to avoid
+     * clashing with the pre-existing admin {@code GET /venue-bookings/sessions}
+     * which returns {@code Page<VenueBookingResponse>} with {@code ?page=&size=}.</p>
+     *
+     * <p>Query params:</p>
+     * <ul>
+     *   <li>{@code from}    (required)</li>
+     *   <li>{@code to}      (required)</li>
+     *   <li>{@code status}  (optional, repeatable)</li>
+     * </ul>
+     */
+    @GetMapping("/sessions/calendar")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<List<VenueBookingResponse>>> getSessionsInRange(
+            @RequestParam("from") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
+            @RequestParam("to") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
+            @RequestParam(name = "status", required = false) Collection<VenueBookingStatus> statuses
+    ) {
+        List<VenueBookingResponse> result =
+                venueBookingService.getSessionsInRange(from, to, statuses);
+        return ResponseEntity.ok(ApiResponse.ok(result, "Sessions in range retrieved successfully."));
     }
 
     /**

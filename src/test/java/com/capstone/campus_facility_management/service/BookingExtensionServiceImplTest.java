@@ -14,6 +14,8 @@ import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.repository.BookingExtensionRequestRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
 import com.capstone.campus_facility_management.service.impl.BookingExtensionServiceImpl;
+import com.capstone.campus_facility_management.utils.Validators.VenueBookingValidator;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -40,6 +42,7 @@ class BookingExtensionServiceImplTest {
     @Mock private VenueBookingProperties venueBookingProperties;
 
     private BookingExtensionServiceImpl service;
+    private Clock fixedClock;
 
     // Stable fixtures reused across all tests
     private UUID userId;
@@ -119,7 +122,14 @@ class BookingExtensionServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        service = new BookingExtensionServiceImpl(extensionRepository, bookingRepository, venueBookingProperties);
+        // Pin "now" to 30 minutes BEFORE booking endTime so that:
+        //   - S4 (submission deadline = endTime - leadMinutes = 15) → now is within the submission window.
+        //   - S7/S8 (newEndTime after endTime and in the future) → now < newEndTime.
+        //   - A3 (newEndTime still in the future at approval time) → now < newEndTime.
+        Instant fixedNow = Instant.parse("2026-07-20T09:30:00Z"); // endTime 10:00 - 30 min
+        fixedClock = Clock.fixed(fixedNow, ZoneOffset.UTC);
+
+        service = new BookingExtensionServiceImpl(extensionRepository, bookingRepository, venueBookingProperties, fixedClock);
 
         userId = UUID.randomUUID();
         bookingId = 1;
@@ -137,6 +147,16 @@ class BookingExtensionServiceImplTest {
         lenient().when(venueBookingProperties.getExtensionCheckinGraceMinutes()).thenReturn(10);
         lenient().when(venueBookingProperties.getMaxExtensionsPerBooking()).thenReturn(2);
         lenient().when(venueBookingProperties.getMaxExtensionHours()).thenReturn(4);
+
+        // Pin the validator's clock so its "start time cannot be in the past"
+        // check is also deterministic — otherwise it would short-circuit on
+        // real wall-clock time and mask the rules under test.
+        VenueBookingValidator.setClock(fixedClock);
+    }
+
+    @AfterEach
+    void tearDown() {
+        VenueBookingValidator.clearClock();
     }
 
     // ─────────────────────────────────────────────────────────────────────────────

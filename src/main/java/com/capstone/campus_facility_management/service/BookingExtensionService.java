@@ -75,7 +75,17 @@ public interface BookingExtensionService {
      * reaches a terminal state (NO_SHOW / CANCELLED / COMPLETED).
      *
      * @param bookingId the booking whose pending extensions should be rejected
-     * @param reason   audit note written into adminNote (e.g. "Tự động từ chối: booking đã bị NO_SHOW")
+     * @param reason   audit note written into adminNote (use one of the CASCADE_REASON_* constants)
      */
     void rejectPendingExtensions(Integer bookingId, String reason);
+
+    // ─── C1 cascade reason constants ────────────────────────────────────────────
+    // Shared so that NO_SHOW / checkout / cancel paths all write a uniform prefix.
+    // FE pattern (isCascadeAutoRejected) only matches the prefix, so the suffix
+    // can be localised freely.
+
+    String CASCADE_REASON_PREFIX = "Tự động từ chối: ";
+    String CASCADE_REASON_NO_SHOW = CASCADE_REASON_PREFIX + "booking đã bị NO_SHOW";
+    String CASCADE_REASON_CHECKOUT = CASCADE_REASON_PREFIX + "booking đã được checkout";
+    String CASCADE_REASON_CANCEL = CASCADE_REASON_PREFIX + "booking đã bị hủy";
 }

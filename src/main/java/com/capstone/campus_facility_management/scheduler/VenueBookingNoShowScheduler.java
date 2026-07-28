@@ -6,14 +6,15 @@ import com.capstone.campus_facility_management.entity.BookingExtensionRequest;
 import com.capstone.campus_facility_management.entity.VenueBooking;
 import com.capstone.campus_facility_management.repository.BookingExtensionRequestRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
+import com.capstone.campus_facility_management.service.BookingExtensionService;
 import com.capstone.campus_facility_management.service.VenueBookingPenaltyService;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -30,13 +31,24 @@ import java.util.List;
  * </ul>
  */
 @Component
-@RequiredArgsConstructor
 @Slf4j
 public class VenueBookingNoShowScheduler {
 
     private final VenueBookingRepository venueBookingRepository;
     private final BookingExtensionRequestRepository extensionRepository;
     private final VenueBookingPenaltyService penaltyService;
+    private final Clock clock;
+
+    public VenueBookingNoShowScheduler(
+            VenueBookingRepository venueBookingRepository,
+            BookingExtensionRequestRepository extensionRepository,
+            VenueBookingPenaltyService penaltyService,
+            Clock clock) {
+        this.venueBookingRepository = venueBookingRepository;
+        this.extensionRepository = extensionRepository;
+        this.penaltyService = penaltyService;
+        this.clock = clock;
+    }
 
     /**
      * Grace period after startTime (minutes) before a booking is considered a no-show.
@@ -57,7 +69,7 @@ public class VenueBookingNoShowScheduler {
         log.debug("Running scheduled task: detect NO_SHOW bookings");
 
         try {
-            Instant now = Instant.now();
+            Instant now = clock.instant();
             Instant noShowCutoff = now.minus(lateCheckInThresholdMinutes, ChronoUnit.MINUTES);
             List<VenueBooking> potentialNoShows = venueBookingRepository.findPotentialNoShows(noShowCutoff);
 
@@ -116,11 +128,11 @@ public class VenueBookingNoShowScheduler {
     private void rejectPendingExtensions(Integer bookingId) {
         List<BookingExtensionRequest> pending = extensionRepository
                 .findByBookingIdAndStatus(bookingId, BookingExtensionRequest.ExtensionStatus.PENDING);
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         for (BookingExtensionRequest ext : pending) {
             ext.setStatus(BookingExtensionRequest.ExtensionStatus.REJECTED);
             ext.setDecidedAt(now);
-            ext.setAdminNote("Tự động từ chối: booking đã bị NO_SHOW");
+            ext.setAdminNote(BookingExtensionService.CASCADE_REASON_NO_SHOW);
             extensionRepository.save(ext);
             log.info("Auto-rejected extension {} for NO_SHOW booking {}", ext.getId(), bookingId);
         }

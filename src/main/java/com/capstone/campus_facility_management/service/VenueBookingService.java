@@ -7,6 +7,7 @@ import com.capstone.campus_facility_management.dto.response.venueBooking.VenueBo
 import org.springframework.data.domain.Page;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 
 public interface VenueBookingService {
@@ -77,6 +78,36 @@ public interface VenueBookingService {
      * Dùng cho trang chi tiết phòng.
      */
     List<VenueBookingResponse> getVenueSchedule(Integer venueId, Instant from, Instant to);
+
+    /**
+     * Calendar schedule for one venue across an optional set of statuses.
+     * If {@code statuses} is null or empty, returns across all statuses
+     * (CONFIRMED, CANCELLED, COMPLETED, NO_SHOW) so FE can colour them
+     * differently without multiple round-trips.
+     *
+     * <p>Backs {@code GET /api/v1/venue-bookings/{venueId}/schedule}.</p>
+     */
+    List<VenueBookingResponse> getVenueScheduleByStatuses(
+            Integer venueId,
+            Instant from,
+            Instant to,
+            Collection<VenueBookingStatus> statuses
+    );
+
+    /**
+     * Global calendar: every booking in the time window, optionally filtered by status.
+     * Backs {@code GET /api/v1/venue-bookings/sessions/calendar}.
+     *
+     * <p><b>Note:</b> mounted at {@code /sessions/calendar} (not {@code /sessions})
+     * to avoid clashing with the pre-existing {@code GET /venue-bookings/sessions}
+     * admin/paginated endpoint, which returns {@code Page<VenueBookingResponse>}
+     * with {@code ?page=&size=} rather than {@code ?from=&to=}.</p>
+     */
+    List<VenueBookingResponse> getSessionsInRange(
+            Instant from,
+            Instant to,
+            Collection<VenueBookingStatus> statuses
+    );
 
     /**
      * Delete (admin) a venue booking by id.
