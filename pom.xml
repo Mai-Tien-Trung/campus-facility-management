@@ -200,6 +200,65 @@
 					</excludes>
 				</configuration>
 			</plugin>
+			<plugin>
+				<groupId>org.jacoco</groupId>
+				<artifactId>jacoco-maven-plugin</artifactId>
+				<version>0.8.12</version>
+				<executions>
+					<execution>
+						<id>prepare-agent</id>
+						<goals>
+							<goal>prepare-agent</goal>
+						</goals>
+					</execution>
+					<execution>
+						<id>report</id>
+						<phase>test</phase>
+						<goals>
+							<goal>report</goal>
+						</goals>
+					</execution>
+					<execution>
+						<id>penalty-system-coverage-check</id>
+						<phase>verify</phase>
+						<goals>
+							<goal>check</goal>
+						</goals>
+						<configuration>
+							<rules>
+								<!--
+								  Per-class 100% line + branch coverage gate for the penalty
+								  system.  Future regressions in this surface fail CI; other
+								  packages are intentionally unguarded (out of scope for this gate).
+								-->
+								<rule>
+									<element>CLASS</element>
+									<includes>
+										<include>com.capstone.campus_facility_management.service.impl.VenueBookingPenaltyServiceImpl</include>
+										<include>com.capstone.campus_facility_management.service.impl.EquipmentBorrowPenaltyServiceImpl</include>
+										<include>com.capstone.campus_facility_management.service.impl.UserBlacklistServiceImpl</include>
+										<include>com.capstone.campus_facility_management.controller.CredibilityController</include>
+										<include>com.capstone.campus_facility_management.controller.BlacklistController</include>
+										<include>com.capstone.campus_facility_management.controller.AdminPenaltyController</include>
+									</includes>
+									<limits>
+										<limit>
+											<counter>LINE</counter>
+											<value>COVEREDRATIO</value>
+											<minimum>1.00</minimum>
+										</limit>
+										<limit>
+											<counter>BRANCH</counter>
+											<value>COVEREDRATIO</value>
+											<minimum>1.00</minimum>
+										</limit>
+									</limits>
+								</rule>
+							</rules>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
 		</plugins>
 	</build>
 </project>

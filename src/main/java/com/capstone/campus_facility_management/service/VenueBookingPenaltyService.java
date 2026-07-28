@@ -42,8 +42,12 @@ public interface VenueBookingPenaltyService {
     int getEffectiveCredibilityTokensByEmail(String email);
 
     /**
-     * Restore tokens for all expired penalties.
-     * Called by scheduled job.
+     * Restore tokens for penalties whose expires_at has passed.
+     *
+     * <p><b>Policy change (2026-07-29):</b> this batch method is no longer
+     * scheduled. Penalties are now restored only by an admin via
+     * {@code AdminPenaltyController.restorePenalty(...)} (one at a time).
+     * The {@code expires_at} column survives as advisory metadata only.</p>
      */
     int restoreExpiredPenalties();
 

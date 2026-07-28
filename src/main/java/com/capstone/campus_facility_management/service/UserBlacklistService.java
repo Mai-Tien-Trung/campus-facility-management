@@ -50,4 +50,29 @@ public interface UserBlacklistService {
      * Auto-remove expired blacklists.
      */
     int processExpiredBlacklists();
+
+    /**
+     * Synchronize blacklist state with a user's credibility after a penalty
+     * change. Idempotent — adds the user to the blacklist if credits drop
+     * below threshold, removes them (if the row was created by the system
+     * and survives) when credits climb back.
+     *
+     * <p>Policy change (2026-07-29): triggered automatically by
+     * {@code VenueBookingPenaltyService.applyPenalty} and
+     * {@code restorePenaltyById} so FE/admin no longer need to manually
+     * black-list users whose credits drop below the threshold.</p>
+     *
+     * @param userId the user whose blacklist row may need to be created or removed
+     */
+    void syncBlacklistOnCredibilityChange(UUID userId);
+
+    /**
+     * Send a warning email to a (currently or recently) blacklisted user.
+     * Admin-only endpoint triggers this.
+     *
+     * @param userId         the user to email
+     * @param customMessage  required non-blank message from the admin
+     * @return the email address it was sent to
+     */
+    String sendWarningEmail(UUID userId, String customMessage);
 }

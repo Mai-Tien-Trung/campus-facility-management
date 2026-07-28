@@ -241,6 +241,8 @@ public class BorrowInAppNotificationServiceImpl implements BorrowInAppNotificati
                     + (extra != null ? " — " + extra : "") + ".";
             case USER_EXTENSION_APPROVED, USER_EXTENSION_REJECTED ->
                     "Thông báo gia hạn cho \"" + purpose + "\".";
+            case BLACKLIST_WARNING ->
+                    "Tài khoản của bạn hiện đang bị hạn chế. Vui lòng kiểm tra email để biết chi tiết.";
         };
     }
 

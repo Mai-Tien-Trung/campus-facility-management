@@ -8,6 +8,7 @@ import com.capstone.campus_facility_management.exception.ResourceNotFoundExcepti
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingPenaltyRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
+import com.capstone.campus_facility_management.service.UserBlacklistService;
 import com.capstone.campus_facility_management.service.VenueBookingPenaltyService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -28,6 +29,7 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
     private final VenueBookingPenaltyRepository penaltyRepository;
     private final UserRepository userRepository;
     private final VenueBookingRepository venueBookingRepository;
+    private final UserBlacklistService blacklistService;
 
     /**
      * Số tokens bị trừ khi NO_SHOW.
@@ -67,6 +69,9 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
 
         log.info("Applied penalty to user {}: {} tokens deducted, reason: {}, expires: {}",
                 user.getId(), tokensToDeduct, reason, expiresAt);
+
+        // Policy 2026-07-29: sync blacklist with the new credibility value.
+        blacklistService.syncBlacklistOnCredibilityChange(user.getId());
     }
 
     @Override
@@ -165,6 +170,10 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
 
         userRepository.save(user);
         penaltyRepository.save(penalty);
+
+        // Policy 2026-07-29: sync blacklist with the new credibility value.
+        // If credits climb back above the threshold, the system-owned blacklist row is removed.
+        blacklistService.syncBlacklistOnCredibilityChange(user.getId());
     }
 
     private PenaltyResponse toResponse(VenueBookingPenalty p) {

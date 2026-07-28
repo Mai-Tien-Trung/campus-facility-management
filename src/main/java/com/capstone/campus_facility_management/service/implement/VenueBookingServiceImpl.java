@@ -383,8 +383,13 @@ public class VenueBookingServiceImpl implements VenueBookingService {
 
         java.util.Collection<VenueBookingStatus> safe =
                 statuses == null ? java.util.Collections.emptyList() : statuses;
-        return venueBookingRepository
-                .findVenueScheduleByStatuses(venueId, from, to, safe).stream()
+        // Dispatch on empty to avoid a Hibernate 7 parameter-renaming bug that
+        // affects two-clause predicates over a single Collection parameter
+        // (`:statuses` gets renamed to `:statuses_1` in the second reference).
+        java.util.List<VenueBooking> rows = safe.isEmpty()
+                ? venueBookingRepository.findVenueScheduleAllStatuses(venueId, from, to)
+                : venueBookingRepository.findVenueScheduleByStatuses(venueId, from, to, safe);
+        return rows.stream()
                 .map(this::toResponse)
                 .toList();
     }
@@ -408,8 +413,11 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         }
         java.util.Collection<VenueBookingStatus> safe =
                 statuses == null ? java.util.Collections.emptyList() : statuses;
-        return venueBookingRepository
-                .findSessionsByStatuses(from, to, safe).stream()
+        // See getScheduleInRange for the empty-dispatch rationale.
+        java.util.List<VenueBooking> rows = safe.isEmpty()
+                ? venueBookingRepository.findSessionsAllStatuses(from, to)
+                : venueBookingRepository.findSessionsByStatuses(from, to, safe);
+        return rows.stream()
                 .map(this::toResponse)
                 .toList();
     }

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8">
+  <title>Cảnh báo tài khoản</title>
+</head>
+<body style="font-family: Arial, sans-serif; max-width:600px; margin:0 auto; padding:24px; color:#222;">
+  <div style="background:#fff3e0; border-left:4px solid #c62828; padding:16px 20px; margin-bottom:20px;">
+    <h2 style="color:#c62828; margin:0 0 8px 0;">Cảnh báo tài khoản bị hạn chế</h2>
+    <p style="margin:0; color:#666;">Điểm uy tín hiện tại:
+      <strong th:text="${currentCredits}">0</strong>/100
+    </p>
+  </div>
+
+  <p>Xin chào <span th:text="${recipientEmail}">user</span>,</p>
+  <p>
+    Tài khoản của bạn hiện đang nằm trong <strong>danh sách hạn chế</strong> do điểm uy tín
+    (credibility tokens) đã giảm xuống dưới ngưỡng cho phép. Trong thời gian bị hạn chế,
+    bạn có thể không thể đặt sân hoặc tạo đơn mượn thiết bị mới.
+  </p>
+
+  <div th:if="${customMessage}"
+       style="margin:20px 0; padding:16px 20px; background:#fffde7; border:1px solid #ffe082; border-radius:4px;">
+    <p style="margin:0 0 8px 0;"><strong>Thông báo từ quản trị viên:</strong></p>
+    <p style="margin:0; white-space:pre-wrap;" th:text="${customMessage}"></p>
+  </div>
+
+  <p>
+    Để được hỗ trợ hoặc khiếu nại, vui lòng liên hệ phòng quản trị cơ sở vật chất
+    của trường. Điểm uy tín có thể được khôi phục bởi quản trị viên khi bạn đã giải
+    quyết các vi phạm trước đó.
+  </p>
+
+  <hr style="border:none; border-top:1px solid #eee; margin:24px 0;">
+  <p style="font-size:12px; color:#888;">
+    Email tự động từ hệ thống Campus Facility Management.
+    Vui lòng không phản hồi trực tiếp email này.
+  </p>
+</body>
+</html>

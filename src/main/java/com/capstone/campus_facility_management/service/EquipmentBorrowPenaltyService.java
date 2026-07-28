@@ -38,10 +38,4 @@ public interface EquipmentBorrowPenaltyService {
      * Get total active penalty tokens for a user.
      */
     int getActivePenaltyTokens(UUID userId);
-
-    /**
-     * Restore tokens for all expired penalties.
-     * Called by scheduled job.
-     */
-    int restoreExpiredPenalties();
 }
