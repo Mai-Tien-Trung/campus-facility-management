@@ -20,7 +20,7 @@ import com.capstone.campus_facility_management.service.VenueBookingService;
 import com.capstone.campus_facility_management.utils.Validators.VenueBookingValidator;
 import com.capstone.campus_facility_management.config.VenueBookingProperties;
 import com.capstone.campus_facility_management.dto.request.venueBooking.VenueBookingUpdateRequest;
-import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -30,12 +30,13 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 @Service
-@RequiredArgsConstructor
+@Slf4j
 public class VenueBookingServiceImpl implements VenueBookingService {
 
     private final VenueBookingRepository venueBookingRepository;
@@ -44,6 +45,24 @@ public class VenueBookingServiceImpl implements VenueBookingService {
     private final UserBlacklistService blacklistService;
     private final BookingExtensionService extensionService;
     private final VenueBookingProperties venueBookingProperties;
+    private final Clock clock;
+
+    public VenueBookingServiceImpl(
+            VenueBookingRepository venueBookingRepository,
+            VenueRepository venueRepository,
+            UserRepository userRepository,
+            UserBlacklistService blacklistService,
+            BookingExtensionService extensionService,
+            VenueBookingProperties venueBookingProperties,
+            Clock clock) {
+        this.venueBookingRepository = venueBookingRepository;
+        this.venueRepository = venueRepository;
+        this.userRepository = userRepository;
+        this.blacklistService = blacklistService;
+        this.extensionService = extensionService;
+        this.venueBookingProperties = venueBookingProperties;
+        this.clock = clock;
+    }
 
     @jakarta.annotation.PostConstruct
     public void init() {
@@ -106,7 +125,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
                 .startTime(request.getStartTime())
                 .endTime(request.getEndTime())
                 .eventName(request.getEventName())
-                .createdAt(Instant.now())
+                .createdAt(clock.instant())
                 .status(VenueBookingStatus.CONFIRMED)
                 .checkInStatus(VenueCheckInStatus.NOT_CHECKED_IN)
                 .build();
@@ -120,7 +139,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
     @Override
     @Transactional(readOnly = true)
     public List<VenueBookingResponse> getActiveBookings() {
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         return venueBookingRepository.findActiveBookings(now).stream()
                 .map(this::toResponse)
                 .toList();
@@ -168,7 +187,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
 
         // C1 cascade: reject any PENDING extensions when booking is completed
         extensionService.rejectPendingExtensions(bookingId,
-                "Tự động từ chối: booking đã được checkout");
+                BookingExtensionService.CASCADE_REASON_CHECKOUT);
 
         VenueBookingResponse response = toResponse(saved);
 
@@ -292,7 +311,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
             throw new BadRequestException("Booking has no createdAt timestamp — cannot validate cancel window");
         }
         Instant deadline = booking.getCreatedAt().plusSeconds(cancelWindowHours * 3600L);
-        if (Instant.now().isAfter(deadline)) {
+        if (clock.instant().isAfter(deadline)) {
             throw new BadRequestException(
                     "Cancel window expired. Bookings can only be cancelled within " +
                             cancelWindowHours + " hour(s) of creation."
@@ -304,7 +323,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
 
         // C1 cascade: reject any PENDING extensions when booking is cancelled
         extensionService.rejectPendingExtensions(id,
-                "Tự động từ chối: booking đã bị hủy");
+                BookingExtensionService.CASCADE_REASON_CANCEL);
 
         return toResponse(saved);
     }
@@ -332,6 +351,65 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         }
 
         return venueBookingRepository.findVenueSchedule(venueId, from, to).stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    /**
+     * Per-venue schedule with optional status filter (calendar view).
+     * Backs {@code GET /api/v1/venue-bookings/{venueId}/schedule}.
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public List<VenueBookingResponse> getVenueScheduleByStatuses(
+            Integer venueId,
+            Instant from,
+            Instant to,
+            java.util.Collection<VenueBookingStatus> statuses
+    ) {
+        if (venueId == null) {
+            throw new BadRequestException("Venue id is required");
+        }
+        if (from == null || to == null) {
+            throw new BadRequestException("From and to are required");
+        }
+        if (!to.isAfter(from)) {
+            throw new BadRequestException("'to' must be after 'from'");
+        }
+
+        if (!venueRepository.existsById(venueId)) {
+            throw new ResourceNotFoundException("Venue not found with id: " + venueId);
+        }
+
+        java.util.Collection<VenueBookingStatus> safe =
+                statuses == null ? java.util.Collections.emptyList() : statuses;
+        return venueBookingRepository
+                .findVenueScheduleByStatuses(venueId, from, to, safe).stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    /**
+     * Global calendar: every booking in the time window across all venues,
+     * optionally filtered by status. Backs {@code GET /api/v1/venue-bookings/sessions/calendar}.
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public List<VenueBookingResponse> getSessionsInRange(
+            Instant from,
+            Instant to,
+            java.util.Collection<VenueBookingStatus> statuses
+    ) {
+        if (from == null || to == null) {
+            throw new BadRequestException("From and to are required");
+        }
+        if (!to.isAfter(from)) {
+            throw new BadRequestException("'to' must be after 'from'");
+        }
+        java.util.Collection<VenueBookingStatus> safe =
+                statuses == null ? java.util.Collections.emptyList() : statuses;
+        return venueBookingRepository
+                .findSessionsByStatuses(from, to, safe).stream()
                 .map(this::toResponse)
                 .toList();
     }
@@ -457,7 +535,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         // (HTTP 200 + data=null) thay vì ném ResourceNotFoundException (HTTP 404).
         // Lý do: endpoint này dùng cho UI "venue detail page" — nếu không có
         // booking active thì vẫn là 1 kết quả hợp lệ, không phải lỗi.
-        return venueBookingRepository.findActiveBookingByVenueId(venueId, Instant.now())
+        return venueBookingRepository.findActiveBookingByVenueId(venueId, clock.instant())
                 .map(this::toResponse)
                 .orElse(null);
     }
@@ -480,7 +558,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         }
 
         // Validate edit window - cannot edit if booking has already started
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         if (now.isAfter(booking.getStartTime())) {
             throw new BadRequestException(
                     "Booking cannot be updated after the start time has passed. " +
@@ -542,7 +620,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         }
 
         // Track edit info
-        booking.setLastEditedAt(Instant.now());
+        booking.setLastEditedAt(clock.instant());
         booking.setEditCount(booking.getEditCount() != null ? booking.getEditCount() + 1 : 1);
 
         VenueBooking saved = venueBookingRepository.save(booking);

@@ -12,6 +12,7 @@ import com.capstone.campus_facility_management.exception.ResourceNotFoundExcepti
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -23,9 +24,34 @@ public final class VenueBookingValidator {
     private VenueBookingValidator(){    }
 
     private static final ZoneId DEFAULT_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
-    
+
     private static VenueBookingProperties properties;
-    
+
+    /**
+     * Mutable clock so unit tests can pin "now" to a deterministic instant
+     * without rewriting the public API of every validator method. Production
+     * default is {@link Clock#systemUTC()} so behaviour is unchanged.
+     */
+    private static volatile Clock clock = Clock.systemUTC();
+
+    /**
+     * Set the validator clock (for tests only). Production code should not
+     * call this — Spring users should rely on the {@code Clock} bean wired
+     * into service code, and validator calls from services should pass the
+     * bookended {@code now()} when present.
+     */
+    public static void setClock(Clock testClock) {
+        clock = testClock;
+    }
+
+    public static void clearClock() {
+        clock = Clock.systemUTC();
+    }
+
+    private static Instant now() {
+        return clock.instant();
+    }
+
     public static void setProperties(VenueBookingProperties props) {
         properties = props;
     }
@@ -69,9 +95,26 @@ public final class VenueBookingValidator {
         if (startTime == null || endTime == null) {
             throw new BadRequestException("Start time and end time are required");
         }
-        if (startTime.isBefore(Instant.now())) {
+        if (startTime.isBefore(now())) {
             throw new BadRequestException("Booking start time cannot be in the past");
         }
+        validateTimeRangeShape(startTime, endTime);
+    }
+
+    /**
+     * Like {@link #validateTimeRange(Instant, Instant)}, but skips the
+     * "start time cannot be in the past" guard. Used by extension flows
+     * where the booking start time has legitimately already passed
+     * (the user is mid-booking or about to start).
+     */
+    public static void validateExtensionTimeRange(Instant startTime, Instant endTime) {
+        if (startTime == null || endTime == null) {
+            throw new BadRequestException("Start time and end time are required");
+        }
+        validateTimeRangeShape(startTime, endTime);
+    }
+
+    private static void validateTimeRangeShape(Instant startTime, Instant endTime) {
         if (!endTime.isAfter(startTime)) {
             throw new BadRequestException("End time must be after start time");
         }
@@ -197,7 +240,7 @@ public final class VenueBookingValidator {
             throw new BadRequestException("Booking start time is required");
         }
 
-        Instant now = Instant.now();
+        Instant now = now();
         Instant earliestCheckInTime = bookingStartTime.minus(allowedMinutesBefore, ChronoUnit.MINUTES);
 
         if (now.isBefore(earliestCheckInTime)) {
@@ -211,14 +254,14 @@ public final class VenueBookingValidator {
         if (bookingStartTime == null) {
             return false;
         }
-        return Instant.now().isAfter(bookingStartTime);
+        return now().isAfter(bookingStartTime);
     }
 
     public static long getCheckInDelayMinutes(Instant bookingStartTime) {
         if (bookingStartTime == null) {
             return 0;
         }
-        Instant now = Instant.now();
+        Instant now = now();
         if (now.isBefore(bookingStartTime)) {
             return 0;
         }
@@ -241,14 +284,14 @@ public final class VenueBookingValidator {
         if (bookingEndTime == null) {
             return false;
         }
-        return Instant.now().isBefore(bookingEndTime);
+        return now().isBefore(bookingEndTime);
     }
 
     public static long getEarlyCheckoutMinutes(Instant bookingEndTime) {
         if (bookingEndTime == null) {
             return 0;
         }
-        Instant now = Instant.now();
+        Instant now = now();
         if (now.isAfter(bookingEndTime)) {
             return 0;
         }

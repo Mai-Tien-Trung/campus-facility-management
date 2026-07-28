@@ -124,6 +124,46 @@ public interface VenueBookingRepository extends JpaRepository<VenueBooking, Inte
             @Param("to") Instant to
     );
 
+    /**
+     * Per-venue schedule with optional status filter.
+     * Used by the calendar view in FE (see ticket 2026-07-24).
+     * <p>If {@code statuses} is null/empty, returns across all statuses
+     * (CONFIRMED, CANCELLED, COMPLETED, NO_SHOW) so FE can colour them
+     * differently without multiple round-trips.</p>
+     */
+    @Query("""
+                select vb
+                from VenueBooking vb
+                where vb.venue.id = :venueId
+                  and (size(:statuses) = 0 or vb.status in :statuses)
+                  and vb.startTime < :to
+                  and vb.endTime > :from
+                order by vb.startTime asc
+            """)
+    List<VenueBooking> findVenueScheduleByStatuses(
+            @Param("venueId") Integer venueId,
+            @Param("from") Instant from,
+            @Param("to") Instant to,
+            @Param("statuses") java.util.Collection<VenueBookingStatus> statuses
+    );
+
+    /**
+     * Global calendar (all venues) with optional status filter and time range.
+     */
+    @Query("""
+                select vb
+                from VenueBooking vb
+                where (size(:statuses) = 0 or vb.status in :statuses)
+                  and vb.startTime < :to
+                  and vb.endTime > :from
+                order by vb.startTime asc
+            """)
+    List<VenueBooking> findSessionsByStatuses(
+            @Param("from") Instant from,
+            @Param("to") Instant to,
+            @Param("statuses") java.util.Collection<VenueBookingStatus> statuses
+    );
+
     Page<VenueBooking> findByStatus(
             VenueBookingStatus status,
             Pageable pageable
