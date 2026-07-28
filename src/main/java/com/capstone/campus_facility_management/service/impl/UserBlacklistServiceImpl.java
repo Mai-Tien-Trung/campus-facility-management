@@ -1,5 +1,6 @@
 package com.capstone.campus_facility_management.service.impl;
 
+import com.capstone.campus_facility_management.common.enums.BorrowEmailType;
 import com.capstone.campus_facility_management.dto.request.blacklist.BlacklistUserRequest;
 import com.capstone.campus_facility_management.dto.response.blacklist.BlacklistResponse;
 import com.capstone.campus_facility_management.entity.User;
@@ -8,16 +9,21 @@ import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.UserBlacklistRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
+import com.capstone.campus_facility_management.service.EmailService;
 import com.capstone.campus_facility_management.service.UserBlacklistService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -27,6 +33,16 @@ public class UserBlacklistServiceImpl implements UserBlacklistService {
 
     private final UserBlacklistRepository blacklistRepository;
     private final UserRepository userRepository;
+    private final EmailService emailService;
+
+    /**
+     * Soft auto-blacklist threshold: when credits drop below this value the
+     * user is added to the blacklist; when credits climb back (admin restores
+     * a penalty) the row is removed automatically. Configurable via
+     * {@code app.booking.blacklist-threshold-credits}, default 50.
+     */
+    @Value("${app.booking.blacklist-threshold-credits:50}")
+    private int blacklistThresholdCredits;
 
     @Override
     public void checkNotBlacklisted(UUID userId) {
@@ -50,7 +66,7 @@ public class UserBlacklistServiceImpl implements UserBlacklistService {
         }
 
         Instant expiresAtInstant = expiresAt != null ? expiresAt.toInstant() : null;
-        
+
         UserBlacklist blacklist = UserBlacklist.builder()
                 .user(user)
                 .reason(reason)
@@ -132,10 +148,72 @@ public class UserBlacklistServiceImpl implements UserBlacklistService {
         return count;
     }
 
+    /**
+     * Sync blacklist state with a user's credibility. Idempotent:
+     * <ul>
+     *   <li>credits &lt; threshold and no blacklist row → create one (system-owned, isPermanent=false)</li>
+     *   <li>credits &gt;= threshold and a system-owned row exists → remove it</li>
+     *   <li>admin-owned rows (blacklistedBy != null) are NOT touched — admins must remove manually</li>
+     * </ul>
+     */
+    @Override
+    @Transactional
+    public void syncBlacklistOnCredibilityChange(UUID userId) {
+        User user = userRepository.findById(userId).orElse(null);
+        if (user == null) {
+            log.warn("syncBlacklistOnCredibilityChange: user {} not found", userId);
+            return;
+        }
+
+        int credits = user.getCredibilityTokens() == null ? 0 : user.getCredibilityTokens();
+        boolean shouldBeBlacklisted = credits < blacklistThresholdCredits;
+
+        Optional<UserBlacklist> existing = blacklistRepository.findByUserId(userId);
+
+        if (existing.isEmpty() && shouldBeBlacklisted) {
+            UserBlacklist row = UserBlacklist.builder()
+                    .user(user)
+                    .reason("Credibility dropped below " + blacklistThresholdCredits
+                            + " points (current: " + credits + "). Auto-restored by system when credits climb back.")
+                    .blacklistedBy(null)        // system-created, not admin
+                    .isPermanent(false)         // soft: removed when credits climb back
+                    .expiresAt(null)
+                    .build();
+            blacklistRepository.save(row);
+            log.info("Auto-blacklisted user {} (credits={}, threshold={})", userId, credits, blacklistThresholdCredits);
+        } else if (existing.isPresent() && !shouldBeBlacklisted) {
+            UserBlacklist row = existing.get();
+            if (row.getBlacklistedBy() == null) {
+                blacklistRepository.delete(row);
+                log.info("Auto-removed blacklist for user {} (credits climbed back to {})", userId, credits);
+            } else {
+                log.info("User {} credits recovered to {} but blacklist is admin-owned, leaving untouched", userId, credits);
+            }
+        }
+    }
+
+    @Override
+    @Transactional
+    public String sendWarningEmail(UUID userId, String customMessage) {
+        if (customMessage == null || customMessage.isBlank()) {
+            throw new BadRequestException("customMessage is required");
+        }
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
+
+        Map<String, Object> model = new HashMap<>();
+        model.put("customMessage", customMessage);
+        model.put("currentCredits", user.getCredibilityTokens());
+
+        emailService.sendBorrowEmail(BorrowEmailType.BLACKLIST_WARNING, user.getEmail(), model);
+        log.info("Sent BLACKLIST_WARNING email to user {} ({} chars of message)", userId, customMessage.length());
+        return user.getEmail();
+    }
+
     private BlacklistResponse toResponse(UserBlacklist blacklist) {
         User user = blacklist.getUser();
         Instant now = Instant.now();
-        boolean isActive = blacklist.getIsPermanent() || 
+        boolean isActive = blacklist.getIsPermanent() ||
                 (blacklist.getExpiresAt() != null && blacklist.getExpiresAt().isAfter(now));
 
         return BlacklistResponse.builder()

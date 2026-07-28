@@ -125,17 +125,37 @@ public interface VenueBookingRepository extends JpaRepository<VenueBooking, Inte
     );
 
     /**
-     * Per-venue schedule with optional status filter.
-     * Used by the calendar view in FE (see ticket 2026-07-24).
-     * <p>If {@code statuses} is null/empty, returns across all statuses
-     * (CONFIRMED, CANCELLED, COMPLETED, NO_SHOW) so FE can colour them
-     * differently without multiple round-trips.</p>
+     * Per-venue schedule, status-agnostic (all statuses returned).
+     * Used by the calendar view in FE (see ticket 2026-07-24) when the FE
+     * does not pass a status filter. Equivalent to
+     * {@link #findVenueScheduleByStatuses} with {@code statuses=[]} but avoids
+     * the Hibernate 7 parameter-renaming bug that affects two-clause
+     * predicates over a {@code Collection} parameter.
      */
     @Query("""
                 select vb
                 from VenueBooking vb
                 where vb.venue.id = :venueId
-                  and (size(:statuses) = 0 or vb.status in :statuses)
+                  and vb.startTime < :to
+                  and vb.endTime > :from
+                order by vb.startTime asc
+            """)
+    List<VenueBooking> findVenueScheduleAllStatuses(
+            @Param("venueId") Integer venueId,
+            @Param("from") Instant from,
+            @Param("to") Instant to
+    );
+
+    /**
+     * Per-venue schedule with a non-empty status filter.
+     * Service callers must guarantee {@code statuses} is non-empty; the
+     * service dispatches to {@link #findVenueScheduleAllStatuses} when empty.
+     */
+    @Query("""
+                select vb
+                from VenueBooking vb
+                where vb.venue.id = :venueId
+                  and vb.status in :statuses
                   and vb.startTime < :to
                   and vb.endTime > :from
                 order by vb.startTime asc
@@ -148,12 +168,29 @@ public interface VenueBookingRepository extends JpaRepository<VenueBooking, Inte
     );
 
     /**
-     * Global calendar (all venues) with optional status filter and time range.
+     * Global calendar (all venues), status-agnostic.
+     * See {@link #findVenueScheduleAllStatuses} for rationale.
      */
     @Query("""
                 select vb
                 from VenueBooking vb
-                where (size(:statuses) = 0 or vb.status in :statuses)
+                where vb.startTime < :to
+                  and vb.endTime > :from
+                order by vb.startTime asc
+            """)
+    List<VenueBooking> findSessionsAllStatuses(
+            @Param("from") Instant from,
+            @Param("to") Instant to
+    );
+
+    /**
+     * Global calendar (all venues) with a non-empty status filter.
+     * See {@link #findVenueScheduleByStatuses} for rationale.
+     */
+    @Query("""
+                select vb
+                from VenueBooking vb
+                where vb.status in :statuses
                   and vb.startTime < :to
                   and vb.endTime > :from
                 order by vb.startTime asc

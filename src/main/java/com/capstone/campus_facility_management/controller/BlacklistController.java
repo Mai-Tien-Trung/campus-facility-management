@@ -3,6 +3,7 @@ package com.capstone.campus_facility_management.controller;
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.config.JwtAuthFilter;
 import com.capstone.campus_facility_management.dto.request.blacklist.BlacklistUserRequest;
+import com.capstone.campus_facility_management.dto.request.blacklist.WarnBlacklistRequest;
 import com.capstone.campus_facility_management.dto.response.blacklist.BlacklistResponse;
 import com.capstone.campus_facility_management.service.UserBlacklistService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -13,6 +14,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -68,5 +70,25 @@ public class BlacklistController {
     public ResponseEntity<ApiResponse<BlacklistResponse>> getBlacklistStatus(@PathVariable UUID userId) {
         BlacklistResponse response = blacklistService.getBlacklistStatus(userId);
         return ResponseEntity.ok(ApiResponse.ok(response, "Blacklist status retrieved successfully."));
+    }
+
+    /**
+     * Send a warning email to a blacklisted user.
+     *
+     * <p>Policy (2026-07-29): when a user's credibility drops below the
+     * configured threshold (default 50), they are auto-added to the
+     * blacklist. Admins can use this endpoint to send a custom warning
+     * email explaining the violation and next steps.</p>
+     */
+    @PostMapping("/{userId}/warn")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<Map<String, String>>> warnBlacklistedUser(
+            @PathVariable UUID userId,
+            @Valid @RequestBody WarnBlacklistRequest request
+    ) {
+        String sentTo = blacklistService.sendWarningEmail(userId, request.getMessage());
+        return ResponseEntity.ok(ApiResponse.ok(
+                Map.of("sentTo", sentTo),
+                "Warning email sent successfully."));
     }
 }

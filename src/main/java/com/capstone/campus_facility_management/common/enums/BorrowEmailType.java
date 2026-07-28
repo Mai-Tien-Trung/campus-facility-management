@@ -87,6 +87,12 @@ public enum BorrowEmailType {
     USER_EXTENSION_REJECTED(
             "borrow-user-extension-rejected",
             "[Campus FM] Yêu cầu gia hạn mượn đã bị từ chối",
+            Audience.USER),
+
+    /** W1 — Admin gửi cảnh báo tới user đang bị blacklist (auto do credits < 50) */
+    BLACKLIST_WARNING(
+            "blacklist-warning",
+            "[Campus FM] Cảnh báo tài khoản — điểm uy tín thấp",
             Audience.USER);
 
     private final String templateName;

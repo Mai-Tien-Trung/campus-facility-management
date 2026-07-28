@@ -35,6 +35,13 @@ public enum InAppNotificationType {
     }
 
     public static InAppNotificationType fromBorrowEmail(BorrowEmailType emailType) {
+        if (emailType == BorrowEmailType.BLACKLIST_WARNING) {
+            // BLACKLIST_WARNING has no in-app counterpart: the user is blacklisted
+            // (so they can't even create new bookings via the app) and the warning
+            // is delivered via email only. Silently returning null is the documented
+            // contract for notification callers that may short-circuit.
+            return null;
+        }
         return switch (emailType) {
             case ADMIN_NEW_REQUEST -> NEW_BORROW_REQUEST;
             case ADMIN_RETURN_SUBMITTED -> BORROW_RETURNING;
@@ -48,6 +55,7 @@ public enum InAppNotificationType {
             case USER_PICKUP_REMINDER -> PICKUP_REMINDER;
             case USER_EXTENSION_APPROVED -> BORROW_EXTENSION_APPROVED;
             case USER_EXTENSION_REJECTED -> BORROW_EXTENSION_REJECTED;
+            case BLACKLIST_WARNING -> null; // unreachable due to guard above; kept for exhaustiveness
         };
     }
 }

@@ -99,21 +99,37 @@ class VenueBookingScheduleServiceTest {
         assertEquals(1, result.size());
         verify(venueBookingRepository)
                 .findVenueScheduleByStatuses(eq(1), eq(from), eq(to), eq(filter));
+        verify(venueBookingRepository, never()).findVenueScheduleAllStatuses(any(), any(), any());
     }
 
     @Test
-    void perVenueSchedule_treatsNullStatusesAsEmpty() {
+    void perVenueSchedule_treatsNullStatusesAsEmptyAndDispatchesToAllStatuses() {
         Instant from = Instant.parse("2026-08-01T00:00:00Z");
         Instant to = Instant.parse("2026-08-31T23:59:59Z");
 
         when(venueRepository.existsById(1)).thenReturn(true);
-        when(venueBookingRepository.findVenueScheduleByStatuses(
-                eq(1), eq(from), eq(to), eq(Collections.emptyList())))
+        when(venueBookingRepository.findVenueScheduleAllStatuses(eq(1), eq(from), eq(to)))
                 .thenReturn(List.of(bookingEntity()));
 
         // No NPE → null collection was normalised to empty list before reaching repo
         List<VenueBookingResponse> result = service.getVenueScheduleByStatuses(1, from, to, null);
         assertEquals(1, result.size());
+        verify(venueBookingRepository).findVenueScheduleAllStatuses(eq(1), eq(from), eq(to));
+        verify(venueBookingRepository, never()).findVenueScheduleByStatuses(any(), any(), any(), any());
+    }
+
+    @Test
+    void perVenueSchedule_emptyStatuses_dispatchesToAllStatuses() {
+        Instant from = Instant.parse("2026-08-01T00:00:00Z");
+        Instant to = Instant.parse("2026-08-31T23:59:59Z");
+
+        when(venueRepository.existsById(1)).thenReturn(true);
+        when(venueBookingRepository.findVenueScheduleAllStatuses(eq(1), eq(from), eq(to)))
+                .thenReturn(List.of(bookingEntity()));
+
+        List<VenueBookingResponse> result = service.getVenueScheduleByStatuses(1, from, to, Collections.emptyList());
+        assertEquals(1, result.size());
+        verify(venueBookingRepository).findVenueScheduleAllStatuses(eq(1), eq(from), eq(to));
     }
 
     @Test
@@ -128,6 +144,7 @@ class VenueBookingScheduleServiceTest {
         );
         // Repository must NOT be queried when venue is missing
         verify(venueBookingRepository, never()).findVenueScheduleByStatuses(any(), any(), any(), any());
+        verify(venueBookingRepository, never()).findVenueScheduleAllStatuses(any(), any(), any());
     }
 
     @Test
@@ -142,16 +159,31 @@ class VenueBookingScheduleServiceTest {
     }
 
     @Test
-    void globalSessions_acceptsEmptyStatusesAndCallsRepo() {
+    void globalSessions_acceptsEmptyStatusesAndDispatchesToAllStatuses() {
         Instant from = Instant.parse("2026-08-01T00:00:00Z");
         Instant to = Instant.parse("2026-08-31T23:59:59Z");
 
-        when(venueBookingRepository.findSessionsByStatuses(
-                eq(from), eq(to), eq(Collections.emptyList())))
+        when(venueBookingRepository.findSessionsAllStatuses(eq(from), eq(to)))
                 .thenReturn(List.of(bookingEntity()));
 
         List<VenueBookingResponse> result = service.getSessionsInRange(from, to, null);
         assertEquals(1, result.size());
+        verify(venueBookingRepository).findSessionsAllStatuses(eq(from), eq(to));
+        verify(venueBookingRepository, never()).findSessionsByStatuses(any(), any(), any());
+    }
+
+    @Test
+    void globalSessions_withNonEmptyStatuses_dispatchesToByStatuses() {
+        Instant from = Instant.parse("2026-08-01T00:00:00Z");
+        Instant to = Instant.parse("2026-08-31T23:59:59Z");
+        EnumSet<VenueBookingStatus> filter = EnumSet.of(VenueBookingStatus.CONFIRMED);
+
+        when(venueBookingRepository.findSessionsByStatuses(eq(from), eq(to), eq(filter)))
+                .thenReturn(List.of(bookingEntity()));
+
+        List<VenueBookingResponse> result = service.getSessionsInRange(from, to, filter);
+        assertEquals(1, result.size());
+        verify(venueBookingRepository).findSessionsByStatuses(eq(from), eq(to), eq(filter));
     }
 
     @Test

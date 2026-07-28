@@ -8,6 +8,7 @@ import com.capstone.campus_facility_management.repository.BorrowRequestRepositor
 import com.capstone.campus_facility_management.repository.EquipmentBorrowPenaltyRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.EquipmentBorrowPenaltyService;
+import com.capstone.campus_facility_management.service.UserBlacklistService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -27,6 +28,7 @@ public class EquipmentBorrowPenaltyServiceImpl implements EquipmentBorrowPenalty
     private final EquipmentBorrowPenaltyRepository penaltyRepository;
     private final UserRepository userRepository;
     private final BorrowRequestRepository borrowRequestRepository;
+    private final UserBlacklistService blacklistService;
 
     /**
      * Maximum tokens allowed in penalties before blocking new borrow requests.
@@ -48,9 +50,9 @@ public class EquipmentBorrowPenaltyServiceImpl implements EquipmentBorrowPenalty
 
     @Override
     public void checkBorrowEligibility(UUID userId) {
-        int activePenaltyTokens = penaltyRepository.sumActivePenaltyTokens(userId);
-        
-        if (activePenaltyTokens >= maxPenaltyTokensToBlock) {
+        Integer activePenaltyTokens = penaltyRepository.sumActivePenaltyTokens(userId);
+
+        if (activePenaltyTokens != null && activePenaltyTokens >= maxPenaltyTokensToBlock) {
             throw new BadRequestException(
                     String.format("Bạn không thể tạo đơn mượn mới do có quá nhiều vi phạm chưa hết hạn. "
                                     + "Vui lòng liên hệ quản trị viên hoặc đợi %d ngày để điểm tín nhiệm được khôi phục.",
@@ -84,6 +86,9 @@ public class EquipmentBorrowPenaltyServiceImpl implements EquipmentBorrowPenalty
 
         log.info("Applied equipment borrow penalty to user {}: {} tokens deducted, reason: {}, expires: {}",
                 user.getId(), tokensToDeduct, reason, expiresAt);
+
+        // Policy 2026-07-29: sync blacklist with the new credibility value.
+        blacklistService.syncBlacklistOnCredibilityChange(user.getId());
     }
 
     @Override
@@ -119,31 +124,5 @@ public class EquipmentBorrowPenaltyServiceImpl implements EquipmentBorrowPenalty
     public int getActivePenaltyTokens(UUID userId) {
         Integer sum = penaltyRepository.sumActivePenaltyTokens(userId);
         return sum != null ? sum : 0;
-    }
-
-    @Override
-    @Transactional
-    public int restoreExpiredPenalties() {
-        List<EquipmentBorrowPenalty> expiredPenalties = penaltyRepository.findExpiredUnrestoredPenalties(Instant.now());
-
-        if (expiredPenalties.isEmpty()) {
-            return 0;
-        }
-
-        int restoredCount = 0;
-        for (EquipmentBorrowPenalty penalty : expiredPenalties) {
-            User user = penalty.getUser();
-            user.setCredibilityTokens(user.getCredibilityTokens() + penalty.getTokensDeducted());
-
-            penalty.setIsRestored(true);
-            penalty.setRestoredAt(Instant.now());
-
-            userRepository.save(user);
-            penaltyRepository.save(penalty);
-            restoredCount++;
-        }
-
-        log.info("Restored {} expired equipment borrow penalties", restoredCount);
-        return restoredCount;
     }
 }
