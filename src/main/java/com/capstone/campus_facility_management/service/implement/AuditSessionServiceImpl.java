@@ -383,35 +383,72 @@ public class AuditSessionServiceImpl implements AuditSessionService {
 
         UUID scannedBy = getCurrentUserId();
         scanRepository.deleteByAuditSessionId(sessionId);
+        resetSerialScanState(serialContexts);
 
+        Map<String, SerialAuditContext> contextBySkuCode = serialContexts.stream()
+                .filter(context -> context.scanCode() != null && !context.scanCode().isBlank())
+                .collect(Collectors.toMap(
+                        context -> normalizeScanCode(context.scanCode()),
+                        context -> context,
+                        (first, ignored) -> first));
         Map<UUID, BatchAuditContext> contextByItemId = contexts.stream()
                 .collect(Collectors.toMap(context -> context.item().getId(), context -> context));
         Map<String, BatchAuditContext> contextByBatchCode = contexts.stream()
-                .collect(Collectors.toMap(context -> context.batch().getBatchCode(), context -> context));
+                .collect(Collectors.toMap(
+                        context -> normalizeScanCode(context.batch().getBatchCode()),
+                        context -> context,
+                        (first, ignored) -> first));
         List<String> batchCodesByLengthDesc = contextByBatchCode.keySet().stream()
                 .sorted(Comparator.comparingInt(String::length).reversed())
                 .toList();
 
         List<AuditSessionScan> scans = new ArrayList<>();
+        Set<String> validSkuCodes = new HashSet<>();
         Map<UUID, Set<String>> validLabelsByItem = new HashMap<>();
 
         for (String rawCode : scannedCodes) {
             ScanClassification classification = classifyScanCode(
                     sessionId,
                     rawCode,
+                    contextBySkuCode,
                     batchCodesByLengthDesc,
                     contextByBatchCode,
                     scannedBy,
+                    validSkuCodes,
                     validLabelsByItem
             );
             scans.add(classification.scan());
+        }
+
+        for (SerialAuditContext context : serialContexts) {
+            if (!context.requiredToScan()) {
+                continue;
+            }
+            String skuCode = normalizeScanCode(context.scanCode());
+            if (!validSkuCodes.contains(skuCode)) {
+                scans.add(buildScan(
+                        sessionId,
+                        context.item(),
+                        context.equipment().getId(),
+                        null,
+                        context.scanCode(),
+                        AuditScanResult.MISSING,
+                        scannedBy
+                ));
+                context.item().setIsFound(false);
+            }
+        }
+        if (!serialContexts.isEmpty()) {
+            itemRepository.saveAll(serialContexts.stream()
+                    .map(SerialAuditContext::item)
+                    .toList());
         }
 
         for (BatchAuditContext context : contexts) {
             Set<String> validLabels = validLabelsByItem.getOrDefault(context.item().getId(), Set.of());
             for (int sequence = 1; sequence <= context.batch().getQuantity(); sequence++) {
                 String expectedCode = context.labelCode(sequence);
-                if (!validLabels.contains(expectedCode)) {
+                if (!validLabels.contains(normalizeScanCode(expectedCode))) {
                     scans.add(buildScan(
                             sessionId,
                             context.item(),
@@ -713,18 +750,63 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 || normalized.equals("scanned label code");
     }
 
+    private void resetSerialScanState(List<SerialAuditContext> serialContexts) {
+        if (serialContexts.isEmpty()) {
+            return;
+        }
+        for (SerialAuditContext context : serialContexts) {
+            if (context.requiredToScan()) {
+                context.item().setIsFound(null);
+            }
+        }
+        itemRepository.saveAll(serialContexts.stream()
+                .map(SerialAuditContext::item)
+                .toList());
+    }
+
+    private String normalizeScanCode(String value) {
+        return value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
+    }
+
     private ScanClassification classifyScanCode(
             UUID sessionId,
             String rawCode,
+            Map<String, SerialAuditContext> contextBySkuCode,
             List<String> batchCodesByLengthDesc,
             Map<String, BatchAuditContext> contextByBatchCode,
             UUID scannedBy,
+            Set<String> validSkuCodes,
             Map<UUID, Set<String>> validLabelsByItem
     ) {
-        String labelCode = rawCode == null ? "" : rawCode.trim();
+        String labelCode = normalizeScanCode(rawCode);
         if (labelCode.isBlank()) {
             return new ScanClassification(buildScan(
                     sessionId, null, null, null, "", AuditScanResult.INVALID_FORMAT, scannedBy));
+        }
+
+        SerialAuditContext serialContext = contextBySkuCode.get(labelCode);
+        if (serialContext != null) {
+            if (validSkuCodes.contains(labelCode)) {
+                return new ScanClassification(buildScan(
+                        sessionId,
+                        serialContext.item(),
+                        serialContext.equipment().getId(),
+                        null,
+                        serialContext.scanCode(),
+                        AuditScanResult.DUPLICATE,
+                        scannedBy));
+            }
+
+            validSkuCodes.add(labelCode);
+            serialContext.item().setIsFound(true);
+            return new ScanClassification(buildScan(
+                    sessionId,
+                    serialContext.item(),
+                    serialContext.equipment().getId(),
+                    null,
+                    serialContext.scanCode(),
+                    AuditScanResult.VALID,
+                    scannedBy));
         }
 
         for (String batchCode : batchCodesByLengthDesc) {
@@ -758,14 +840,15 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                         scannedBy));
             }
             String normalizedLabelNo = context.formatLabelNo(sequence);
-            String normalizedLabelCode = context.labelCode(sequence);
+            String displayLabelCode = context.labelCode(sequence);
+            String normalizedLabelCode = normalizeScanCode(displayLabelCode);
             if (sequence < 1 || sequence > context.batch().getQuantity()) {
                 return new ScanClassification(buildScan(
                         sessionId,
                         context.item(),
                         context.equipment().getId(),
                         normalizedLabelNo,
-                        normalizedLabelCode,
+                        displayLabelCode,
                         AuditScanResult.OUT_OF_RANGE,
                         scannedBy));
             }
@@ -778,7 +861,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                         context.item(),
                         context.equipment().getId(),
                         normalizedLabelNo,
-                        normalizedLabelCode,
+                        displayLabelCode,
                         AuditScanResult.DUPLICATE,
                         scannedBy));
             }
@@ -789,7 +872,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                     context.item(),
                     context.equipment().getId(),
                     normalizedLabelNo,
-                    normalizedLabelCode,
+                    displayLabelCode,
                     AuditScanResult.VALID,
                     scannedBy));
         }
