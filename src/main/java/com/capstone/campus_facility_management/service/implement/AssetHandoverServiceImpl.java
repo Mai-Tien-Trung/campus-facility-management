@@ -279,8 +279,9 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
             transferQuantity(handover, fromDetail, toDetail);
         }
 
-        // Mark toDetail as confirmed (admin-confirmed via handover)
+        // Mark toDetail as handed over via A→B (not yet request-level BORROWED unless all lines done)
         toDetail.setConfirmedByAdmin(true);
+        toDetail.setHandoverConfirmedByAdmin(true);
         detailRepository.save(toDetail);
 
         // A's detail: mark return confirmed
@@ -299,10 +300,23 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
             log.info("Borrow {} completed via handover acceptance", fromBorrow.getId());
         }
 
-        // B's borrow → BORROWED
-        toBorrow.setStatus(BorrowStatus.BORROWED);
-        borrowRequestRepository.save(toBorrow);
-        log.info("Borrow {} set to BORROWED via handover acceptance", toBorrow.getId());
+        // B → BORROWED only when every confirmed line has been handed over
+        boolean allToHandedOver = toBorrow.getDetails().stream()
+                .filter(d -> d.isConfirmedByAdmin() && !d.isDisapprovedByAdmin())
+                .allMatch(BorrowRequestDetail::isHandoverConfirmedByAdmin);
+
+        if (allToHandedOver) {
+            toBorrow.setStatus(BorrowStatus.BORROWED);
+            borrowRequestRepository.save(toBorrow);
+            log.info("Borrow {} set to BORROWED — all lines handed over via A→B", toBorrow.getId());
+        } else {
+            // Stay APPROVED while remaining lines await warehouse (or further A→B) handover
+            if (toBorrow.getStatus() != BorrowStatus.APPROVED) {
+                toBorrow.setStatus(BorrowStatus.APPROVED);
+            }
+            borrowRequestRepository.save(toBorrow);
+            log.info("Borrow {} remains APPROVED — pending lines still await handover", toBorrow.getId());
+        }
     }
 
     private void transferSkus(AssetHandoverRequest handover, BorrowRequestDetail fromDetail,

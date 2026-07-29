@@ -32,18 +32,23 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
 
     /**
      * Tổng quantity đã cam kết (confirmed) overlap theo <strong>phút</strong>.
+     * OVERDUE/RETURNING: vẫn chiếm slot đến thời điểm hiện tại.
      */
     @Query(value = """
             SELECT COALESCE(SUM(d.quantity), 0)
             FROM borrow_request_lines d
             JOIN borrow_requests r ON r.id = d.request_id
             WHERE d.equipment_id = :equipmentId
-              AND r.status IN ('APPROVED', 'BORROWED')
+              AND r.status IN ('APPROVED', 'BORROWED', 'OVERDUE', 'RETURNING')
               AND d.confirmed_by_admin = true
               AND d.deleted_at IS NULL
               AND r.deleted_at IS NULL
               AND date_trunc('minute', r.borrow_date) < date_trunc('minute', CAST(:windowEnd AS timestamptz))
-              AND date_trunc('minute', r.expected_return_date) > date_trunc('minute', CAST(:windowStart AS timestamptz))
+              AND date_trunc('minute',
+                    CASE WHEN r.status IN ('OVERDUE', 'RETURNING')
+                         THEN GREATEST(r.expected_return_date, NOW())
+                         ELSE r.expected_return_date END
+                  ) > date_trunc('minute', CAST(:windowStart AS timestamptz))
             """, nativeQuery = true)
     int sumCommittedQuantityOverlapping(
             @Param("equipmentId") UUID equipmentId,
@@ -53,7 +58,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
 
     /**
      * Tổng quantity đang giữ kho vật lý (confirmed, chưa disapproved) trên toàn hệ thống.
-     * Status: PENDING (đã confirm dòng), APPROVED, BORROWED.
+     * Bao gồm OVERDUE/RETURNING — thiết bị vẫn do người mượn giữ.
      */
     @Query(value = """
             SELECT COALESCE(SUM(d.quantity), 0)
@@ -64,24 +69,28 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
               AND d.disapproved_by_admin = false
               AND d.deleted_at IS NULL
               AND r.deleted_at IS NULL
-              AND r.status IN ('PENDING', 'APPROVED', 'BORROWED')
+              AND r.status IN ('PENDING', 'APPROVED', 'BORROWED', 'OVERDUE', 'RETURNING')
             """, nativeQuery = true)
     int sumActiveConfirmedQuantity(@Param("equipmentId") UUID equipmentId);
 
     /**
      * Tổng SUM(quantity) chiếm slot overlap theo <strong>phút</strong>.
-     * Status: DRAFT, PENDING, APPROVED, BORROWED.
+     * OVERDUE/RETURNING: effective return = GREATEST(expected_return, NOW()).
      */
     @Query(value = """
             SELECT COALESCE(SUM(d.quantity), 0)
             FROM borrow_request_lines d
             JOIN borrow_requests r ON r.id = d.request_id
             WHERE d.equipment_id = :equipmentId
-              AND r.status IN ('DRAFT', 'PENDING', 'APPROVED', 'BORROWED')
+              AND r.status IN ('DRAFT', 'PENDING', 'APPROVED', 'BORROWED', 'OVERDUE', 'RETURNING')
               AND d.deleted_at IS NULL
               AND r.deleted_at IS NULL
               AND date_trunc('minute', r.borrow_date) < date_trunc('minute', CAST(:returnDate AS timestamptz))
-              AND date_trunc('minute', r.expected_return_date) > date_trunc('minute', CAST(:borrowDate AS timestamptz))
+              AND date_trunc('minute',
+                    CASE WHEN r.status IN ('OVERDUE', 'RETURNING')
+                         THEN GREATEST(r.expected_return_date, NOW())
+                         ELSE r.expected_return_date END
+                  ) > date_trunc('minute', CAST(:borrowDate AS timestamptz))
               AND (CAST(:excludeRequestId AS uuid) IS NULL OR r.id <> CAST(:excludeRequestId AS uuid))
             """, nativeQuery = true)
     int sumOverlappingDemand(
@@ -101,11 +110,15 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
                 FROM borrow_request_lines d
                 JOIN borrow_requests r ON r.id = d.request_id
                 WHERE d.equipment_id = :equipmentId
-                  AND r.status IN ('DRAFT', 'PENDING', 'APPROVED', 'BORROWED')
+                  AND r.status IN ('DRAFT', 'PENDING', 'APPROVED', 'BORROWED', 'OVERDUE', 'RETURNING')
                   AND d.deleted_at IS NULL
                   AND r.deleted_at IS NULL
                   AND date_trunc('minute', r.borrow_date) < date_trunc('minute', CAST(:returnDate AS timestamptz))
-                  AND date_trunc('minute', r.expected_return_date) > date_trunc('minute', CAST(:borrowDate AS timestamptz))
+                  AND date_trunc('minute',
+                        CASE WHEN r.status IN ('OVERDUE', 'RETURNING')
+                             THEN GREATEST(r.expected_return_date, NOW())
+                             ELSE r.expected_return_date END
+                      ) > date_trunc('minute', CAST(:borrowDate AS timestamptz))
                   AND date_trunc('minute', r.created_at) = date_trunc('minute', CAST(:creationMinute AS timestamptz))
                   AND (CAST(:excludeRequestId AS uuid) IS NULL OR r.id <> CAST(:excludeRequestId AS uuid))
             )

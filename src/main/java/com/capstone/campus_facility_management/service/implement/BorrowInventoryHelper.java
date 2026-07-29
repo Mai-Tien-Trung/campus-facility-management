@@ -45,8 +45,7 @@ import java.util.stream.Collectors;
  *
  * <p>Reservation capacity and SKU assignment follow a <strong>time-slot</strong> model:
  * availability = {@code totalQuantity - sumOverlappingDemand(window)}.
- * Physical {@code availableQuantity} / {@code SkuStatus.AVAILABLE} are not used for
- * approval validation.</p>
+ * Demand includes OVERDUE/RETURNING (held until returned; effective end extends to now).
  *
  * <p>Type-specific inventory operations (reserve, release, return, mark-borrowed) are
  * delegated to {@link InventoryReservationStrategy} implementations via the Strategy pattern.</p>
@@ -200,10 +199,33 @@ public class BorrowInventoryHelper {
 
     public void markSkusBorrowed(BorrowRequest borrowRequest) {
         for (BorrowRequestDetail detail : borrowRequest.getDetails()) {
-            if (!detail.isConfirmedByAdmin()) continue;
+            if (!detail.isConfirmedByAdmin() || detail.isDisapprovedByAdmin()) continue;
+            if (detail.isHandoverConfirmedByAdmin()) continue; // already handed over (e.g. A→B)
             Equipment equipment = detail.getEquipment();
             strategyFor(equipment).markBorrowed(detail, equipment);
+            detail.setHandoverConfirmedByAdmin(true);
         }
+    }
+
+    /**
+     * Promote APPROVED → BORROWED when every confirmed line has been handed over
+     * (warehouse and/or A→B). No-op if any confirmed line is still pending handover.
+     *
+     * @return true if status became BORROWED
+     */
+    public boolean promoteToBorrowedIfFullyHandedOver(BorrowRequest borrowRequest) {
+        boolean allHandedOver = borrowRequest.getDetails().stream()
+                .filter(d -> d.isConfirmedByAdmin() && !d.isDisapprovedByAdmin())
+                .allMatch(BorrowRequestDetail::isHandoverConfirmedByAdmin);
+
+        if (!allHandedOver) {
+            return false;
+        }
+
+        borrowRequest.setStatus(BorrowStatus.BORROWED);
+        borrowRequestRepository.save(borrowRequest);
+        log.info("All lines handed over — borrow request BORROWED: id={}", borrowRequest.getId());
+        return true;
     }
 
     // ─────────────────────────────────────────────────────────────────────────

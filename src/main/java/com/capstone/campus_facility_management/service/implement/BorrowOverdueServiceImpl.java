@@ -184,6 +184,16 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
             if (!detail.isConfirmedByAdmin() || detail.isDisapprovedByAdmin()) {
                 continue;
             }
+            // Already handed over (A→B or prior warehouse confirm) — skip eligibility check
+            if (detail.isHandoverConfirmedByAdmin()) {
+                lines.add(WarehouseHandoverEligibilityResponse.LineEligibility.builder()
+                        .detailId(detail.getId())
+                        .equipmentName(detail.getEquipment().getName())
+                        .canConfirmFromWarehouse(true)
+                        .unmetQuantity(0)
+                        .build());
+                continue;
+            }
             WarehouseHandoverEligibilityResponse.LineEligibility lineEligibility =
                     evaluateWarehouseLine(approvedBorrow, detail);
             lines.add(lineEligibility);
@@ -267,34 +277,17 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
                         .build();
             }
 
-            int remaining = inventoryHelper.remainingInWindow(
-                    equipmentId,
-                    approvedBorrow.getExpectedBorrowDate(),
-                    approvedBorrow.getExpectedReturnDate(),
-                    approvedBorrow.getId());
-
-            if (remaining < unmet) {
-                String reason = "Kho không đủ thiết bị (còn " + remaining + ", cần " + unmet
-                        + "). Cần bàn giao từ đơn quá hạn \"" + overdueA.getEventPurpose() + "\".";
-                return WarehouseHandoverEligibilityResponse.LineEligibility.builder()
-                        .detailId(bDetail.getId())
-                        .equipmentName(bDetail.getEquipment().getName())
-                        .canConfirmFromWarehouse(false)
-                        .reason(reason)
-                        .blockingOverdueBorrowId(overdueA.getId())
-                        .blockingOverdueEventPurpose(overdueA.getEventPurpose())
-                        .remainingInWindow(remaining)
-                        .unmetQuantity(unmet)
-                        .build();
-            }
-
+            // A vẫn đang giữ thiết bị (chưa trả kho) → B không thể nhận từ kho
+            String reason = "Người mượn quá hạn \"" + overdueA.getEventPurpose()
+                    + "\" vẫn đang giữ thiết bị (chưa trả về kho). "
+                    + "Cần bàn giao trực tiếp A→B hoặc chờ A trả xong.";
             return WarehouseHandoverEligibilityResponse.LineEligibility.builder()
                     .detailId(bDetail.getId())
                     .equipmentName(bDetail.getEquipment().getName())
-                    .canConfirmFromWarehouse(true)
+                    .canConfirmFromWarehouse(false)
+                    .reason(reason)
                     .blockingOverdueBorrowId(overdueA.getId())
                     .blockingOverdueEventPurpose(overdueA.getEventPurpose())
-                    .remainingInWindow(remaining)
                     .unmetQuantity(unmet)
                     .build();
         }
@@ -307,6 +300,9 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
     }
 
     private int computeUnmetQuantity(BorrowRequestDetail nextDetail) {
+        if (nextDetail.isHandoverConfirmedByAdmin()) {
+            return 0;
+        }
         int fulfilledQty = 0;
         if (nextDetail.getEquipment().getManagementType() == ManagementType.BY_SERIAL) {
             fulfilledQty = (int) nextDetail.getAssignedSkus().stream()
@@ -394,20 +390,6 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
         // C2: có đơn APPROVED tiếp theo bị ảnh hưởng
         if (nextAffected == null) {
             return TransferAvailability.blocked("Không có đơn APPROVED nào bị ảnh hưởng bởi đơn này.");
-        }
-        // C3: còn đủ slot trong khung giờ của đơn bị ảnh hưởng → có thể gán thay thế, không cần transfer
-        if (nextAffected.getUnmetQuantity() != null
-                && nextAffected.getExpectedBorrowDate() != null
-                && nextAffected.getExpectedReturnDate() != null) {
-            int remainingInNextWindow = inventoryHelper.remainingInWindow(
-                    detail.getEquipment().getId(),
-                    nextAffected.getExpectedBorrowDate(),
-                    nextAffected.getExpectedReturnDate(),
-                    nextAffected.getBorrowRequestId());
-            if (remainingInNextWindow >= nextAffected.getUnmetQuantity()) {
-                return TransferAvailability.blocked(
-                        "Còn đủ thiết bị trong khung giờ của đơn tiếp theo (có thể gán thay thế).");
-            }
         }
         // C7: B chưa được phân bổ thiết bị khác cho đơn này
         if (nextAffected.getUnmetQuantity() != null && nextAffected.getUnmetQuantity() <= 0) {

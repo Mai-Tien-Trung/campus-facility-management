@@ -30,6 +30,8 @@ public class BorrowDetailResponse {
     private boolean confirmedByAdmin;
     private boolean disapprovedByAdmin;
     private String disapproveNote;
+    /** True khi dòng đã bàn giao (kho hoặc A→B); đơn → BORROWED khi mọi dòng confirmed đều true. */
+    private boolean handoverConfirmedByAdmin;
     private boolean returnConfirmedByAdmin;
     private String returnImageUrl;
     private String returnNote;

@@ -273,6 +273,14 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
             if (borrowRequest.getStatus() != BorrowStatus.APPROVED) {
                 continue;
             }
+            // Skip if any line already handed over via A→B / partial warehouse confirm
+            boolean anyHandedOver = borrowRequest.getDetails().stream()
+                    .anyMatch(BorrowRequestDetail::isHandoverConfirmedByAdmin);
+            if (anyHandedOver) {
+                log.info("Skip auto NOT_COLLECTED for {} — partial handover already done",
+                        borrowRequest.getId());
+                continue;
+            }
             finalizeHandover(borrowRequest, false, autoNote);
             updated.add(borrowRequest);
         }
@@ -415,8 +423,18 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
     private void finalizeHandover(BorrowRequest borrowRequest, boolean collected, String adminNote) {
         if (collected) {
             inventoryHelper.markSkusBorrowed(borrowRequest);
-            borrowRequest.setStatus(BorrowStatus.BORROWED);
+            if (!inventoryHelper.promoteToBorrowedIfFullyHandedOver(borrowRequest)) {
+                log.info("Warehouse handover applied; request {} remains APPROVED — pending lines",
+                        borrowRequest.getId());
+            }
         } else {
+            boolean anyAlreadyHandedOver = borrowRequest.getDetails().stream()
+                    .anyMatch(BorrowRequestDetail::isHandoverConfirmedByAdmin);
+            if (anyAlreadyHandedOver) {
+                throw new BadRequestException(
+                        "Một số dòng đã được bàn giao (kho hoặc A→B). "
+                                + "Không thể ghi nhận không nhận toàn bộ đơn.");
+            }
             inventoryHelper.releaseConfirmedLinesInventory(borrowRequest);
             borrowRequest.setStatus(BorrowStatus.NOT_COLLECTED);
             if (adminNote != null && !adminNote.isBlank()) {
@@ -450,6 +468,7 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                     .equipment(equipment)
                     .requestedQuantity(item.getQuantity())
                     .confirmedByAdmin(true)
+                    .handoverConfirmedByAdmin(true)
                     .build();
 
             if (equipment.getManagementType() == ManagementType.BY_SERIAL) {

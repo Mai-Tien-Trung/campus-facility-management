@@ -44,6 +44,15 @@ public class BorrowRequestDetail extends BaseEntity {
     @Column(name = "disapprove_note", columnDefinition = "TEXT")
     private String disapproveNote;
 
+    /**
+     * True khi dòng đã được bàn giao thực tế cho người mượn
+     * (admin bàn giao từ kho, hoặc chấp nhận bàn giao A→B).
+     * Đơn chỉ chuyển {@code BORROWED} khi mọi dòng confirmed đều đã bàn giao.
+     */
+    @Builder.Default
+    @Column(name = "handover_confirmed_by_admin", nullable = false)
+    private boolean handoverConfirmedByAdmin = false;
+
     @Builder.Default
     @Column(name = "return_confirmed_by_admin", nullable = false)
     private boolean returnConfirmedByAdmin = false;
