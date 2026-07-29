@@ -24,7 +24,13 @@ public enum InAppNotificationType {
 
     BORROW_EXTENSION_APPROVED(Audience.USER, "Yêu cầu gia hạn đã được duyệt"),
     BORROW_EXTENSION_REJECTED(Audience.USER, "Yêu cầu gia hạn đã bị từ chối"),
-    EXTENSION_CONFLICT(Audience.ADMIN, "Xung đột gia hạn mượn cần xử lý");
+    EXTENSION_CONFLICT(Audience.ADMIN, "Xung đột gia hạn mượn cần xử lý"),
+
+    RETURN_DEADLINE_REMINDER(Audience.USER, "Nhắc nhở: Sắp đến hạn trả thiết bị"),
+    BORROW_OVERDUE(Audience.ADMIN, "Đơn mượn quá hạn trả cần xử lý"),
+    HANDOVER_REQUESTED(Audience.USER, "Yêu cầu nhận bàn giao thiết bị"),
+    HANDOVER_ACCEPTED(Audience.USER, "Yêu cầu bàn giao đã được chấp nhận"),
+    HANDOVER_REJECTED(Audience.USER, "Yêu cầu bàn giao đã bị từ chối");
 
     private final Audience audience;
     private final String defaultTitle;
@@ -55,6 +61,11 @@ public enum InAppNotificationType {
             case USER_PICKUP_REMINDER -> PICKUP_REMINDER;
             case USER_EXTENSION_APPROVED -> BORROW_EXTENSION_APPROVED;
             case USER_EXTENSION_REJECTED -> BORROW_EXTENSION_REJECTED;
+            case USER_RETURN_REMINDER -> RETURN_DEADLINE_REMINDER;
+            case ADMIN_BORROW_OVERDUE -> BORROW_OVERDUE;
+            case USER_HANDOVER_REQUESTED -> HANDOVER_REQUESTED;
+            case USER_HANDOVER_ACCEPTED -> HANDOVER_ACCEPTED;
+            case USER_HANDOVER_REJECTED -> HANDOVER_REJECTED;
             case BLACKLIST_WARNING -> null; // unreachable due to guard above; kept for exhaustiveness
         };
     }

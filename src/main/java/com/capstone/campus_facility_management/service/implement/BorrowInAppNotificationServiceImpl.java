@@ -241,6 +241,12 @@ public class BorrowInAppNotificationServiceImpl implements BorrowInAppNotificati
                     + (extra != null ? " — " + extra : "") + ".";
             case USER_EXTENSION_APPROVED, USER_EXTENSION_REJECTED ->
                     "Thông báo gia hạn cho \"" + purpose + "\".";
+            case USER_RETURN_REMINDER -> "Sắp đến hạn trả thiết bị cho \"" + purpose + "\""
+                    + (extra != null ? " — " + extra : "") + ".";
+            case ADMIN_BORROW_OVERDUE -> "Đơn \"" + purpose + "\" đã quá hạn trả và cần xử lý.";
+            case USER_HANDOVER_REQUESTED -> "Bạn nhận được yêu cầu bàn giao thiết bị cho đơn \"" + purpose + "\".";
+            case USER_HANDOVER_ACCEPTED -> "Yêu cầu bàn giao thiết bị cho đơn \"" + purpose + "\" đã được chấp nhận.";
+            case USER_HANDOVER_REJECTED -> "Yêu cầu bàn giao thiết bị cho đơn \"" + purpose + "\" đã bị từ chối.";
             case BLACKLIST_WARNING ->
                     "Tài khoản của bạn hiện đang bị hạn chế. Vui lòng kiểm tra email để biết chi tiết.";
         };

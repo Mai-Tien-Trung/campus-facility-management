@@ -44,6 +44,10 @@ public class BorrowRequest extends BaseEntity {
     @Column(name = "actual_return_date")
     private OffsetDateTime actualReturnDate;
 
+    /** Thời điểm đơn bị đánh dấu OVERDUE (null nếu chưa quá hạn). */
+    @Column(name = "overdue_at")
+    private OffsetDateTime overdueAt;
+
     @Column(name = "reject_reason", columnDefinition = "TEXT")
     private String rejectReason;
 

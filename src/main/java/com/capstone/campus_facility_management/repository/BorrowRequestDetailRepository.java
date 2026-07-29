@@ -167,6 +167,17 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
      * <p>Chỉ lấy dòng chưa bị từ chối. Service tự phân loại hard/soft dựa trên
      * {@code request.status} và cờ {@code confirmedByAdmin}. Dùng cho luồng gia hạn.</p>
      */
+    /**
+     * Quy tắc biên (boundary rule): dùng <= cho cận windowEnd.
+     *
+     * <p>Nếu một đơn PENDING/DRAFT bắt đầu <em>đúng</em> phút extension kết thúc
+     * (VD: extension đến 8:00, PENDING bắt đầu 8:00) thì thiết bị không thể được
+     * trả và nhận trong cùng một phút → cần admin phối hợp, không tự duyệt.
+     * Vì vậy dùng {@code r.expectedBorrowDate <= :windowEnd} thay vì {@code <}.</p>
+     *
+     * <p>Cận windowStart vẫn giữ {@code >} (strict) vì nếu đơn khác kết thúc
+     * đúng lúc extension bắt đầu thì không có xung đột thực sự.</p>
+     */
     @Query("""
             SELECT d FROM BorrowRequestDetail d
             JOIN FETCH d.borrowRequest r
@@ -175,7 +186,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
               AND r.id <> :excludeRequestId
               AND r.status IN :statuses
               AND d.disapprovedByAdmin = false
-              AND r.expectedBorrowDate < :windowEnd
+              AND r.expectedBorrowDate <= :windowEnd
               AND r.expectedReturnDate > :windowStart
             """)
     List<BorrowRequestDetail> findOverlappingLinesForExtension(
@@ -185,4 +196,54 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
             @Param("statuses") List<BorrowStatus> statuses,
             @Param("excludeRequestId") UUID excludeRequestId
     );
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // OVERDUE handover queries
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Tìm dòng thiết bị APPROVED tiếp theo bị ảnh hưởng bởi đơn OVERDUE.
+     *
+     * <p>B bị ảnh hưởng khi:
+     * <ul>
+     *   <li>Khung giờ B chồng lấp khung mượn của A, hoặc</li>
+     *   <li>B bắt đầu mượn sau hạn trả của A (A quá hạn vẫn giữ thiết bị → B phải chờ bàn giao)</li>
+     * </ul>
+     * Trả về đơn có expectedBorrowDate sớm nhất.</p>
+     */
+    @Query("""
+            SELECT d FROM BorrowRequestDetail d
+            JOIN FETCH d.borrowRequest r
+            JOIN FETCH d.equipment e
+            WHERE e.id = :equipmentId
+              AND r.id <> :overdueRequestId
+              AND r.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.APPROVED
+              AND d.disapprovedByAdmin = false
+              AND (
+                (r.expectedBorrowDate < :overdueExpectedReturn
+                    AND r.expectedReturnDate > :overdueExpectedBorrowDate)
+                OR r.expectedBorrowDate >= :overdueExpectedReturn
+              )
+            ORDER BY r.expectedBorrowDate ASC
+            """)
+    List<BorrowRequestDetail> findNextAffectedApprovedLines(
+            @Param("equipmentId") UUID equipmentId,
+            @Param("overdueRequestId") UUID overdueRequestId,
+            @Param("overdueExpectedBorrowDate") OffsetDateTime overdueExpectedBorrowDate,
+            @Param("overdueExpectedReturn") OffsetDateTime overdueExpectedReturn
+    );
+
+    /**
+     * Dòng thiết bị đã duyệt trên các đơn OVERDUE cùng loại thiết bị.
+     */
+    @Query("""
+            SELECT d FROM BorrowRequestDetail d
+            JOIN FETCH d.borrowRequest r
+            JOIN FETCH d.equipment e
+            WHERE e.id = :equipmentId
+              AND r.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.OVERDUE
+              AND d.confirmedByAdmin = true
+              AND d.disapprovedByAdmin = false
+            """)
+    List<BorrowRequestDetail> findOverdueConfirmedDetailsByEquipment(@Param("equipmentId") UUID equipmentId);
 }

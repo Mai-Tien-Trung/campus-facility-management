@@ -10,7 +10,9 @@ import com.capstone.campus_facility_management.dto.request.returnEquipments.Retu
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowExtensionResponse;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
 import com.capstone.campus_facility_management.exception.BadRequestException;
+import com.capstone.campus_facility_management.dto.response.handover.OverdueBorrowResponse;
 import com.capstone.campus_facility_management.service.BorrowExtensionService;
+import com.capstone.campus_facility_management.service.BorrowOverdueService;
 import com.capstone.campus_facility_management.service.BorrowUserService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -38,6 +40,7 @@ public class BorrowRequestController {
 
     private final BorrowUserService borrowRequestService;
     private final BorrowExtensionService borrowExtensionService;
+    private final BorrowOverdueService borrowOverdueService;
 
     // ── POST /api/v1/borrow-requests ─────────────────────────────────────────
 
@@ -117,6 +120,19 @@ public class BorrowRequestController {
         UUID requesterId = resolveRequesterId(httpRequest);
         BorrowResponse result = borrowRequestService.getBorrowRequestById(id, requesterId);
         return ResponseEntity.ok(ApiResponse.ok(result, "Borrow request retrieved successfully."));
+    }
+
+    /**
+     * Borrower A — phân tích đơn OVERDUE: ai cần thiết bị tiếp theo, số lượng cần bàn giao.
+     */
+    @GetMapping("/{id}/overdue-analysis")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<OverdueBorrowResponse>> getOverdueAnalysis(
+            @PathVariable UUID id,
+            HttpServletRequest httpRequest) {
+        UUID requesterId = resolveRequesterId(httpRequest);
+        OverdueBorrowResponse result = borrowOverdueService.getOverdueAnalysisForOwner(id, requesterId);
+        return ResponseEntity.ok(ApiResponse.ok(result, "OK"));
     }
 
     // ── PUT /api/v1/borrow-requests/{id} ─────────────────────────────────────
