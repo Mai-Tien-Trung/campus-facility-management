@@ -227,13 +227,19 @@
 						<configuration>
 							<rules>
 								<!--
-								  Per-class 100% line + branch coverage gate for the penalty
-								  system.  Future regressions in this surface fail CI; other
-								  packages are intentionally unguarded (out of scope for this gate).
+								  Per-class 100% line + branch coverage gate for the extension
+								  and penalty systems.  Future regressions in these surfaces fail
+								  CI; other packages are intentionally unguarded (out of scope).
 								-->
 								<rule>
 									<element>CLASS</element>
 									<includes>
+										<!-- Extension system -->
+										<include>com.capstone.campus_facility_management.service.impl.BookingExtensionServiceImpl</include>
+										<include>com.capstone.campus_facility_management.service.impl.BorrowExtensionServiceImpl</include>
+										<include>com.capstone.campus_facility_management.service.impl.BorrowConflictServiceImpl</include>
+										<include>com.capstone.campus_facility_management.controller.AdminExtensionController</include>
+										<!-- Penalty system -->
 										<include>com.capstone.campus_facility_management.service.impl.VenueBookingPenaltyServiceImpl</include>
 										<include>com.capstone.campus_facility_management.service.impl.EquipmentBorrowPenaltyServiceImpl</include>
 										<include>com.capstone.campus_facility_management.service.impl.UserBlacklistServiceImpl</include>
