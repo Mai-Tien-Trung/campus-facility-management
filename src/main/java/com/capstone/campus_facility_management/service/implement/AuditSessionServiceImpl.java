@@ -516,6 +516,8 @@ public class AuditSessionServiceImpl implements AuditSessionService {
 
         UUID adminId = getCurrentUserId();
         validateConfirmedMissingLabels(sessionId, request);
+        validateConfirmedMissingSkuCodes(sessionId, request);
+        Set<String> confirmedLostSkuCodes = new HashSet<>(normalizeSubmittedSkuCodes(request));
         appendCompletionNotes(session, request);
 
         // ── BY_QUANTITY ──────────────────────────────────────────────────────
@@ -525,7 +527,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         // ── BY_SERIAL ────────────────────────────────────────────────────────
         List<UUID> serialEquipmentIds = itemRepository.findDistinctEquipmentIdsBySerialInSession(sessionId);
         for (UUID equipmentId : serialEquipmentIds) {
-            handleBySerialComplete(sessionId, equipmentId, session.getName(), adminId);
+            handleBySerialComplete(sessionId, equipmentId, session.getName(), adminId, confirmedLostSkuCodes);
         }
 
         // Đóng phiếu
@@ -544,7 +546,10 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     private void validateConfirmedMissingLabels(UUID sessionId, CompleteAuditSessionRequest request) {
         List<AuditSessionScan> missingScans = scanRepository
                 .findByAuditSessionIdAndScanResult(sessionId, AuditScanResult.MISSING);
-        if (missingScans.isEmpty()) {
+        List<AuditSessionScan> missingBatchScans = missingScans.stream()
+                .filter(this::isBatchMissingScan)
+                .toList();
+        if (missingBatchScans.isEmpty()) {
             List<String> submittedLabels = normalizeSubmittedLabels(request);
             if (!submittedLabels.isEmpty()) {
                 throw new BadRequestException(
@@ -556,16 +561,16 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         List<String> submittedLabels = normalizeSubmittedLabels(request);
         if (submittedLabels.isEmpty()) {
             throw new BadRequestException(
-                    "Còn " + missingScans.size()
+                    "Còn " + missingBatchScans.size()
                             + " mã tem MISSING. Admin cần xác nhận confirmedLostLabels trước khi complete.");
         }
 
-        Map<String, AuditSessionScan> missingByCode = missingScans.stream()
+        Map<String, AuditSessionScan> missingByCode = missingBatchScans.stream()
                 .collect(Collectors.toMap(
                         scan -> scan.getLabelCode().trim(),
                         scan -> scan,
                         (first, ignored) -> first));
-        Map<String, List<AuditSessionScan>> missingByLabelNo = missingScans.stream()
+        Map<String, List<AuditSessionScan>> missingByLabelNo = missingBatchScans.stream()
                 .filter(scan -> scan.getLabelNo() != null && !scan.getLabelNo().isBlank())
                 .collect(Collectors.groupingBy(scan -> scan.getLabelNo().trim()));
 
@@ -612,6 +617,64 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         }
     }
 
+    private void validateConfirmedMissingSkuCodes(UUID sessionId, CompleteAuditSessionRequest request) {
+        List<AuditSessionScan> missingScans = scanRepository
+                .findByAuditSessionIdAndScanResult(sessionId, AuditScanResult.MISSING);
+        List<AuditSessionScan> missingSerialScans = missingScans.stream()
+                .filter(this::isSerialMissingScan)
+                .toList();
+        List<String> submittedSkuCodes = normalizeSubmittedSkuCodes(request);
+
+        if (missingSerialScans.isEmpty()) {
+            if (!submittedSkuCodes.isEmpty()) {
+                throw new BadRequestException(
+                        "Phiếu kiểm kê không có SKU MISSING, không cần gửi confirmedLostSkuCodes.");
+            }
+            return;
+        }
+
+        if (submittedSkuCodes.isEmpty()) {
+            throw new BadRequestException(
+                    "Còn " + missingSerialScans.size()
+                            + " SKU MISSING. Admin cần xác nhận confirmedLostSkuCodes trước khi complete.");
+        }
+
+        Map<String, AuditSessionScan> missingBySkuCode = missingSerialScans.stream()
+                .collect(Collectors.toMap(
+                        scan -> normalizeScanCode(scan.getLabelCode()),
+                        scan -> scan,
+                        (first, ignored) -> first));
+
+        List<String> invalidSkuCodes = submittedSkuCodes.stream()
+                .filter(skuCode -> !missingBySkuCode.containsKey(skuCode))
+                .toList();
+        if (!invalidSkuCodes.isEmpty()) {
+            throw new BadRequestException(
+                    "confirmedLostSkuCodes có mã không thuộc danh sách SKU MISSING: "
+                            + previewLabels(invalidSkuCodes));
+        }
+
+        List<String> unconfirmed = missingBySkuCode.keySet().stream()
+                .filter(skuCode -> !submittedSkuCodes.contains(skuCode))
+                .sorted()
+                .toList();
+        if (!unconfirmed.isEmpty()) {
+            throw new BadRequestException(
+                    "Vẫn còn " + unconfirmed.size()
+                            + " SKU MISSING chưa được xác nhận: " + previewLabels(unconfirmed));
+        }
+    }
+
+    private boolean isBatchMissingScan(AuditSessionScan scan) {
+        return scan.getAuditSessionItem() != null
+                && scan.getAuditSessionItem().getBatchId() != null;
+    }
+
+    private boolean isSerialMissingScan(AuditSessionScan scan) {
+        return scan.getAuditSessionItem() != null
+                && scan.getAuditSessionItem().getSkuId() != null;
+    }
+
     private List<String> normalizeSubmittedLabels(CompleteAuditSessionRequest request) {
         if (request == null || request.getConfirmedLostLabels() == null) {
             return List.of();
@@ -620,6 +683,18 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 .filter(Objects::nonNull)
                 .map(String::trim)
                 .filter(label -> !label.isBlank())
+                .distinct()
+                .toList();
+    }
+
+    private List<String> normalizeSubmittedSkuCodes(CompleteAuditSessionRequest request) {
+        if (request == null || request.getConfirmedLostSkuCodes() == null) {
+            return List.of();
+        }
+        return request.getConfirmedLostSkuCodes().stream()
+                .filter(Objects::nonNull)
+                .map(this::normalizeScanCode)
+                .filter(code -> !code.isBlank())
                 .distinct()
                 .toList();
     }
@@ -1185,23 +1260,21 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         }
     }
 
-    /**
-     * Xử lý hoàn thành kiểm kê BY_SERIAL cho 1 thiết bị.
-     * Khác với kiểm kê đột xuất: cho phép mark LOST cả SKU ở MAINTENANCE/DAMAGED
-     * (không chỉ AVAILABLE) vì audit session pre-populate tất cả status != LOST.
-     */
     private void handleBySerialComplete(UUID sessionId, UUID equipmentId,
-                                        String sessionName, UUID adminId) {
+                                        String sessionName, UUID adminId,
+                                        Set<String> confirmedLostSkuCodes) {
+        if (confirmedLostSkuCodes == null || confirmedLostSkuCodes.isEmpty()) {
+            return;
+        }
+
         List<AuditSessionItem> allSerialItems = itemRepository
                 .findBySerialItemsBySessionAndEquipment(sessionId, equipmentId);
 
-        // F8: is_found IS NULL cũng coi như mất — chưa quét = không tìm thấy
-        List<AuditSessionItem> lostItems = allSerialItems.stream()
-                .filter(i -> !i.isAutoConfirmed())
-                .filter(i -> i.getIsFound() == null || !i.getIsFound())
+        List<AuditSessionItem> confirmedLostItems = allSerialItems.stream()
+                .filter(item -> confirmedLostSkuCodes.contains(normalizeScanCode(item.getSkuCode())))
                 .toList();
 
-        if (lostItems.isEmpty()) return; // tất cả SKU đều tìm thấy
+        if (confirmedLostItems.isEmpty()) return;
 
         Equipment equipment = equipmentRepository.findByIdWithLock(equipmentId)
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -1209,19 +1282,23 @@ public class AuditSessionServiceImpl implements AuditSessionService {
 
         int previousQty = equipment.getTotalQuantity();
         int availableDelta = 0;
-        // Fix 3: đếm số SKU đã xử lý thực tế, thiếu
-        // lỗi nếu dùng lostItems.size() vì vòng lặp có thể skip 1 số item (sku null / đã LOST)
         int actualLostCount = 0;
+        int skippedStatusChangedCount = 0;
 
-        for (AuditSessionItem lostItem : lostItems) {
+        for (AuditSessionItem lostItem : confirmedLostItems) {
             EquipmentSku sku = skuRepository.findByIdWithActiveEquipment(lostItem.getSkuId())
                     .orElse(null);
             if (sku == null || sku.getStatus() == SkuStatus.LOST) continue;
 
-            actualLostCount++; // chỉ đếm SKU thực sự bị xử lý
             SkuStatus fromStatus = sku.getStatus();
+            if (fromStatus == SkuStatus.BORROWED || fromStatus == SkuStatus.RESERVED) {
+                skippedStatusChangedCount++;
+                log.warn("Skip marking SKU {} as LOST because current status is {} (audit session {})",
+                        sku.getSkuCode(), fromStatus, sessionId);
+                continue;
+            }
 
-            // Chỉ AVAILABLE → LOST mới giảm available_quantity
+            actualLostCount++;
             if (fromStatus == SkuStatus.AVAILABLE) {
                 availableDelta--;
             }
@@ -1235,35 +1312,39 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                     SkuStatus.LOST,
                     adminId,
                     SkuLogSource.AUDIT_LOST,
-                    "Kiểm kê định kỳ — phiếu: " + sessionName
+                    "Kiểm kê định kỳ — Admin xác nhận mất trong phiếu: " + sessionName
             );
 
             log.info("SKU {} {} → LOST (audit session)", sku.getSkuCode(), fromStatus);
         }
 
-        if (actualLostCount == 0) return; // tất cả đã là LOST từ trước, không cần tạo audit record
+        if (actualLostCount == 0) {
+            if (skippedStatusChangedCount > 0) {
+                log.warn("BY_SERIAL audit complete skipped {} confirmed SKU(s) due to current BORROWED/RESERVED status: equipmentId={}",
+                        skippedStatusChangedCount, equipmentId);
+            }
+            return;
+        }
 
-        // Dùng actualLostCount (số SKU thực sự xử lý), không phải lostItems.size()
         int newTotalQty = previousQty - actualLostCount;
         int newAvailableQty = Math.max(0, equipment.getAvailableQuantity() + availableDelta);
         equipment.setTotalQuantity(newTotalQty);
         equipment.setAvailableQuantity(newAvailableQty);
         equipmentRepository.save(equipment);
 
-        // Tạo audit record với sessionId
         EquipmentAudit audit = EquipmentAudit.builder()
                 .equipment(equipment)
                 .previousQty(previousQty)
                 .newQty(newTotalQty)
-                .reason("Kiểm kê định kỳ — phiếu: " + sessionName
-                        + " (" + actualLostCount + " SKU không tìm thấy)")
+                .reason("Kiểm kê định kỳ — Admin xác nhận mất trong phiếu: " + sessionName
+                        + " (" + actualLostCount + " SKU)")
                 .createdBy(adminId)
                 .sessionId(sessionId)
                 .build();
         auditRepository.save(audit);
 
-        log.info("BY_SERIAL audit: equipmentId={}, actualLostCount={}, newQty={}",
-                equipmentId, actualLostCount, newTotalQty);
+        log.info("BY_SERIAL audit: equipmentId={}, actualLostCount={}, skippedStatusChanged={}, newQty={}",
+                equipmentId, actualLostCount, skippedStatusChangedCount, newTotalQty);
     }
 
     /**
