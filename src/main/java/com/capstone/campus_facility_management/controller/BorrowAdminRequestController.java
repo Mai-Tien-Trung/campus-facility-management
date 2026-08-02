@@ -9,7 +9,9 @@ import com.capstone.campus_facility_management.dto.request.borrow.UrgentBorrowRe
 import com.capstone.campus_facility_management.dto.request.returnEquipments.ConfirmReturnDetailRequest;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
 import com.capstone.campus_facility_management.exception.BadRequestException;
+import com.capstone.campus_facility_management.dto.response.handover.WarehouseHandoverEligibilityResponse;
 import com.capstone.campus_facility_management.service.BorrowAdminService;
+import com.capstone.campus_facility_management.service.BorrowOverdueService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +33,7 @@ import java.util.UUID;
 public class BorrowAdminRequestController {
 
     private final BorrowAdminService borrowRequestService;
+    private final BorrowOverdueService borrowOverdueService;
 
     /**
      * Tạo đơn mượn khẩn cấp (admin only).
@@ -110,6 +113,17 @@ public class BorrowAdminRequestController {
                 ? "Handover confirmed. Status updated to BORROWED."
                 : "Marked as NOT_COLLECTED. Inventory released.";
         return ResponseEntity.ok(ApiResponse.ok(result, message));
+    }
+
+    /**
+     * Kiểm tra admin có thể bấm "Đã bàn giao" (từ kho) cho đơn APPROVED
+     * khi có đơn OVERDUE ảnh hưởng.
+     */
+    @GetMapping("/{requestId}/warehouse-handover-eligibility")
+    public ResponseEntity<ApiResponse<WarehouseHandoverEligibilityResponse>> getWarehouseHandoverEligibility(
+            @PathVariable UUID requestId) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                borrowOverdueService.getWarehouseHandoverEligibility(requestId), "OK"));
     }
 
     /**

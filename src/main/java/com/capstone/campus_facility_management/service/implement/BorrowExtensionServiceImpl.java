@@ -249,10 +249,16 @@ public class BorrowExtensionServiceImpl implements BorrowExtensionService {
     }
 
     /**
-     * Phân loại kết quả gia hạn dựa trên tồn kho trong khung [windowStart, windowEnd).
+     * Phân loại kết quả gia hạn dựa trên tồn kho trong khung [windowStart, windowEnd].
      * Ưu tiên: REJECT_HARD &gt; CONFLICT_PENDING &gt; WAIT_DRAFT &gt; APPROVE.
+     *
+     * <p>Cận windowEnd là <strong>đóng</strong> (inclusive): nếu đơn PENDING bắt đầu
+     * đúng phút extension kết thúc thì cũng được tính là xung đột (xem query comment).</p>
      */
     private Classification classify(BorrowRequest borrow, OffsetDateTime windowStart, OffsetDateTime windowEnd) {
+        // Chuẩn hoá về phút để tránh lệch giây/nano làm sót biên.
+        windowStart = BorrowTimeWindowUtil.truncateToMinute(windowStart);
+        windowEnd   = BorrowTimeWindowUtil.truncateToMinute(windowEnd);
         Classification result = new Classification();
 
         Map<UUID, Integer> myQtyByEquipment = new LinkedHashMap<>();

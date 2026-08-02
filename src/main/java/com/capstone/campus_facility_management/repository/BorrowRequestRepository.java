@@ -177,4 +177,44 @@ public interface BorrowRequestRepository extends JpaRepository<BorrowRequest, UU
             @Param("userId") UUID userId,
             @Param("completedStatuses") List<BorrowStatus> completedStatuses
     );
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // OVERDUE workflow queries
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * BORROWED requests whose expectedReturnDate has passed (now >= expectedReturnDate).
+     * Dùng cho scheduler chuyển BORROWED → OVERDUE.
+     */
+    @Query("""
+            SELECT r FROM BorrowRequest r
+            WHERE r.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.BORROWED
+              AND r.expectedReturnDate <= :now
+            """)
+    List<BorrowRequest> findBorrowedPastReturnDeadline(@Param("now") OffsetDateTime now);
+
+    /**
+     * BORROWED requests approaching return deadline:
+     * expectedReturnDate trong khoảng (now, now + reminderBefore].
+     * Dùng để gửi reminder cho borrower.
+     */
+    @Query("""
+            SELECT r FROM BorrowRequest r
+            WHERE r.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.BORROWED
+              AND r.expectedReturnDate > :now
+              AND r.expectedReturnDate <= :reminderUpper
+            """)
+    List<BorrowRequest> findBorrowedNeedingReturnReminder(
+            @Param("now") OffsetDateTime now,
+            @Param("reminderUpper") OffsetDateTime reminderUpper);
+
+    /**
+     * Tất cả đơn đang OVERDUE (cho admin UI).
+     */
+    @Query("""
+            SELECT r FROM BorrowRequest r
+            WHERE r.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.OVERDUE
+            ORDER BY r.overdueAt ASC
+            """)
+    List<BorrowRequest> findAllOverdue();
 }

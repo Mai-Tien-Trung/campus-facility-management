@@ -30,6 +30,8 @@ import com.capstone.campus_facility_management.repository.EquipmentSkuRepository
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.BorrowAdminService;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
+import com.capstone.campus_facility_management.service.BorrowOverdueService;
+import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -68,6 +70,7 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
     private final BorrowInventoryHelper inventoryHelper;
     private final BorrowNotificationService borrowNotificationService;
     private final BorrowTimingProperties borrowTiming;
+    private final BorrowOverdueService borrowOverdueService;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Admin — lấy tất cả đơn mượn
@@ -119,7 +122,7 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
             throw new BadRequestException("Ngày trả phải sau ngày mượn.");
         }
 
-        Duration minDuration = borrowTiming.getDraft().getWindowPeriod();
+        Duration minDuration = borrowTiming.getRequest().getMinBorrowDuration();
         if (expectedReturn.isBefore(expectedBorrow.plus(minDuration))) {
             String label = DurationDisplayUtil.formatVietnamese(minDuration);
             throw new BadRequestException(
@@ -180,8 +183,7 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
 
         BorrowRequestDetail detail = findDetail(borrowRequest, detailId);
 
-        // Lock kho vật lý tại đây — đây là thời điểm DUY NHẤT inventory bị trừ.
-        // Nếu không đủ hàng, ném ConflictException → admin phải disapprove dòng này.
+        // Time-slot reservation: validate + assign SKUs by overlap window (not physical stock).
         inventoryHelper.reserveDetailInventoryOnConfirm(detail);
 
         detail.setConfirmedByAdmin(true);
@@ -245,6 +247,9 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
         }
 
         boolean collected = Boolean.TRUE.equals(request.getCollected());
+        if (collected) {
+            borrowOverdueService.validateWarehouseHandover(requestId);
+        }
         finalizeHandover(borrowRequest, collected, request.getAdminNote());
 
         BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
@@ -266,6 +271,14 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
         List<BorrowRequest> updated = new java.util.ArrayList<>();
         for (BorrowRequest borrowRequest : expired) {
             if (borrowRequest.getStatus() != BorrowStatus.APPROVED) {
+                continue;
+            }
+            // Skip if any line already handed over via A→B / partial warehouse confirm
+            boolean anyHandedOver = borrowRequest.getDetails().stream()
+                    .anyMatch(BorrowRequestDetail::isHandoverConfirmedByAdmin);
+            if (anyHandedOver) {
+                log.info("Skip auto NOT_COLLECTED for {} — partial handover already done",
+                        borrowRequest.getId());
                 continue;
             }
             finalizeHandover(borrowRequest, false, autoNote);
@@ -410,8 +423,18 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
     private void finalizeHandover(BorrowRequest borrowRequest, boolean collected, String adminNote) {
         if (collected) {
             inventoryHelper.markSkusBorrowed(borrowRequest);
-            borrowRequest.setStatus(BorrowStatus.BORROWED);
+            if (!inventoryHelper.promoteToBorrowedIfFullyHandedOver(borrowRequest)) {
+                log.info("Warehouse handover applied; request {} remains APPROVED — pending lines",
+                        borrowRequest.getId());
+            }
         } else {
+            boolean anyAlreadyHandedOver = borrowRequest.getDetails().stream()
+                    .anyMatch(BorrowRequestDetail::isHandoverConfirmedByAdmin);
+            if (anyAlreadyHandedOver) {
+                throw new BadRequestException(
+                        "Một số dòng đã được bàn giao (kho hoặc A→B). "
+                                + "Không thể ghi nhận không nhận toàn bộ đơn.");
+            }
             inventoryHelper.releaseConfirmedLinesInventory(borrowRequest);
             borrowRequest.setStatus(BorrowStatus.NOT_COLLECTED);
             if (adminNote != null && !adminNote.isBlank()) {
@@ -432,6 +455,7 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
      * Xử lý từng dòng thiết bị cho đơn mượn khẩn cấp.
      * Khác với luồng thông thường: SKU được đặt thẳng sang BORROWED (không qua RESERVED).
      * Tất cả dòng được đánh dấu {@code confirmedByAdmin = true} ngay lập tức.
+     * Validate theo time-slot, không dùng kho vật lý.
      */
     private void processUrgentBorrowItems(UrgentBorrowRequest request, BorrowRequest borrowRequest) {
         for (BorrowRequestLine item : request.getItems()) {
@@ -444,12 +468,13 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                     .equipment(equipment)
                     .requestedQuantity(item.getQuantity())
                     .confirmedByAdmin(true)
+                    .handoverConfirmedByAdmin(true)
                     .build();
 
             if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
-                processUrgentSerialItem(item, equipment, detail);
+                processUrgentSerialItem(item, equipment, detail, borrowRequest);
             } else {
-                processUrgentQuantityItem(item, equipment);
+                processUrgentQuantityItem(item, equipment, borrowRequest);
             }
 
             borrowRequest.getDetails().add(detail);
@@ -458,12 +483,26 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
 
     /**
      * Xử lý thiết bị BY_SERIAL cho đơn mượn khẩn cấp.
-     * Tự động chọn SKU (FIFO) hoặc validate danh sách được chỉ định;
-     * trạng thái SKU được đặt thẳng sang BORROWED.
+     * Chọn SKU theo time-slot (không lọc AVAILABLE); trạng thái đặt thẳng sang BORROWED.
      */
     private void processUrgentSerialItem(BorrowRequestLine item,
                                          Equipment equipment,
-                                         BorrowRequestDetail detail) {
+                                         BorrowRequestDetail detail,
+                                         BorrowRequest borrowRequest) {
+        OffsetDateTime borrowDate = BorrowTimeWindowUtil.truncateToMinute(
+                borrowRequest.getExpectedBorrowDate());
+        OffsetDateTime returnDate = BorrowTimeWindowUtil.truncateToMinute(
+                borrowRequest.getExpectedReturnDate());
+
+        int remaining = inventoryHelper.remainingInWindow(
+                equipment.getId(), borrowDate, returnDate, borrowRequest.getId());
+        if (item.getQuantity() > remaining) {
+            throw new ConflictException(
+                    "Trong khung thời gian này chỉ còn " + remaining + " "
+                            + equipment.getName() + " khả dụng"
+                            + " (cần: " + item.getQuantity() + ").");
+        }
+
         List<UUID> selectedIds = item.getSelectedSkuIds() == null
                 ? Collections.emptyList()
                 : item.getSelectedSkuIds();
@@ -471,15 +510,16 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
         List<EquipmentSku> lockedSkus;
 
         if (selectedIds.isEmpty()) {
-            lockedSkus = skuRepository.findTopNAvailableWithLock(
+            lockedSkus = inventoryHelper.findAndLockSkusWithNoOverlappingReservation(
                     equipment.getId(),
-                    SkuStatus.AVAILABLE,
-                    PageRequest.of(0, item.getQuantity()));
+                    borrowDate,
+                    returnDate,
+                    item.getQuantity());
 
             if (lockedSkus.size() < item.getQuantity()) {
                 throw new ConflictException(
-                        "Not enough available units for equipment: " + equipment.getName()
-                                + ". Available: " + lockedSkus.size()
+                        "Not enough units free in this time window for equipment: " + equipment.getName()
+                                + ". Available in window: " + lockedSkus.size()
                                 + ", requested: " + item.getQuantity() + ".");
             }
         } else {
@@ -493,37 +533,64 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
 
             lockedSkus = skuRepository.findByIdIn(selectedIds);
 
-            boolean allAvailableAndPresent = lockedSkus.size() == selectedIds.size()
-                    && lockedSkus.stream().allMatch(s -> s.getStatus() == SkuStatus.AVAILABLE);
+            if (lockedSkus.size() != selectedIds.size()) {
+                throw new ConflictException("One or more selected items were not found.");
+            }
 
-            if (!allAvailableAndPresent) {
-                throw new ConflictException("One or more selected items are no longer available.");
+            boolean anyBlocked = lockedSkus.stream().anyMatch(s ->
+                    s.getStatus() == SkuStatus.DAMAGED
+                            || s.getStatus() == SkuStatus.LOST
+                            || s.getStatus() == SkuStatus.MAINTENANCE
+                            || skuRepository.existsOverlappingReservationForSku(
+                                    s.getId(), borrowDate, returnDate));
+
+            if (anyBlocked) {
+                throw new ConflictException(
+                        "One or more selected items are unavailable in this time window.");
             }
         }
 
+        int deducted = 0;
         for (EquipmentSku sku : lockedSkus) {
-            sku.setStatus(SkuStatus.BORROWED);
+            if (sku.getStatus() == SkuStatus.AVAILABLE) {
+                sku.setStatus(SkuStatus.BORROWED);
+                deducted++;
+            } else if (sku.getStatus() == SkuStatus.RESERVED) {
+                sku.setStatus(SkuStatus.BORROWED);
+                // availableQuantity already decremented when that SKU was reserved
+            }
+            // already BORROWED for non-overlapping window: leave status, just link
             BorrowDetailSku detailSku = BorrowDetailSku.builder()
                     .borrowRequestDetail(detail)
                     .equipmentSku(sku)
                     .build();
             detail.getAssignedSkus().add(detailSku);
         }
-        equipment.setAvailableQuantity(equipment.getAvailableQuantity() - lockedSkus.size());
+        if (deducted > 0) {
+            equipment.setAvailableQuantity(equipment.getAvailableQuantity() - deducted);
+        }
     }
 
     /**
      * Xử lý thiết bị BY_QUANTITY cho đơn mượn khẩn cấp.
-     * Kiểm tra tồn kho và trừ available_quantity ngay lập tức.
+     * Validate theo time-slot; không trừ available_quantity.
      */
-    private void processUrgentQuantityItem(BorrowRequestLine item, Equipment equipment) {
-        if (equipment.getAvailableQuantity() < item.getQuantity()) {
+    private void processUrgentQuantityItem(BorrowRequestLine item,
+                                           Equipment equipment,
+                                           BorrowRequest borrowRequest) {
+        OffsetDateTime borrowDate = BorrowTimeWindowUtil.truncateToMinute(
+                borrowRequest.getExpectedBorrowDate());
+        OffsetDateTime returnDate = BorrowTimeWindowUtil.truncateToMinute(
+                borrowRequest.getExpectedReturnDate());
+
+        int remaining = inventoryHelper.remainingInWindow(
+                equipment.getId(), borrowDate, returnDate, borrowRequest.getId());
+        if (item.getQuantity() > remaining) {
             throw new ConflictException(
-                    "Insufficient stock for equipment: " + equipment.getName()
-                            + ". Available: " + equipment.getAvailableQuantity()
-                            + ", requested: " + item.getQuantity() + ".");
+                    "Trong khung thời gian này chỉ còn " + remaining + " "
+                            + equipment.getName() + " khả dụng"
+                            + " (cần: " + item.getQuantity() + ").");
         }
-        equipment.setAvailableQuantity(equipment.getAvailableQuantity() - item.getQuantity());
     }
 
     /**

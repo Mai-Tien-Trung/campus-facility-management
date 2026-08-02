@@ -61,8 +61,11 @@ public interface BorrowAdminService {
      * Admin — xác nhận bàn giao (APPROVED → BORROWED hoặc NOT_COLLECTED).
      *
      * <ul>
-     *   <li>{@code collected = true} → BORROWED; BY_SERIAL: RESERVED → BORROWED.</li>
-     *   <li>{@code collected = false} → NOT_COLLECTED; giải phóng inventory các dòng đã duyệt.</li>
+     *   <li>{@code collected = true} → đánh dấu các dòng chưa bàn giao; BY_SERIAL: RESERVED → BORROWED.
+     *       Đơn chỉ chuyển BORROWED khi <b>tất cả</b> dòng confirmed đã bàn giao
+     *       (kể cả dòng đã nhận qua A→B). Nếu còn dòng chờ → giữ APPROVED.</li>
+     *   <li>{@code collected = false} → NOT_COLLECTED; giải phóng inventory các dòng đã duyệt.
+     *       Không cho phép nếu đã có dòng bàn giao trước đó.</li>
      * </ul>
      *
      * @param requestId UUID của đơn mượn

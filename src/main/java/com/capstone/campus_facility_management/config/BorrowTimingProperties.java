@@ -16,9 +16,11 @@ import java.time.Duration;
 public class BorrowTimingProperties {
 
     private Draft draft = new Draft();
+    private Request request = new Request();
     private Pickup pickup = new Pickup();
     private Email email = new Email();
     private Extension extension = new Extension();
+    private Overdue overdue = new Overdue();
 
     @Data
     public static class Draft {
@@ -27,11 +29,17 @@ public class BorrowTimingProperties {
     }
 
     @Data
+    public static class Request {
+        /** Khoảng thời gian tối thiểu giữa ngày mượn và ngày trả. Mặc định: 30 phút. */
+        private Duration minBorrowDuration = Duration.ofSeconds(0);
+    }
+
+    @Data
     public static class Pickup {
         /** Sau expectedBorrowDate + gracePeriod mà chưa bàn giao → NOT_COLLECTED. Mặc định: 24 giờ. */
         private Duration gracePeriod = Duration.ofHours(24);
-        /** Tần suất job quét auto NOT_COLLECTED (ms). Nên <= gracePeriod khi test dev. Mặc định: 10 giây. */
-        private long expiryPollIntervalMs = 10_000;
+        /** Tần suất job quét auto NOT_COLLECTED. Mặc định: 10 giây. */
+        private Duration expiryPollInterval = Duration.ofSeconds(10);
     }
 
     @Data
@@ -54,5 +62,17 @@ public class BorrowTimingProperties {
          * (expectedReturnDate − submitBefore). Mặc định: 24 giờ.
          */
         private Duration submitBefore = Duration.ofHours(24);
+    }
+
+    @Data
+    public static class Overdue {
+        /**
+         * Nhắc user trước hạn trả bao lâu (approaching deadline reminder).
+         * Mặc định: 24 giờ trước expectedReturnDate.
+         */
+        private Duration reminderBefore = Duration.ofHours(24);
+
+        /** Tần suất poll scheduler kiểm tra đơn quá hạn. Mặc định: 60 giây. */
+        private Duration pollInterval = Duration.ofSeconds(60);
     }
 }

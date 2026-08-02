@@ -222,9 +222,10 @@ public class BorrowUserServiceImpl implements BorrowUserService {
             throw new ResourceNotFoundException("Borrow request not found: " + requestId);
         }
 
-        if (borrowRequest.getStatus() != BorrowStatus.BORROWED) {
+        if (borrowRequest.getStatus() != BorrowStatus.BORROWED
+                && borrowRequest.getStatus() != BorrowStatus.OVERDUE) {
             throw new BadRequestException(
-                    "Chỉ có thể trả thiết bị khi đơn ở trạng thái BORROWED. "
+                    "Chỉ có thể trả thiết bị khi đơn ở trạng thái BORROWED hoặc OVERDUE. "
                             + "Trạng thái hiện tại: " + borrowRequest.getStatus());
         }
 
@@ -289,7 +290,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
 
     /**
      * Validates that expectedReturnDate is strictly after expectedBorrowDate AND
-     * is at least {@code app.borrow.draft.window-period} after expectedBorrowDate.
+     * is at least {@code app.borrow.request.min-borrow-duration} after expectedBorrowDate.
      * Accepts the abstract payload so it works for both create and update.
      */
     private void validateBorrowDates(BorrowRequestPayload payload) {
@@ -300,7 +301,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
             throw new BadRequestException("Ngày trả phải sau ngày mượn.");
         }
 
-        Duration minDuration = borrowTiming.getDraft().getWindowPeriod();
+        Duration minDuration = borrowTiming.getRequest().getMinBorrowDuration();
         if (ret.isBefore(borrow.plus(minDuration))) {
             String label = DurationDisplayUtil.formatVietnamese(minDuration);
             throw new BadRequestException(

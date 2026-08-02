@@ -32,18 +32,23 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
 
     /**
      * Tổng quantity đã cam kết (confirmed) overlap theo <strong>phút</strong>.
+     * OVERDUE/RETURNING: vẫn chiếm slot đến thời điểm hiện tại.
      */
     @Query(value = """
             SELECT COALESCE(SUM(d.quantity), 0)
             FROM borrow_request_lines d
             JOIN borrow_requests r ON r.id = d.request_id
             WHERE d.equipment_id = :equipmentId
-              AND r.status IN ('APPROVED', 'BORROWED')
+              AND r.status IN ('APPROVED', 'BORROWED', 'OVERDUE', 'RETURNING')
               AND d.confirmed_by_admin = true
               AND d.deleted_at IS NULL
               AND r.deleted_at IS NULL
               AND date_trunc('minute', r.borrow_date) < date_trunc('minute', CAST(:windowEnd AS timestamptz))
-              AND date_trunc('minute', r.expected_return_date) > date_trunc('minute', CAST(:windowStart AS timestamptz))
+              AND date_trunc('minute',
+                    CASE WHEN r.status IN ('OVERDUE', 'RETURNING')
+                         THEN GREATEST(r.expected_return_date, NOW())
+                         ELSE r.expected_return_date END
+                  ) > date_trunc('minute', CAST(:windowStart AS timestamptz))
             """, nativeQuery = true)
     int sumCommittedQuantityOverlapping(
             @Param("equipmentId") UUID equipmentId,
@@ -53,7 +58,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
 
     /**
      * Tổng quantity đang giữ kho vật lý (confirmed, chưa disapproved) trên toàn hệ thống.
-     * Status: PENDING (đã confirm dòng), APPROVED, BORROWED.
+     * Bao gồm OVERDUE/RETURNING — thiết bị vẫn do người mượn giữ.
      */
     @Query(value = """
             SELECT COALESCE(SUM(d.quantity), 0)
@@ -64,24 +69,28 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
               AND d.disapproved_by_admin = false
               AND d.deleted_at IS NULL
               AND r.deleted_at IS NULL
-              AND r.status IN ('PENDING', 'APPROVED', 'BORROWED')
+              AND r.status IN ('PENDING', 'APPROVED', 'BORROWED', 'OVERDUE', 'RETURNING')
             """, nativeQuery = true)
     int sumActiveConfirmedQuantity(@Param("equipmentId") UUID equipmentId);
 
     /**
      * Tổng SUM(quantity) chiếm slot overlap theo <strong>phút</strong>.
-     * Status: DRAFT, PENDING, APPROVED, BORROWED.
+     * OVERDUE/RETURNING: effective return = GREATEST(expected_return, NOW()).
      */
     @Query(value = """
             SELECT COALESCE(SUM(d.quantity), 0)
             FROM borrow_request_lines d
             JOIN borrow_requests r ON r.id = d.request_id
             WHERE d.equipment_id = :equipmentId
-              AND r.status IN ('DRAFT', 'PENDING', 'APPROVED', 'BORROWED')
+              AND r.status IN ('DRAFT', 'PENDING', 'APPROVED', 'BORROWED', 'OVERDUE', 'RETURNING')
               AND d.deleted_at IS NULL
               AND r.deleted_at IS NULL
               AND date_trunc('minute', r.borrow_date) < date_trunc('minute', CAST(:returnDate AS timestamptz))
-              AND date_trunc('minute', r.expected_return_date) > date_trunc('minute', CAST(:borrowDate AS timestamptz))
+              AND date_trunc('minute',
+                    CASE WHEN r.status IN ('OVERDUE', 'RETURNING')
+                         THEN GREATEST(r.expected_return_date, NOW())
+                         ELSE r.expected_return_date END
+                  ) > date_trunc('minute', CAST(:borrowDate AS timestamptz))
               AND (CAST(:excludeRequestId AS uuid) IS NULL OR r.id <> CAST(:excludeRequestId AS uuid))
             """, nativeQuery = true)
     int sumOverlappingDemand(
@@ -101,11 +110,15 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
                 FROM borrow_request_lines d
                 JOIN borrow_requests r ON r.id = d.request_id
                 WHERE d.equipment_id = :equipmentId
-                  AND r.status IN ('DRAFT', 'PENDING', 'APPROVED', 'BORROWED')
+                  AND r.status IN ('DRAFT', 'PENDING', 'APPROVED', 'BORROWED', 'OVERDUE', 'RETURNING')
                   AND d.deleted_at IS NULL
                   AND r.deleted_at IS NULL
                   AND date_trunc('minute', r.borrow_date) < date_trunc('minute', CAST(:returnDate AS timestamptz))
-                  AND date_trunc('minute', r.expected_return_date) > date_trunc('minute', CAST(:borrowDate AS timestamptz))
+                  AND date_trunc('minute',
+                        CASE WHEN r.status IN ('OVERDUE', 'RETURNING')
+                             THEN GREATEST(r.expected_return_date, NOW())
+                             ELSE r.expected_return_date END
+                      ) > date_trunc('minute', CAST(:borrowDate AS timestamptz))
                   AND date_trunc('minute', r.created_at) = date_trunc('minute', CAST(:creationMinute AS timestamptz))
                   AND (CAST(:excludeRequestId AS uuid) IS NULL OR r.id <> CAST(:excludeRequestId AS uuid))
             )
@@ -167,6 +180,17 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
      * <p>Chỉ lấy dòng chưa bị từ chối. Service tự phân loại hard/soft dựa trên
      * {@code request.status} và cờ {@code confirmedByAdmin}. Dùng cho luồng gia hạn.</p>
      */
+    /**
+     * Quy tắc biên (boundary rule): dùng <= cho cận windowEnd.
+     *
+     * <p>Nếu một đơn PENDING/DRAFT bắt đầu <em>đúng</em> phút extension kết thúc
+     * (VD: extension đến 8:00, PENDING bắt đầu 8:00) thì thiết bị không thể được
+     * trả và nhận trong cùng một phút → cần admin phối hợp, không tự duyệt.
+     * Vì vậy dùng {@code r.expectedBorrowDate <= :windowEnd} thay vì {@code <}.</p>
+     *
+     * <p>Cận windowStart vẫn giữ {@code >} (strict) vì nếu đơn khác kết thúc
+     * đúng lúc extension bắt đầu thì không có xung đột thực sự.</p>
+     */
     @Query("""
             SELECT d FROM BorrowRequestDetail d
             JOIN FETCH d.borrowRequest r
@@ -175,7 +199,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
               AND r.id <> :excludeRequestId
               AND r.status IN :statuses
               AND d.disapprovedByAdmin = false
-              AND r.expectedBorrowDate < :windowEnd
+              AND r.expectedBorrowDate <= :windowEnd
               AND r.expectedReturnDate > :windowStart
             """)
     List<BorrowRequestDetail> findOverlappingLinesForExtension(
@@ -185,4 +209,54 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
             @Param("statuses") List<BorrowStatus> statuses,
             @Param("excludeRequestId") UUID excludeRequestId
     );
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // OVERDUE handover queries
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Tìm dòng thiết bị APPROVED tiếp theo bị ảnh hưởng bởi đơn OVERDUE.
+     *
+     * <p>B bị ảnh hưởng khi:
+     * <ul>
+     *   <li>Khung giờ B chồng lấp khung mượn của A, hoặc</li>
+     *   <li>B bắt đầu mượn sau hạn trả của A (A quá hạn vẫn giữ thiết bị → B phải chờ bàn giao)</li>
+     * </ul>
+     * Trả về đơn có expectedBorrowDate sớm nhất.</p>
+     */
+    @Query("""
+            SELECT d FROM BorrowRequestDetail d
+            JOIN FETCH d.borrowRequest r
+            JOIN FETCH d.equipment e
+            WHERE e.id = :equipmentId
+              AND r.id <> :overdueRequestId
+              AND r.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.APPROVED
+              AND d.disapprovedByAdmin = false
+              AND (
+                (r.expectedBorrowDate < :overdueExpectedReturn
+                    AND r.expectedReturnDate > :overdueExpectedBorrowDate)
+                OR r.expectedBorrowDate >= :overdueExpectedReturn
+              )
+            ORDER BY r.expectedBorrowDate ASC
+            """)
+    List<BorrowRequestDetail> findNextAffectedApprovedLines(
+            @Param("equipmentId") UUID equipmentId,
+            @Param("overdueRequestId") UUID overdueRequestId,
+            @Param("overdueExpectedBorrowDate") OffsetDateTime overdueExpectedBorrowDate,
+            @Param("overdueExpectedReturn") OffsetDateTime overdueExpectedReturn
+    );
+
+    /**
+     * Dòng thiết bị đã duyệt trên các đơn OVERDUE cùng loại thiết bị.
+     */
+    @Query("""
+            SELECT d FROM BorrowRequestDetail d
+            JOIN FETCH d.borrowRequest r
+            JOIN FETCH d.equipment e
+            WHERE e.id = :equipmentId
+              AND r.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.OVERDUE
+              AND d.confirmedByAdmin = true
+              AND d.disapprovedByAdmin = false
+            """)
+    List<BorrowRequestDetail> findOverdueConfirmedDetailsByEquipment(@Param("equipmentId") UUID equipmentId);
 }
