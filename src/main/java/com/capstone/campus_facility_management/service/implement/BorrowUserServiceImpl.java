@@ -229,6 +229,9 @@ public class BorrowUserServiceImpl implements BorrowUserService {
                             + "Trạng thái hiện tại: " + borrowRequest.getStatus());
         }
 
+        OffsetDateTime submittedAt = OffsetDateTime.now();
+        boolean anyItemProcessed = false;
+
         for (ReturnEquipmentRequest.ReturnItemRequest item : request.getItems()) {
 
             BorrowRequestDetail detail = borrowRequest.getDetails().stream()
@@ -236,6 +239,21 @@ public class BorrowUserServiceImpl implements BorrowUserService {
                     .findFirst()
                     .orElseThrow(() -> new ResourceNotFoundException(
                             "Equipment line not found in this request: " + item.getDetailId()));
+
+            if (!detail.isConfirmedByAdmin() || detail.isDisapprovedByAdmin()) {
+                throw new BadRequestException(
+                        "Dòng thiết bị không hợp lệ để trả: " + detail.getEquipment().getName());
+            }
+            detail.ensureOutstandingInitialized();
+            if (detail.isReturnConfirmedByAdmin() || detail.effectiveOutstandingQuantity() <= 0) {
+                throw new BadRequestException(
+                        "Dòng thiết bị đã trả hết: " + detail.getEquipment().getName());
+            }
+            if (detail.getReturnSubmittedAt() != null) {
+                throw new BadRequestException(
+                        "Dòng đang chờ admin xác nhận trả: " + detail.getEquipment().getName()
+                                + ". Vui lòng chờ xác nhận trước khi nộp trả thêm.");
+            }
 
             String imageKey = "image_" + item.getDetailId();
             MultipartFile imageFile = imageFiles != null ? imageFiles.get(imageKey) : null;
@@ -255,31 +273,50 @@ public class BorrowUserServiceImpl implements BorrowUserService {
                                     + equipment.getName());
                 }
                 int total = breakdown.stream().mapToInt(QuantityBreakdownRequest::getQuantity).sum();
-                if (total != detail.getRequestedQuantity()) {
+                int outstanding = detail.effectiveOutstandingQuantity();
+                if (total < 1 || total > outstanding) {
                     throw new BadRequestException(
-                            "Tổng quantity breakdown (" + total + ") phải bằng số lượng mượn ("
-                                    + detail.getRequestedQuantity() + ") cho thiết bị: "
+                            "Số lượng trả (" + total + ") phải từ 1 đến số còn đang mượn ("
+                                    + outstanding + ") cho thiết bị: "
                                     + equipment.getName());
                 }
-                applyQuantityBreakdown(detail, breakdown);
+                inventoryHelper.replacePendingQuantityBreakdown(detail, breakdown);
+                detail.setReturnSubmittedAt(submittedAt);
             } else {
-                // BY_SERIAL — cập nhật tình trạng từng SKU nếu caller cung cấp
-                if (item.getSkuConditions() != null && !item.getSkuConditions().isEmpty()) {
-                    Map<UUID, ItemCondition> conditionMap =
-                            inventoryHelper.toSkuConditionMap(item.getSkuConditions());
-                    inventoryHelper.applySkuConditionsToDetail(detail, conditionMap);
+                if (item.getSkuConditions() == null || item.getSkuConditions().isEmpty()) {
+                    throw new BadRequestException(
+                            "skuConditions là bắt buộc với thiết bị BY_SERIAL: "
+                                    + equipment.getName());
                 }
+                Map<UUID, ItemCondition> conditionMap =
+                        inventoryHelper.toSkuConditionMap(item.getSkuConditions());
+                // Validate all SKUs belong to this line
+                for (UUID skuId : conditionMap.keySet()) {
+                    boolean belongs = detail.getAssignedSkus().stream()
+                            .anyMatch(s -> s.getEquipmentSku() != null
+                                    && skuId.equals(s.getEquipmentSku().getId()));
+                    if (!belongs) {
+                        throw new BadRequestException(
+                                "SKU không thuộc dòng thiết bị này: " + skuId);
+                    }
+                }
+                inventoryHelper.submitSkuReturnConditions(detail, conditionMap, submittedAt);
+                detail.setReturnSubmittedAt(submittedAt);
             }
+            anyItemProcessed = true;
+        }
+
+        if (!anyItemProcessed) {
+            throw new BadRequestException("Phải chọn ít nhất một thiết bị để trả.");
         }
 
         borrowRequest.setStatus(BorrowStatus.RETURNING);
-        borrowRequest.setActualReturnDate(OffsetDateTime.now());
+        // actualReturnDate only when fully RETURNED (admin confirm)
 
         BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
-        // Borrow is being returned → any open extension is moot.
         borrowExtensionService.cancelOpenExtensionsForBorrow(
                 requestId, "Đơn mượn đã được nộp trả nên yêu cầu gia hạn bị huỷ.");
-        log.info("Return submitted: requestId={}, requesterId={}", requestId, requesterId);
+        log.info("Early/partial return submitted: requestId={}, requesterId={}", requestId, requesterId);
         borrowNotificationService.onReturnSubmitted(saved);
         return borrowRequestMapper.toResponse(saved);
     }
@@ -353,6 +390,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
                     .borrowRequest(borrowRequest)
                     .equipment(equipment)
                     .requestedQuantity(item.getQuantity())
+                    .outstandingQuantity(item.getQuantity())
                     .build());
         }
     }
@@ -394,6 +432,6 @@ public class BorrowUserServiceImpl implements BorrowUserService {
      */
     private void applyQuantityBreakdown(BorrowRequestDetail detail,
                                         List<QuantityBreakdownRequest> breakdown) {
-        inventoryHelper.replaceQuantityBreakdown(detail, breakdown);
+        inventoryHelper.replacePendingQuantityBreakdown(detail, breakdown);
     }
 }

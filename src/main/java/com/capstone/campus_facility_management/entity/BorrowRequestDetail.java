@@ -33,6 +33,21 @@ public class BorrowRequestDetail extends BaseEntity {
     @Column(name = "quantity", nullable = false)
     private int requestedQuantity;
 
+    /**
+     * Units still held by the borrower. Starts equal to {@link #requestedQuantity};
+     * decreases when admin confirms an early/full return batch.
+     */
+    @Builder.Default
+    @Column(name = "outstanding_quantity", nullable = false)
+    private int outstandingQuantity = 0;
+
+    /**
+     * Set when the user submits a (possibly partial) return for this line;
+     * cleared after admin confirms that batch.
+     */
+    @Column(name = "return_submitted_at")
+    private OffsetDateTime returnSubmittedAt;
+
     @Builder.Default
     @Column(name = "confirmed_by_admin", nullable = false)
     private boolean confirmedByAdmin = false;
@@ -90,6 +105,28 @@ public class BorrowRequestDetail extends BaseEntity {
         return quantityBreakdown.stream()
                 .collect(Collectors.toMap(
                         BorrowReturnQuantityBreakdown::getCondition,
-                        BorrowReturnQuantityBreakdown::getQuantity));
+                        BorrowReturnQuantityBreakdown::getQuantity,
+                        Integer::sum));
+    }
+
+    /**
+     * Heal legacy rows where {@code outstanding_quantity} was left at 0 after migration/default.
+     * Call before early-return validation or inventory math.
+     */
+    public void ensureOutstandingInitialized() {
+        if (!returnConfirmedByAdmin && outstandingQuantity <= 0 && requestedQuantity > 0) {
+            outstandingQuantity = requestedQuantity;
+        }
+    }
+
+    /** Units still held; heals unsynced 0 when the line is not fully returned. */
+    public int effectiveOutstandingQuantity() {
+        if (returnConfirmedByAdmin) {
+            return 0;
+        }
+        if (outstandingQuantity <= 0 && requestedQuantity > 0) {
+            return requestedQuantity;
+        }
+        return Math.max(0, outstandingQuantity);
     }
 }

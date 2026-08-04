@@ -74,6 +74,11 @@ public interface BorrowAdminService {
     BorrowResponse confirmHandover(UUID requestId, ConfirmHandoverRequest request);
 
     /**
+     * Admin — xác nhận đã bàn giao từ kho cho một dòng thiết bị cụ thể trong đơn APPROVED.
+     */
+    BorrowResponse confirmHandoverDetail(UUID requestId, UUID detailId, ConfirmHandoverRequest request);
+
+    /**
      * Admin — tạo đơn mượn khẩn cấp, bỏ qua toàn bộ quy trình DRAFT/PENDING/APPROVED.
      * Đơn được tạo trực tiếp ở trạng thái BORROWED với tất cả dòng đã xác nhận.
      * Người mượn được chọn qua {@code request.requesterId}; inventory được trừ ngay lập tức.
@@ -91,20 +96,15 @@ public interface BorrowAdminService {
     int expireApprovedNotCollected();
 
     /**
-     * Admin — xác nhận trả từng dòng thiết bị sau khi kiểm tra tình trạng.
+     * Admin — xác nhận trả (hỗ trợ early/partial) từng dòng thiết bị sau khi kiểm tra tình trạng.
      *
      * <ul>
      *   <li>Đơn phải ở trạng thái RETURNING.</li>
+     *   <li>Chỉ xác nhận batch đang pending (user đã nộp trả một phần hoặc toàn bộ).</li>
      *   <li>Admin có thể ghi đè tình trạng user báo cáo (quantityBreakdown / skuConditions).</li>
-     *   <li>Giải phóng inventory của dòng vừa xác nhận:
-     *       BY_SERIAL → SKU chuyển sang AVAILABLE / DAMAGED / LOST tuỳ condition;
-     *       BY_QUANTITY → cộng lại available_quantity chỉ phần GOOD trong breakdown.</li>
-     *   <li>Khi TẤT CẢ các dòng confirmed đều đã returnConfirmedByAdmin → đơn → RETURNED.</li>
+     *   <li>Giải phóng inventory của batch vừa xác nhận; giảm outstandingQuantity.</li>
+     *   <li>Nếu còn thiết bị outstanding → BORROWED/OVERDUE; hết → RETURNED.</li>
      * </ul>
-     *
-     * @param requestId UUID của đơn mượn
-     * @param detailId  UUID của dòng thiết bị
-     * @param request   thông tin xác nhận (optional override condition + note)
      */
     BorrowResponse confirmReturnDetail(UUID requestId, UUID detailId, ConfirmReturnDetailRequest request);
 }

@@ -188,10 +188,10 @@ public class BorrowRequestController {
     // ── POST /api/v1/borrow-requests/{id}/return ─────────────────────────────
 
     /**
-     * User nộp đơn trả thiết bị kèm ảnh.
-     * Đơn phải đang ở trạng thái BORROWED.
-     * Trạng thái sẽ chuyển sang RETURNING sau khi nộp.
-     * Số lượng / SKU chưa được hoàn trả — chờ admin confirm.
+     * User nộp trả thiết bị (hỗ trợ early/partial return) kèm ảnh.
+     * Đơn phải đang BORROWED hoặc OVERDUE.
+     * Có thể trả subset serial và/hoặc một phần số lượng BY_QUANTITY.
+     * Trạng thái → RETURNING; sau admin confirm: còn thiết bị → BORROWED/OVERDUE, hết → RETURNED.
      *
      * Request: multipart/form-data
      *   - Part "request"         : JSON (ReturnEquipmentRequest), Content-Type: application/json

@@ -12,6 +12,7 @@ import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
 import com.capstone.campus_facility_management.entity.BorrowReturnQuantityBreakdown;
 import com.capstone.campus_facility_management.entity.Equipment;
 import com.capstone.campus_facility_management.entity.EquipmentSku;
+import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.BorrowDetailSkuRepository;
@@ -201,10 +202,20 @@ public class BorrowInventoryHelper {
         for (BorrowRequestDetail detail : borrowRequest.getDetails()) {
             if (!detail.isConfirmedByAdmin() || detail.isDisapprovedByAdmin()) continue;
             if (detail.isHandoverConfirmedByAdmin()) continue; // already handed over (e.g. A→B)
-            Equipment equipment = detail.getEquipment();
-            strategyFor(equipment).markBorrowed(detail, equipment);
-            detail.setHandoverConfirmedByAdmin(true);
+            markDetailBorrowed(detail);
         }
+    }
+
+    public void markDetailBorrowed(BorrowRequestDetail detail) {
+        if (!detail.isConfirmedByAdmin() || detail.isDisapprovedByAdmin()) {
+            return;
+        }
+        if (detail.isHandoverConfirmedByAdmin()) {
+            return;
+        }
+        Equipment equipment = detail.getEquipment();
+        strategyFor(equipment).markBorrowed(detail, equipment);
+        detail.setHandoverConfirmedByAdmin(true);
     }
 
     /**
@@ -283,7 +294,52 @@ public class BorrowInventoryHelper {
     }
 
     /**
+     * Apply early-return SKU conditions: set condition + mark as submitted for admin confirm.
+     */
+    public void submitSkuReturnConditions(BorrowRequestDetail detail,
+                                          Map<UUID, ItemCondition> conditionMap,
+                                          OffsetDateTime submittedAt) {
+        for (BorrowDetailSku detailSku : detail.getAssignedSkus()) {
+            UUID skuId = detailSku.getEquipmentSku() != null
+                    ? detailSku.getEquipmentSku().getId() : null;
+            if (skuId == null || !conditionMap.containsKey(skuId)) {
+                continue;
+            }
+            if (detailSku.isReturnConfirmedByAdmin()) {
+                throw new BadRequestException(
+                        "SKU đã được xác nhận trả trước đó: " + detailSku.getEquipmentSku().getSkuCode());
+            }
+            if (detailSku.getReturnSubmittedAt() != null) {
+                throw new BadRequestException(
+                        "SKU đang chờ admin xác nhận trả: " + detailSku.getEquipmentSku().getSkuCode());
+            }
+            detailSku.setReturnCondition(conditionMap.get(skuId));
+            detailSku.setReturnSubmittedAt(submittedAt);
+        }
+    }
+
+    /**
+     * Replace only pending quantity-breakdown rows (current early-return batch).
+     * Confirmed history rows are kept.
+     */
+    public void replacePendingQuantityBreakdown(BorrowRequestDetail detail,
+                                                List<QuantityBreakdownRequest> breakdown) {
+        detail.getQuantityBreakdown().removeIf(BorrowReturnQuantityBreakdown::isPending);
+        entityManager.flush();
+        for (QuantityBreakdownRequest b : breakdown) {
+            detail.getQuantityBreakdown().add(
+                    BorrowReturnQuantityBreakdown.builder()
+                            .borrowRequestDetail(detail)
+                            .condition(b.getCondition())
+                            .quantity(b.getQuantity())
+                            .pending(true)
+                            .build());
+        }
+    }
+
+    /**
      * Ghi đè toàn bộ quantityBreakdown của một dòng BY_QUANTITY.
+     * @deprecated Prefer {@link #replacePendingQuantityBreakdown} for early return.
      */
     public void replaceQuantityBreakdown(BorrowRequestDetail detail,
                                          List<QuantityBreakdownRequest> breakdown) {
@@ -295,7 +351,80 @@ public class BorrowInventoryHelper {
                             .borrowRequestDetail(detail)
                             .condition(b.getCondition())
                             .quantity(b.getQuantity())
+                            .pending(true)
                             .build());
         }
+    }
+
+    /**
+     * After admin confirms a return batch on one line, resolve header status:
+     * RETURNING (more pending) / BORROWED or OVERDUE (still holding) / RETURNED (done).
+     *
+     * @return true if status became RETURNED
+     */
+    public boolean resolveStatusAfterReturnConfirm(BorrowRequest borrowRequest) {
+        List<BorrowRequestDetail> active = borrowRequest.getDetails().stream()
+                .filter(d -> d.isConfirmedByAdmin() && !d.isDisapprovedByAdmin())
+                .toList();
+
+        for (BorrowRequestDetail d : active) {
+            d.ensureOutstandingInitialized();
+        }
+
+        boolean anyAwaitingAdmin = active.stream().anyMatch(this::hasPendingReturnBatch);
+        boolean anyStillOut = active.stream().anyMatch(d -> d.effectiveOutstandingQuantity() > 0);
+
+        if (anyAwaitingAdmin) {
+            borrowRequest.setStatus(BorrowStatus.RETURNING);
+            return false;
+        }
+        if (anyStillOut) {
+            OffsetDateTime now = OffsetDateTime.now();
+            if (borrowRequest.getExpectedReturnDate() != null
+                    && !borrowRequest.getExpectedReturnDate().isAfter(now)) {
+                borrowRequest.setStatus(BorrowStatus.OVERDUE);
+                if (borrowRequest.getOverdueAt() == null) {
+                    borrowRequest.setOverdueAt(now);
+                }
+            } else {
+                borrowRequest.setStatus(BorrowStatus.BORROWED);
+            }
+            return false;
+        }
+
+        borrowRequest.setStatus(BorrowStatus.RETURNED);
+        borrowRequest.setActualReturnDate(OffsetDateTime.now());
+        log.info("All items fully returned — borrow request RETURNED: id={}", borrowRequest.getId());
+        return true;
+    }
+
+    public boolean hasPendingReturnBatch(BorrowRequestDetail detail) {
+        if (detail.getReturnSubmittedAt() != null) {
+            return true;
+        }
+        if (detail.getQuantityBreakdown() != null
+                && detail.getQuantityBreakdown().stream().anyMatch(BorrowReturnQuantityBreakdown::isPending)) {
+            return true;
+        }
+        return detail.getAssignedSkus().stream()
+                .anyMatch(s -> s.getReturnSubmittedAt() != null && !s.isReturnConfirmedByAdmin());
+    }
+
+    public int pendingReturnQuantity(BorrowRequestDetail detail) {
+        int pending = detail.getQuantityBreakdown().stream()
+                .filter(BorrowReturnQuantityBreakdown::isPending)
+                .mapToInt(BorrowReturnQuantityBreakdown::getQuantity)
+                .sum();
+        if (pending > 0) {
+            return pending;
+        }
+        // Heal: return submitted but is_pending flags missing — treat all current rows as the batch
+        if (detail.getReturnSubmittedAt() != null && !detail.getQuantityBreakdown().isEmpty()) {
+            detail.getQuantityBreakdown().forEach(b -> b.setPending(true));
+            return detail.getQuantityBreakdown().stream()
+                    .mapToInt(BorrowReturnQuantityBreakdown::getQuantity)
+                    .sum();
+        }
+        return 0;
     }
 }

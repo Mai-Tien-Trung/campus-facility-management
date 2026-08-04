@@ -1,6 +1,7 @@
 package com.capstone.campus_facility_management.dto.response.borrow;
 
 import com.capstone.campus_facility_management.common.enums.ItemCondition;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.*;
 
 import java.util.UUID;
@@ -20,4 +21,10 @@ public class BorrowAssignedSkuResponse {
     private UUID equipmentSkuId;
     private String skuCode;
     private ItemCondition returnCondition;
+    /** User đã nộp trả SKU này, chờ admin. */
+    @JsonProperty("returnSubmitted")
+    private boolean returnSubmitted;
+    /** Admin đã xác nhận nhận lại SKU này. */
+    @JsonProperty("returnConfirmedByAdmin")
+    private boolean returnConfirmedByAdmin;
 }

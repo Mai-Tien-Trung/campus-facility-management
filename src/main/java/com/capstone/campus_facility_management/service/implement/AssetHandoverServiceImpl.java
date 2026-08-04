@@ -330,18 +330,32 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
                 .filter(ds -> handoverSkuIds.contains(ds.getEquipmentSku().getId()))
                 .toList();
 
+        // Pre-compute existing SKU IDs in B's detail to avoid duplicates from time-slot reservation
+        Set<UUID> existingToDetailSkuIds = toDetail.getAssignedSkus().stream()
+                .filter(ds -> ds.getEquipmentSku() != null)
+                .map(ds -> ds.getEquipmentSku().getId())
+                .collect(Collectors.toSet());
+
         for (BorrowDetailSku ds : toTransfer) {
             // Remove from A
             fromDetail.getAssignedSkus().remove(ds);
 
-            // Add to B
-            BorrowDetailSku newAssignment = BorrowDetailSku.builder()
-                    .borrowRequestDetail(toDetail)
-                    .equipmentSku(ds.getEquipmentSku())
-                    .build();
-            toDetail.getAssignedSkus().add(newAssignment);
+            // B's detail may already have a BorrowDetailSku for this SKU from the time-slot reservation
+            // (reserveOnConfirm selects BORROWED SKUs when A's window doesn't overlap B's window).
+            // In that case, reuse the existing assignment — just log the transfer and move on.
+            boolean alreadyInB = existingToDetailSkuIds.contains(ds.getEquipmentSku().getId());
 
-            // Log SKU transition (stays BORROWED, ownership changed)
+            if (!alreadyInB) {
+                // SKU not yet in B's detail — create a new assignment
+                BorrowDetailSku newAssignment = BorrowDetailSku.builder()
+                        .borrowRequestDetail(toDetail)
+                        .equipmentSku(ds.getEquipmentSku())
+                        .build();
+                toDetail.getAssignedSkus().add(newAssignment);
+                existingToDetailSkuIds.add(ds.getEquipmentSku().getId());
+            }
+
+            // Log SKU ownership transition in both cases (stays BORROWED, ownership A→B)
             skuLogService.logStatusChange(
                     ds.getEquipmentSku(),
                     SkuStatus.BORROWED,

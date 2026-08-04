@@ -305,10 +305,14 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
         }
         int fulfilledQty = 0;
         if (nextDetail.getEquipment().getManagementType() == ManagementType.BY_SERIAL) {
-            fulfilledQty = (int) nextDetail.getAssignedSkus().stream()
-                    .filter(ds -> ds.getEquipmentSku().getStatus() == SkuStatus.BORROWED
-                            || ds.getEquipmentSku().getStatus() == SkuStatus.RESERVED)
+            // Only count RESERVED SKUs (physically in warehouse, confirmed for B's window).
+            // BORROWED SKUs in B's assignedSkus are time-slot reservations still held by A —
+            // they are NOT yet physically with B and must not be counted as fulfilled.
+            // After A→B handover is accepted, handoverConfirmedByAdmin=true so the early return above fires.
+            long reservedCount = nextDetail.getAssignedSkus().stream()
+                    .filter(ds -> ds.getEquipmentSku().getStatus() == SkuStatus.RESERVED)
                     .count();
+            fulfilledQty = (int) reservedCount;
         }
         int required = nextDetail.getRequestedQuantity();
         return Math.max(0, required - fulfilledQty);

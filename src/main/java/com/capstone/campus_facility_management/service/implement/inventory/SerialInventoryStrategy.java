@@ -7,6 +7,7 @@ import com.capstone.campus_facility_management.entity.BorrowDetailSku;
 import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
 import com.capstone.campus_facility_management.entity.Equipment;
 import com.capstone.campus_facility_management.entity.EquipmentSku;
+import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.repository.BorrowDetailSkuRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
@@ -93,6 +94,13 @@ public class SerialInventoryStrategy implements InventoryReservationStrategy {
         for (BorrowDetailSku detailSku : detail.getAssignedSkus()) {
             EquipmentSku sku = detailSku.getEquipmentSku();
             if (sku == null) continue;
+            // Early return: only release SKUs in the current confirmed batch
+            if (detailSku.getReturnSubmittedAt() == null && !detailSku.isReturnConfirmedByAdmin()) {
+                continue;
+            }
+            if (detailSku.isReturnConfirmedByAdmin()) {
+                continue; // already released in a previous batch
+            }
             ItemCondition cond = detailSku.getReturnCondition();
             if (cond == ItemCondition.DAMAGED) {
                 sku.setStatus(SkuStatus.DAMAGED);
@@ -117,8 +125,17 @@ public class SerialInventoryStrategy implements InventoryReservationStrategy {
             if (sku.getStatus() == SkuStatus.RESERVED) {
                 sku.setStatus(SkuStatus.BORROWED);
             } else if (sku.getStatus() == SkuStatus.AVAILABLE) {
+                // SKU is in warehouse but was not formally reserved (edge case — still safe to hand over).
                 sku.setStatus(SkuStatus.BORROWED);
                 newlyBorrowedFromAvailable++;
+            } else {
+                // Safety net: validateWarehouseHandover should have blocked this before we get here.
+                // If we still reach this point it means the SKU is BORROWED by someone else,
+                // DAMAGED, or LOST — physically not in the warehouse.
+                throw new BadRequestException(
+                        "Không thể bàn giao SKU \"" + sku.getSkuCode()
+                                + "\" từ kho: thiết bị đang ở trạng thái " + sku.getStatus()
+                                + " (không có trong kho). Vui lòng kiểm tra lại.");
             }
         }
         if (newlyBorrowedFromAvailable > 0) {

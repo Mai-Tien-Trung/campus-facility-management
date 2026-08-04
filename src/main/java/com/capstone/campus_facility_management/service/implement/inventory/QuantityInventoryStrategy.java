@@ -35,17 +35,32 @@ public class QuantityInventoryStrategy implements InventoryReservationStrategy {
     @Override
     public void releaseOnReturn(BorrowRequestDetail detail, Equipment equipment) {
         int goodQty = detail.getQuantityBreakdown().stream()
-                .filter(b -> b.getCondition() == ItemCondition.GOOD)
+                .filter(b -> b.isPending() && b.getCondition() == ItemCondition.GOOD)
                 .mapToInt(BorrowReturnQuantityBreakdown::getQuantity)
                 .sum();
         int damagedQty = detail.getQuantityBreakdown().stream()
-                .filter(b -> b.getCondition() == ItemCondition.DAMAGED)
+                .filter(b -> b.isPending() && b.getCondition() == ItemCondition.DAMAGED)
                 .mapToInt(BorrowReturnQuantityBreakdown::getQuantity)
                 .sum();
         int lostQty = detail.getQuantityBreakdown().stream()
-                .filter(b -> b.getCondition() == ItemCondition.LOST)
+                .filter(b -> b.isPending() && b.getCondition() == ItemCondition.LOST)
                 .mapToInt(BorrowReturnQuantityBreakdown::getQuantity)
                 .sum();
+        // Fallback: if no pending rows (legacy full return), count all
+        if (goodQty + damagedQty + lostQty == 0) {
+            goodQty = detail.getQuantityBreakdown().stream()
+                    .filter(b -> b.getCondition() == ItemCondition.GOOD)
+                    .mapToInt(BorrowReturnQuantityBreakdown::getQuantity)
+                    .sum();
+            damagedQty = detail.getQuantityBreakdown().stream()
+                    .filter(b -> b.getCondition() == ItemCondition.DAMAGED)
+                    .mapToInt(BorrowReturnQuantityBreakdown::getQuantity)
+                    .sum();
+            lostQty = detail.getQuantityBreakdown().stream()
+                    .filter(b -> b.getCondition() == ItemCondition.LOST)
+                    .mapToInt(BorrowReturnQuantityBreakdown::getQuantity)
+                    .sum();
+        }
         log.info("BY_QUANTITY confirm-return (time-slot): equipment={}, good={}, damaged={}, lost={}",
                 equipment.getId(), goodQty, damagedQty, lostQty);
     }

@@ -35,7 +35,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
      * OVERDUE/RETURNING: vẫn chiếm slot đến thời điểm hiện tại.
      */
     @Query(value = """
-            SELECT COALESCE(SUM(d.quantity), 0)
+            SELECT COALESCE(SUM(d.outstanding_quantity), 0)
             FROM borrow_request_lines d
             JOIN borrow_requests r ON r.id = d.request_id
             WHERE d.equipment_id = :equipmentId
@@ -43,6 +43,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
               AND d.confirmed_by_admin = true
               AND d.deleted_at IS NULL
               AND r.deleted_at IS NULL
+              AND d.outstanding_quantity > 0
               AND date_trunc('minute', r.borrow_date) < date_trunc('minute', CAST(:windowEnd AS timestamptz))
               AND date_trunc('minute',
                     CASE WHEN r.status IN ('OVERDUE', 'RETURNING')
@@ -61,7 +62,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
      * Bao gồm OVERDUE/RETURNING — thiết bị vẫn do người mượn giữ.
      */
     @Query(value = """
-            SELECT COALESCE(SUM(d.quantity), 0)
+            SELECT COALESCE(SUM(d.outstanding_quantity), 0)
             FROM borrow_request_lines d
             JOIN borrow_requests r ON r.id = d.request_id
             WHERE d.equipment_id = :equipmentId
@@ -69,6 +70,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
               AND d.disapproved_by_admin = false
               AND d.deleted_at IS NULL
               AND r.deleted_at IS NULL
+              AND d.outstanding_quantity > 0
               AND r.status IN ('PENDING', 'APPROVED', 'BORROWED', 'OVERDUE', 'RETURNING')
             """, nativeQuery = true)
     int sumActiveConfirmedQuantity(@Param("equipmentId") UUID equipmentId);
@@ -78,13 +80,14 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
      * OVERDUE/RETURNING: effective return = GREATEST(expected_return, NOW()).
      */
     @Query(value = """
-            SELECT COALESCE(SUM(d.quantity), 0)
+            SELECT COALESCE(SUM(d.outstanding_quantity), 0)
             FROM borrow_request_lines d
             JOIN borrow_requests r ON r.id = d.request_id
             WHERE d.equipment_id = :equipmentId
               AND r.status IN ('DRAFT', 'PENDING', 'APPROVED', 'BORROWED', 'OVERDUE', 'RETURNING')
               AND d.deleted_at IS NULL
               AND r.deleted_at IS NULL
+              AND d.outstanding_quantity > 0
               AND date_trunc('minute', r.borrow_date) < date_trunc('minute', CAST(:returnDate AS timestamptz))
               AND date_trunc('minute',
                     CASE WHEN r.status IN ('OVERDUE', 'RETURNING')
@@ -158,7 +161,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
                   AND date_trunc('minute', r2.expected_return_date) > date_trunc('minute', r1.borrow_date)
               ) > (
                 e.total_quantity - COALESCE((
-                  SELECT SUM(d3.quantity)
+                  SELECT SUM(d3.outstanding_quantity)
                   FROM borrow_request_lines d3
                   JOIN borrow_requests r3 ON r3.id = d3.request_id
                   WHERE d3.equipment_id = d1.equipment_id
@@ -166,6 +169,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
                     AND d3.confirmed_by_admin = true
                     AND d3.deleted_at IS NULL
                     AND r3.deleted_at IS NULL
+                    AND d3.outstanding_quantity > 0
                     AND date_trunc('minute', r3.borrow_date) < date_trunc('minute', r1.expected_return_date)
                     AND date_trunc('minute', r3.expected_return_date) > date_trunc('minute', r1.borrow_date)
                 ), 0)

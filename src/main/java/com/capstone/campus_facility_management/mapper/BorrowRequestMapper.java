@@ -70,11 +70,17 @@ public class BorrowRequestMapper {
                 .equipmentName(detail.getEquipment() != null ? detail.getEquipment().getName() : null)
                 .managementType(detail.getEquipment() != null ? detail.getEquipment().getManagementType() : null)
                 .requestedQuantity(detail.getRequestedQuantity())
+                .outstandingQuantity(detail.effectiveOutstandingQuantity())
                 .confirmedByAdmin(detail.isConfirmedByAdmin())
                 .disapprovedByAdmin(detail.isDisapprovedByAdmin())
                 .disapproveNote(detail.getDisapproveNote())
                 .handoverConfirmedByAdmin(detail.isHandoverConfirmedByAdmin())
                 .returnConfirmedByAdmin(detail.isReturnConfirmedByAdmin())
+                .returnSubmitted(detail.getReturnSubmittedAt() != null
+                        || (detail.getAssignedSkus() != null && detail.getAssignedSkus().stream()
+                        .anyMatch(s -> s.getReturnSubmittedAt() != null && !s.isReturnConfirmedByAdmin()))
+                        || (detail.getQuantityBreakdown() != null && detail.getQuantityBreakdown().stream()
+                        .anyMatch(BorrowReturnQuantityBreakdown::isPending)))
                 .returnImageUrl(detail.getReturnImageUrl())
                 .returnNote(detail.getReturnNote())
                 .returnCondition(detail.getReturnCondition())
@@ -88,6 +94,7 @@ public class BorrowRequestMapper {
         return QuantityBreakdownResponse.builder()
                 .condition(b.getCondition())
                 .quantity(b.getQuantity())
+                .pending(b.isPending())
                 .build();
     }
 
@@ -100,6 +107,8 @@ public class BorrowRequestMapper {
                 .equipmentSkuId(detailSku.getEquipmentSku() != null ? detailSku.getEquipmentSku().getId() : null)
                 .skuCode(detailSku.getEquipmentSku() != null ? detailSku.getEquipmentSku().getSkuCode() : null)
                 .returnCondition(detailSku.getReturnCondition())
+                .returnSubmitted(detailSku.getReturnSubmittedAt() != null && !detailSku.isReturnConfirmedByAdmin())
+                .returnConfirmedByAdmin(detailSku.isReturnConfirmedByAdmin())
                 .build();
     }
 }

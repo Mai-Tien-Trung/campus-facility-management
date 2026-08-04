@@ -30,6 +30,15 @@ public class BorrowDetailSku extends BaseEntity {
     @Column(name = "return_condition", length = 15)
     private ItemCondition returnCondition;
 
+    /** User included this SKU in a return batch awaiting admin confirm. */
+    @Column(name = "return_submitted_at")
+    private OffsetDateTime returnSubmittedAt;
+
+    /** Admin confirmed return of this SKU; inventory released. */
+    @Builder.Default
+    @Column(name = "return_confirmed_by_admin", nullable = false)
+    private boolean returnConfirmedByAdmin = false;
+
     @Column(name = "deleted_at")
     private OffsetDateTime deletedAt;
 }

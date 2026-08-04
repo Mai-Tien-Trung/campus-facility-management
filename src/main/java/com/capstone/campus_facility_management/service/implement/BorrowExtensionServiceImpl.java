@@ -264,11 +264,11 @@ public class BorrowExtensionServiceImpl implements BorrowExtensionService {
         Map<UUID, Integer> myQtyByEquipment = new LinkedHashMap<>();
         Map<UUID, Equipment> equipmentById = new LinkedHashMap<>();
         for (BorrowRequestDetail line : borrow.getDetails()) {
-            if (line.isDisapprovedByAdmin()) {
+            if (line.isDisapprovedByAdmin() || line.effectiveOutstandingQuantity() <= 0) {
                 continue;
             }
             Equipment eq = line.getEquipment();
-            myQtyByEquipment.merge(eq.getId(), line.getRequestedQuantity(), Integer::sum);
+            myQtyByEquipment.merge(eq.getId(), line.effectiveOutstandingQuantity(), Integer::sum);
             equipmentById.putIfAbsent(eq.getId(), eq);
         }
 

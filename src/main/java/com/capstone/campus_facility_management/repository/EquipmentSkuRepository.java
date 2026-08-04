@@ -215,6 +215,7 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
                   AND br.status IN ('PENDING', 'APPROVED', 'BORROWED', 'RETURNING')
                   AND brl.confirmed_by_admin = true
                   AND brl.disapproved_by_admin = false
+                  AND bi.return_confirmed_by_admin = false
                   AND date_trunc('minute', br.borrow_date)
                       < date_trunc('minute', CAST(:returnDate AS timestamptz))
                   AND date_trunc('minute', br.expected_return_date)
@@ -245,6 +246,7 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
                   AND br.status IN ('PENDING', 'APPROVED', 'BORROWED', 'RETURNING')
                   AND brl.confirmed_by_admin = true
                   AND brl.disapproved_by_admin = false
+                  AND bi.return_confirmed_by_admin = false
                   AND date_trunc('minute', br.borrow_date)
                       < date_trunc('minute', CAST(:returnDate AS timestamptz))
                   AND date_trunc('minute', br.expected_return_date)
