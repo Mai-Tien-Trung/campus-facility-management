@@ -43,6 +43,8 @@ public interface AuditSessionService {
 
     /**
      * A5 — Admin nhập số lượng đếm thực tế cho 1 BY_QUANTITY item.
+     * Với BY_QUANTITY Phase 3, item.systemQuantity là số dự kiến có trong kho,
+     * không phải tổng tài sản nếu đang có đơn mượn chưa trả.
      * null = xóa số đã nhập (bỏ qua khi complete).
      * Trả 409 nếu phiếu đã COMPLETED.
      */
@@ -73,7 +75,7 @@ public interface AuditSessionService {
 
     /**
      * A8 — Submit phiếu → COMPLETED, cập nhật kho cho các thiết bị có chênh lệch.
-     * BY_QUANTITY: bỏ qua nếu countedQuantity = null hoặc delta = 0.
+     * BY_QUANTITY: delta = countedQuantity - expectedInWarehouse; bỏ qua nếu countedQuantity = null hoặc delta = 0.
      * BY_SERIAL: (is_found IS NULL OR false) AND isAutoConfirmed = false → đánh dấu LOST.
      * Trả 409 nếu phiếu đã COMPLETED.
      */

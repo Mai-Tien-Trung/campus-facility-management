@@ -76,6 +76,26 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
     int sumActiveConfirmedQuantity(@Param("equipmentId") UUID equipmentId);
 
     /**
+     * Tổng quantity đã bàn giao thực tế ra khỏi kho và người mượn còn đang giữ.
+     * Dùng cho kiểm kê kho vật lý: expectedInWarehouse = totalQuantity - value này.
+     */
+    @Query(value = """
+            SELECT COALESCE(SUM(d.outstanding_quantity), 0)
+            FROM borrow_request_lines d
+            JOIN borrow_requests r ON r.id = d.request_id
+            WHERE d.equipment_id = :equipmentId
+              AND d.confirmed_by_admin = true
+              AND d.disapproved_by_admin = false
+              AND d.handover_confirmed_by_admin = true
+              AND d.return_confirmed_by_admin = false
+              AND d.deleted_at IS NULL
+              AND r.deleted_at IS NULL
+              AND d.outstanding_quantity > 0
+              AND r.status IN ('APPROVED', 'BORROWED', 'OVERDUE', 'RETURNING')
+            """, nativeQuery = true)
+    int sumHandedOverOutstandingQuantity(@Param("equipmentId") UUID equipmentId);
+
+    /**
      * Tổng SUM(quantity) chiếm slot overlap theo <strong>phút</strong>.
      * OVERDUE/RETURNING: effective return = GREATEST(expected_return, NOW()).
      */

@@ -86,7 +86,8 @@ public class AuditSessionItem {
 
     /**
      * Snapshot số lượng hệ thống tại thời điểm tạo phiếu.
-     * BY_QUANTITY equipment-total item dùng total_quantity của thiết bị.
+     * BY_QUANTITY equipment-total item dùng số dự kiến có trong kho
+     * (total_quantity - số đã bàn giao cho người mượn và chưa trả).
      * Một số phiếu cũ theo batch có thể dùng usable_quantity của lô.
      */
     @Column(name = "system_quantity")

@@ -2,7 +2,6 @@ package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.*;
 import com.capstone.campus_facility_management.dto.request.CompleteAuditSessionRequest;
-import com.capstone.campus_facility_management.dto.request.CreateAuditRequest;
 import com.capstone.campus_facility_management.dto.request.CreateAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.ScanSkuRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateItemQuantityRequest;
@@ -19,7 +18,6 @@ import com.capstone.campus_facility_management.exception.ResourceNotFoundExcepti
 import com.capstone.campus_facility_management.repository.*;
 import com.capstone.campus_facility_management.repository.projection.SessionStatsProjection;
 import com.capstone.campus_facility_management.service.AuditSessionService;
-import com.capstone.campus_facility_management.service.EquipmentAuditService;
 import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -51,8 +49,8 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     private final ImportBatchRepository importBatchRepository;
     private final EquipmentAuditRepository auditRepository;
     private final UserRepository userRepository;
+    private final BorrowRequestDetailRepository borrowRequestDetailRepository;
     private final EquipmentSkuLogService skuLogService;
-    private final EquipmentAuditService equipmentAuditService;
     private final AuditSessionScanRepository scanRepository;
 
     // ────────────────────────────────────────────────────────────────────────
@@ -1176,13 +1174,18 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         if (byQuantityItems.isEmpty()) return;
 
         Map<UUID, Integer> equipmentDeltas = new HashMap<>();
-        List<AuditSessionItem> equipmentTotalItems = new ArrayList<>();
 
         for (AuditSessionItem item : byQuantityItems) {
             if (item.getCountedQuantity() == null) continue;
 
             if (item.getBatchId() == null) {
-                equipmentTotalItems.add(item);
+                int systemQuantity = resolveQuantityItemSystemQuantity(item);
+                int delta = item.getCountedQuantity() - systemQuantity;
+                if (delta == 0) continue;
+
+                equipmentDeltas.merge(item.getEquipmentId(), delta, Integer::sum);
+                log.info("BY_QUANTITY equipment total audit: equipmentId={}, counted={}, system={}, delta={}",
+                        item.getEquipmentId(), item.getCountedQuantity(), systemQuantity, delta);
                 continue;
             }
 
@@ -1216,16 +1219,6 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                     batch.getBatchCode(), counted, systemQuantity, delta);
         }
 
-        for (AuditSessionItem equipmentTotalItem : equipmentTotalItems) {
-            CreateAuditRequest auditRequest = new CreateAuditRequest();
-            auditRequest.setEquipmentId(equipmentTotalItem.getEquipmentId());
-            auditRequest.setNewQty(equipmentTotalItem.getCountedQuantity());
-            auditRequest.setReason("Kiểm kê định kỳ — phiếu: " + session.getName());
-            equipmentAuditService.createAudit(auditRequest, session.getId());
-            log.info("BY_QUANTITY equipment total audit: equipmentId={}, newQty={}",
-                    equipmentTotalItem.getEquipmentId(), equipmentTotalItem.getCountedQuantity());
-        }
-
         for (Map.Entry<UUID, Integer> entry : equipmentDeltas.entrySet()) {
             int totalDelta = entry.getValue();
             if (totalDelta == 0) continue;
@@ -1246,7 +1239,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                     .equipment(equipment)
                     .previousQty(previousQty)
                     .newQty(newQty)
-                    .reason("Kiểm kê định kỳ theo lô — phiếu: " + session.getName()
+                    .reason("Kiểm kê định kỳ theo số lượng trong kho — phiếu: " + session.getName()
                             + " (delta=" + totalDelta + ")")
                     .createdBy(adminId)
                     .sessionId(session.getId())
@@ -1428,18 +1421,40 @@ public class AuditSessionServiceImpl implements AuditSessionService {
 
     /**
      * Tạo AuditSessionItem cho thiết bị BY_QUANTITY.
-     * Phase 2: một row / equipment, batchId = null, systemQuantity = totalQuantity hiện tại.
+     * Phase 3: một row / equipment, batchId = null, systemQuantity = số lượng dự kiến trong kho.
      */
     private List<AuditSessionItem> buildByQuantityItems(UUID sessionId, Equipment equipment) {
         if (equipment.getTotalQuantity() <= 0) {
             return List.of();
         }
 
+        int expectedWarehouseQuantity = resolveExpectedWarehouseQuantity(equipment);
         return List.of(AuditSessionItem.builder()
                 .sessionId(sessionId)
                 .equipmentId(equipment.getId())
-                .systemQuantity(equipment.getTotalQuantity())
+                .systemQuantity(expectedWarehouseQuantity)
                 .build());
+    }
+
+    private int resolveExpectedWarehouseQuantity(Equipment equipment) {
+        int handedOverOutstanding = borrowRequestDetailRepository
+                .sumHandedOverOutstandingQuantity(equipment.getId());
+        int expectedWarehouseQuantity = Math.max(0, equipment.getTotalQuantity() - handedOverOutstanding);
+        if (handedOverOutstanding > 0) {
+            log.info("BY_QUANTITY expected warehouse snapshot: equipmentId={}, total={}, handedOverOutstanding={}, expected={}",
+                    equipment.getId(), equipment.getTotalQuantity(), handedOverOutstanding, expectedWarehouseQuantity);
+        }
+        return expectedWarehouseQuantity;
+    }
+
+    private int resolveQuantityItemSystemQuantity(AuditSessionItem item) {
+        if (item.getSystemQuantity() != null) {
+            return item.getSystemQuantity();
+        }
+        Equipment equipment = equipmentRepository.findById(item.getEquipmentId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy thiết bị: " + item.getEquipmentId()));
+        return equipment.getTotalQuantity();
     }
 
     /**
