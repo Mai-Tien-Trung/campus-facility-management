@@ -13,7 +13,7 @@ import java.util.UUID;
  * Mỗi row đại diện cho 1 đơn vị kiểm kê:</p>
  * <ul>
  *   <li><b>BY_SERIAL:</b>   1 row / SKU — {@code skuId NOT NULL}, {@code countedQuantity NULL}</li>
- *   <li><b>BY_QUANTITY:</b> 1 row / lô nhập — {@code batchId NOT NULL}, {@code skuId NULL}</li>
+ *   <li><b>BY_QUANTITY:</b> 1 row / thiết bị — {@code batchId NULL}, {@code skuId NULL}</li>
  * </ul>
  *
  * <p>Không extend BaseEntity vì {@code updated_at} được quản lý bằng
@@ -40,8 +40,8 @@ public class AuditSessionItem {
     private UUID equipmentId;
 
     /**
-     * UUID của lô nhập. NOT NULL với BY_QUANTITY batch-audit item.
-     * NULL với BY_SERIAL và các item legacy không có lô.
+     * UUID của lô nhập. NULL với BY_SERIAL và BY_QUANTITY equipment-total item.
+     * Một số phiếu cũ theo batch vẫn có thể giữ batchId để complete không bị hỏng.
      */
     @Column(name = "batch_id", updatable = false)
     private UUID batchId;
@@ -86,8 +86,8 @@ public class AuditSessionItem {
 
     /**
      * Snapshot số lượng hệ thống tại thời điểm tạo phiếu.
-     * BY_QUANTITY batch item dùng usable_quantity của lô.
-     * Legacy quantity item dùng total_quantity của thiết bị.
+     * BY_QUANTITY equipment-total item dùng total_quantity của thiết bị.
+     * Một số phiếu cũ theo batch có thể dùng usable_quantity của lô.
      */
     @Column(name = "system_quantity")
     private Integer systemQuantity;

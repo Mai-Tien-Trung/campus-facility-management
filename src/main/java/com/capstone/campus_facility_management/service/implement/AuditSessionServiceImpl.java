@@ -62,7 +62,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     @Transactional
     public AuditSessionResponse createSession(CreateAuditSessionRequest request) {
         List<UUID> requestedEquipmentIds = normalizeRequestedEquipmentIds(request);
-        validateBatchScope(request, requestedEquipmentIds);
+        validateCreateFilters(request);
 
         UUID createdBy = getCurrentUserId();
 
@@ -88,7 +88,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         List<AuditSessionItem> items = new ArrayList<>();
         for (Equipment equipment : equipments) {
             if (equipment.getManagementType() == ManagementType.BY_QUANTITY) {
-                items.addAll(buildByQuantityItems(session.getId(), equipment, request.getBatchId()));
+                items.addAll(buildByQuantityItems(session.getId(), equipment));
             } else {
                 items.addAll(buildBySerialItems(session.getId(), equipment));
             }
@@ -1165,9 +1165,8 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     /**
      * Hoàn tất các item BY_QUANTITY.
      *
-     * <p>Phase 1 chuyển BY_QUANTITY sang 1 item / batch. Vì vậy không được dùng
-     * countedQuantity của từng item để set thẳng totalQuantity của equipment.
-     * Thay vào đó cập nhật usable/lost ở batch rồi aggregate delta theo equipment.</p>
+     * <p>Phiếu mới từ Phase 2 dùng 1 item / equipment và cập nhật tổng thiết bị.
+     * Nhánh batch vẫn được giữ để các phiếu cũ đã tạo theo lô có thể complete bình thường.</p>
      */
     private void handleByQuantityComplete(
             AuditSession session,
@@ -1177,13 +1176,13 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         if (byQuantityItems.isEmpty()) return;
 
         Map<UUID, Integer> equipmentDeltas = new HashMap<>();
-        List<AuditSessionItem> legacyItems = new ArrayList<>();
+        List<AuditSessionItem> equipmentTotalItems = new ArrayList<>();
 
         for (AuditSessionItem item : byQuantityItems) {
             if (item.getCountedQuantity() == null) continue;
 
             if (item.getBatchId() == null) {
-                legacyItems.add(item);
+                equipmentTotalItems.add(item);
                 continue;
             }
 
@@ -1217,14 +1216,14 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                     batch.getBatchCode(), counted, systemQuantity, delta);
         }
 
-        for (AuditSessionItem legacyItem : legacyItems) {
+        for (AuditSessionItem equipmentTotalItem : equipmentTotalItems) {
             CreateAuditRequest auditRequest = new CreateAuditRequest();
-            auditRequest.setEquipmentId(legacyItem.getEquipmentId());
-            auditRequest.setNewQty(legacyItem.getCountedQuantity());
+            auditRequest.setEquipmentId(equipmentTotalItem.getEquipmentId());
+            auditRequest.setNewQty(equipmentTotalItem.getCountedQuantity());
             auditRequest.setReason("Kiểm kê định kỳ — phiếu: " + session.getName());
             equipmentAuditService.createAudit(auditRequest, session.getId());
-            log.info("BY_QUANTITY legacy audit: equipmentId={}, newQty={}",
-                    legacyItem.getEquipmentId(), legacyItem.getCountedQuantity());
+            log.info("BY_QUANTITY equipment total audit: equipmentId={}, newQty={}",
+                    equipmentTotalItem.getEquipmentId(), equipmentTotalItem.getCountedQuantity());
         }
 
         for (Map.Entry<UUID, Integer> entry : equipmentDeltas.entrySet()) {
@@ -1349,17 +1348,12 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     /**
      * Guard các filter chưa hỗ trợ khi tạo phiếu.
      */
-    private void validateBatchScope(CreateAuditSessionRequest request, List<UUID> requestedEquipmentIds) {
+    private void validateCreateFilters(CreateAuditSessionRequest request) {
         if (request.getBatchId() == null) {
             return;
         }
-        if (request.getScope() != AuditScope.BY_QUANTITY) {
-            throw new BadRequestException("batchId chỉ áp dụng cho phiếu kiểm kê BY_QUANTITY.");
-        }
-        if (requestedEquipmentIds.size() > 1) {
-            throw new BadRequestException(
-                    "batchId chỉ áp dụng khi phiếu kiểm kê giới hạn một thiết bị BY_QUANTITY.");
-        }
+        throw new BadRequestException(
+                "Phiếu kiểm kê BY_QUANTITY Phase 2 kiểm theo tổng thiết bị, không hỗ trợ batchId khi tạo phiếu.");
     }
 
     private List<UUID> normalizeRequestedEquipmentIds(CreateAuditSessionRequest request) {
@@ -1434,41 +1428,18 @@ public class AuditSessionServiceImpl implements AuditSessionService {
 
     /**
      * Tạo AuditSessionItem cho thiết bị BY_QUANTITY.
-     * Phase 1: ưu tiên 1 row / lô nhập còn usableQuantity.
-     * Fallback legacy: nếu thiết bị có tồn nhưng chưa có batch, vẫn tạo 1 row / equipment.
+     * Phase 2: một row / equipment, batchId = null, systemQuantity = totalQuantity hiện tại.
      */
-    private List<AuditSessionItem> buildByQuantityItems(UUID sessionId, Equipment equipment, UUID requestedBatchId) {
-        List<ImportBatch> batches;
-        if (requestedBatchId != null) {
-            batches = importBatchRepository.findById(requestedBatchId)
-                    .filter(batch -> batch.getEquipment().getId().equals(equipment.getId()))
-                    .filter(batch -> batch.getUsableQuantity() > 0)
-                    .map(List::of)
-                    .orElse(List.of());
-        } else {
-            batches = importBatchRepository
-                    .findByEquipmentIdAndUsableQuantityGreaterThanOrderByCreatedAtDesc(equipment.getId(), 0);
+    private List<AuditSessionItem> buildByQuantityItems(UUID sessionId, Equipment equipment) {
+        if (equipment.getTotalQuantity() <= 0) {
+            return List.of();
         }
 
-        if (batches.isEmpty()) {
-            if (equipment.getTotalQuantity() <= 0) {
-                return List.of();
-            }
-            return List.of(AuditSessionItem.builder()
-                    .sessionId(sessionId)
-                    .equipmentId(equipment.getId())
-                    .systemQuantity(equipment.getTotalQuantity())
-                    .build());
-        }
-
-        return batches.stream()
-                .map(batch -> AuditSessionItem.builder()
-                        .sessionId(sessionId)
-                        .equipmentId(equipment.getId())
-                        .batchId(batch.getId())
-                        .systemQuantity(batch.getUsableQuantity())
-                        .build())
-                .toList();
+        return List.of(AuditSessionItem.builder()
+                .sessionId(sessionId)
+                .equipmentId(equipment.getId())
+                .systemQuantity(equipment.getTotalQuantity())
+                .build());
     }
 
     /**
