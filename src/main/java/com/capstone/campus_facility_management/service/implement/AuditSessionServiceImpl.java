@@ -221,8 +221,10 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     public byte[] exportScanTemplate(UUID sessionId) {
         AuditSession session = getSessionOrThrow(sessionId);
         List<SerialAuditContext> serialContexts = getSerialAuditContexts(sessionId);
-        List<BatchAuditContext> batchContexts = getBatchAuditContexts(sessionId);
-        if (serialContexts.isEmpty() && batchContexts.isEmpty()) {
+        List<QuantityAuditContext> quantityContexts = getQuantityAuditContexts(sessionId);
+        List<BatchAuditContext> legacyBatchContexts = getBatchAuditContexts(sessionId);
+        List<BatchAuditContext> labelContexts = getQuantityLabelContexts(quantityContexts, legacyBatchContexts);
+        if (serialContexts.isEmpty() && labelContexts.isEmpty()) {
             throw new BadRequestException("Phiếu kiểm kê không có dữ liệu để tạo template scan.");
         }
 
@@ -296,7 +298,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 }
             }
 
-            if (!batchContexts.isEmpty()) {
+            if (!labelContexts.isEmpty()) {
                 Sheet expectedSheet = workbook.createSheet("Expected labels");
                 String[] expectedHeaders = {
                         "Mã tem",
@@ -312,7 +314,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 }
 
                 int rowIndex = 1;
-                for (BatchAuditContext context : batchContexts) {
+                for (BatchAuditContext context : labelContexts) {
                     for (int sequence = 1; sequence <= context.batch().getQuantity(); sequence++) {
                         Row row = expectedSheet.createRow(rowIndex++);
                         String labelNo = context.formatLabelNo(sequence);
@@ -368,8 +370,10 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         assertInProgress(session);
 
         List<SerialAuditContext> serialContexts = getSerialAuditContexts(sessionId);
-        List<BatchAuditContext> contexts = getBatchAuditContexts(sessionId);
-        if (serialContexts.isEmpty() && contexts.isEmpty()) {
+        List<QuantityAuditContext> quantityContexts = getQuantityAuditContexts(sessionId);
+        List<BatchAuditContext> legacyBatchContexts = getBatchAuditContexts(sessionId);
+        List<BatchAuditContext> labelContexts = getQuantityLabelContexts(quantityContexts, legacyBatchContexts);
+        if (serialContexts.isEmpty() && labelContexts.isEmpty()) {
             throw new BadRequestException("Phiếu kiểm kê không có dữ liệu để import mã scan.");
         }
 
@@ -388,9 +392,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                         context -> normalizeScanCode(context.scanCode()),
                         context -> context,
                         (first, ignored) -> first));
-        Map<UUID, BatchAuditContext> contextByItemId = contexts.stream()
-                .collect(Collectors.toMap(context -> context.item().getId(), context -> context));
-        Map<String, BatchAuditContext> contextByBatchCode = contexts.stream()
+        Map<String, BatchAuditContext> contextByBatchCode = labelContexts.stream()
                 .collect(Collectors.toMap(
                         context -> normalizeScanCode(context.batch().getBatchCode()),
                         context -> context,
@@ -441,7 +443,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                     .toList());
         }
 
-        for (BatchAuditContext context : contexts) {
+        for (BatchAuditContext context : legacyBatchContexts) {
             Set<String> validLabels = validLabelsByItem.getOrDefault(context.item().getId(), Set.of());
             for (int sequence = 1; sequence <= context.batch().getQuantity(); sequence++) {
                 String expectedCode = context.labelCode(sequence);
@@ -463,21 +465,35 @@ public class AuditSessionServiceImpl implements AuditSessionService {
             itemRepository.save(item);
         }
 
+        for (QuantityAuditContext context : quantityContexts) {
+            Set<String> validLabels = validLabelsByItem.getOrDefault(context.item().getId(), Set.of());
+            AuditSessionItem item = context.item();
+            item.setCountedQuantity(validLabels.size());
+            itemRepository.save(item);
+        }
+
         scanRepository.saveAll(scans);
         log.info("Imported audit scan codes: sessionId={}, scannedRows={}, totalResults={}",
                 sessionId, scannedCodes.size(), scans.size());
 
-        return buildScanSummary(sessionId, contextByItemId, scanRepository.findByAuditSessionId(sessionId));
+        return buildScanSummary(
+                sessionId,
+                quantityContexts,
+                legacyBatchContexts,
+                scanRepository.findByAuditSessionId(sessionId));
     }
 
     @Override
     @Transactional(readOnly = true)
     public AuditSessionScanSummaryResponse getScanSummary(UUID sessionId) {
         getSessionOrThrow(sessionId);
-        List<BatchAuditContext> contexts = getBatchAuditContexts(sessionId);
-        Map<UUID, BatchAuditContext> contextByItemId = contexts.stream()
-                .collect(Collectors.toMap(context -> context.item().getId(), context -> context));
-        return buildScanSummary(sessionId, contextByItemId, scanRepository.findByAuditSessionId(sessionId));
+        List<QuantityAuditContext> quantityContexts = getQuantityAuditContexts(sessionId);
+        List<BatchAuditContext> legacyBatchContexts = getBatchAuditContexts(sessionId);
+        return buildScanSummary(
+                sessionId,
+                quantityContexts,
+                legacyBatchContexts,
+                scanRepository.findByAuditSessionId(sessionId));
     }
 
     @Override
@@ -745,6 +761,54 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                         "Không thể resolve lô/thiết bị cho item kiểm kê: " + item.getId());
             }
             contexts.add(new BatchAuditContext(item, batch, equipment));
+        }
+        return contexts;
+    }
+
+    private List<QuantityAuditContext> getQuantityAuditContexts(UUID sessionId) {
+        List<AuditSessionItem> items = itemRepository.findAllBySessionId(sessionId).stream()
+                .filter(item -> item.getSkuId() == null)
+                .filter(item -> item.getBatchId() == null)
+                .toList();
+        if (items.isEmpty()) {
+            return List.of();
+        }
+
+        Set<UUID> equipmentIds = items.stream()
+                .map(AuditSessionItem::getEquipmentId)
+                .collect(Collectors.toSet());
+        Map<UUID, Equipment> equipmentMap = equipmentRepository.findAllById(equipmentIds).stream()
+                .collect(Collectors.toMap(Equipment::getId, equipment -> equipment));
+
+        List<QuantityAuditContext> contexts = new ArrayList<>();
+        for (AuditSessionItem item : items) {
+            Equipment equipment = equipmentMap.get(item.getEquipmentId());
+            if (equipment == null) {
+                throw new ResourceNotFoundException(
+                        "Không thể resolve thiết bị cho item kiểm kê số lượng: " + item.getId());
+            }
+            contexts.add(new QuantityAuditContext(item, equipment));
+        }
+        return contexts;
+    }
+
+    private List<BatchAuditContext> getQuantityLabelContexts(
+            List<QuantityAuditContext> quantityContexts,
+            List<BatchAuditContext> legacyBatchContexts
+    ) {
+        List<BatchAuditContext> contexts = new ArrayList<>(legacyBatchContexts);
+        for (QuantityAuditContext quantityContext : quantityContexts) {
+            List<ImportBatch> batches = importBatchRepository
+                    .findByEquipmentIdOrderByCreatedAtDesc(quantityContext.equipment().getId());
+            for (ImportBatch batch : batches) {
+                if (batch.getQuantity() <= 0) {
+                    continue;
+                }
+                contexts.add(new BatchAuditContext(
+                        quantityContext.item(),
+                        batch,
+                        quantityContext.equipment()));
+            }
         }
         return contexts;
     }
@@ -1020,7 +1084,8 @@ public class AuditSessionServiceImpl implements AuditSessionService {
 
     private AuditSessionScanSummaryResponse buildScanSummary(
             UUID sessionId,
-            Map<UUID, BatchAuditContext> contextByItemId,
+            List<QuantityAuditContext> quantityContexts,
+            List<BatchAuditContext> legacyBatchContexts,
             List<AuditSessionScan> scans
     ) {
         Map<AuditScanResult, Long> counts = scans.stream()
@@ -1033,7 +1098,32 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 .filter(scan -> scan.getAuditSessionItem() != null)
                 .collect(Collectors.groupingBy(scan -> scan.getAuditSessionItem().getId()));
 
-        List<AuditSessionBatchScanSummaryResponse> batches = contextByItemId.values().stream()
+        List<AuditSessionBatchScanSummaryResponse> quantitySummaries = quantityContexts.stream()
+                .sorted(Comparator.comparing(context -> context.equipment().getName()))
+                .map(context -> {
+                    List<AuditSessionScan> itemScans = scansByItemId.getOrDefault(
+                            context.item().getId(), List.of());
+                    int validCount = countResult(itemScans, AuditScanResult.VALID);
+                    Integer countedQuantity = context.item().getCountedQuantity();
+                    Integer missingCount = countedQuantity == null || context.item().getSystemQuantity() == null
+                            ? null
+                            : Math.max(0, context.item().getSystemQuantity() - countedQuantity);
+                    return AuditSessionBatchScanSummaryResponse.builder()
+                            .auditSessionItemId(context.item().getId())
+                            .equipmentId(context.equipment().getId())
+                            .equipmentName(context.equipment().getName())
+                            .batchId(null)
+                            .batchCode(null)
+                            .systemQuantity(context.item().getSystemQuantity())
+                            .batchQuantity(null)
+                            .validCount(validCount)
+                            .missingCount(missingCount)
+                            .countedQuantity(countedQuantity)
+                            .build();
+                })
+                .toList();
+
+        List<AuditSessionBatchScanSummaryResponse> legacyBatchSummaries = legacyBatchContexts.stream()
                 .sorted(Comparator
                         .comparing((BatchAuditContext context) -> context.equipment().getName())
                         .thenComparing(context -> context.batch().getBatchCode()))
@@ -1056,14 +1146,25 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                             .build();
                 })
                 .toList();
+        List<AuditSessionBatchScanSummaryResponse> batches = new ArrayList<>();
+        batches.addAll(quantitySummaries);
+        batches.addAll(legacyBatchSummaries);
 
         int totalScannedRows = scans.stream()
                 .filter(scan -> scan.getScanResult() != AuditScanResult.MISSING)
                 .mapToInt(scan -> 1)
                 .sum();
-        int updatedItemCount = (int) contextByItemId.values().stream()
-                .filter(context -> context.item().getCountedQuantity() != null)
-                .count();
+        Set<UUID> updatedItemIds = new HashSet<>();
+        quantityContexts.stream()
+                .map(QuantityAuditContext::item)
+                .filter(item -> item.getCountedQuantity() != null)
+                .map(AuditSessionItem::getId)
+                .forEach(updatedItemIds::add);
+        legacyBatchContexts.stream()
+                .map(BatchAuditContext::item)
+                .filter(item -> item.getCountedQuantity() != null)
+                .map(AuditSessionItem::getId)
+                .forEach(updatedItemIds::add);
 
         return AuditSessionScanSummaryResponse.builder()
                 .sessionId(sessionId)
@@ -1076,7 +1177,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 .outOfRangeCount(getCount(counts, AuditScanResult.OUT_OF_RANGE))
                 .invalidFormatCount(getCount(counts, AuditScanResult.INVALID_FORMAT))
                 .invalidTypeCount(getCount(counts, AuditScanResult.INVALID_TYPE))
-                .updatedItemCount(updatedItemCount)
+                .updatedItemCount(updatedItemIds.size())
                 .batches(batches)
                 .build();
     }
@@ -1134,6 +1235,12 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         boolean requiredToScan() {
             return !item.isAutoConfirmed();
         }
+    }
+
+    private record QuantityAuditContext(
+            AuditSessionItem item,
+            Equipment equipment
+    ) {
     }
 
     private record BatchAuditContext(
