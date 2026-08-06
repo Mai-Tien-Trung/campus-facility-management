@@ -50,19 +50,19 @@ public interface AuditSessionService {
                                                 UpdateItemQuantityRequest request);
 
     /**
-     * A6 — Tải file Excel để Admin scan mã tem BY_QUANTITY vào cột đầu tiên.
-     * File cũng kèm sheet danh sách mã tem kỳ vọng theo các lô trong phiếu.
+     * A6 — Tải file Excel để Admin scan mã kiểm kê vào cột đầu tiên.
+     * File kèm danh sách SKU kỳ vọng cho BY_SERIAL và mã tem lô kỳ vọng cho BY_QUANTITY.
      */
     byte[] exportScanTemplate(UUID sessionId);
 
     /**
-     * A7 — Import file Excel chứa mã tem đã scan cho BY_QUANTITY.
-     * Kết quả import sẽ replace scan result cũ của phiên và cập nhật countedQuantity từng lô.
+     * A7 — Import file Excel chứa mã scan kiểm kê.
+     * Kết quả import sẽ replace scan result cũ của phiên.
      */
     AuditSessionScanSummaryResponse importBatchLabelScans(UUID sessionId, MultipartFile file);
 
     /**
-     * Xem tổng hợp kết quả scan/import mã tem BY_QUANTITY.
+     * Xem tổng hợp kết quả scan/import mã kiểm kê.
      */
     AuditSessionScanSummaryResponse getScanSummary(UUID sessionId);
 

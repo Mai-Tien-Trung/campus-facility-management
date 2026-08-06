@@ -1,6 +1,7 @@
 package com.capstone.campus_facility_management.service;
 
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
+import com.capstone.campus_facility_management.entity.AssetHandoverRequest;
 import com.capstone.campus_facility_management.entity.BorrowExtensionRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 
@@ -63,4 +64,21 @@ public interface BorrowNotificationService {
 
     /** Yêu cầu gia hạn vào xung đột với đơn PENDING — chỉ in-app cho admin. */
     void onExtensionConflictOpened(BorrowExtensionRequest extension);
+
+    // ─────── Overdue workflow ─────────────────────────────────────────────────
+
+    /** Gmail nhắc borrower trước hạn trả (approaching deadline) — một lần/đơn. */
+    void remindUserReturnDeadline(BorrowRequest request, java.time.Duration timeUntilDeadline);
+
+    /** Đơn vừa chuyển sang OVERDUE — notify admin qua email + in-app. */
+    void onBorrowOverdue(BorrowRequest request);
+
+    /** Borrower B nhận thông báo A muốn bàn giao tài sản — email + in-app cho B. */
+    void onHandoverRequested(AssetHandoverRequest handover);
+
+    /** Borrower A nhận thông báo B đã chấp nhận bàn giao — email + in-app cho A. */
+    void onHandoverAccepted(AssetHandoverRequest handover);
+
+    /** Borrower A nhận thông báo B đã từ chối bàn giao — email + in-app cho A. */
+    void onHandoverRejected(AssetHandoverRequest handover);
 }

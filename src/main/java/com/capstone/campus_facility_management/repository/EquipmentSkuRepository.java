@@ -194,6 +194,70 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
     );
 
     /**
+     * Time-slot SKU assignment — chọn N SKU không có reservation chồng khung giờ yêu cầu.
+     * Native query trả về ID only (Hibernate không cho @Lock trên native query).
+     * Caller phải gọi {@link #findByIdIn(List)} để pessimistic lock các SKU đã chọn.
+     */
+    @Query(value = """
+            SELECT s.id FROM equipment_skus s
+            JOIN equipment e ON e.id = s.equipment_id
+            WHERE s.equipment_id = :equipmentId
+              AND e.deleted_at IS NULL
+              AND s.status NOT IN ('DAMAGED', 'LOST', 'MAINTENANCE')
+              AND NOT EXISTS (
+                SELECT 1 FROM borrow_items bi
+                JOIN borrow_request_lines brl ON brl.id = bi.borrow_request_detail_id
+                JOIN borrow_requests br ON br.id = brl.request_id
+                WHERE bi.sku_id = s.id
+                  AND bi.deleted_at IS NULL
+                  AND brl.deleted_at IS NULL
+                  AND br.deleted_at IS NULL
+                  AND br.status IN ('PENDING', 'APPROVED', 'BORROWED', 'RETURNING')
+                  AND brl.confirmed_by_admin = true
+                  AND brl.disapproved_by_admin = false
+                  AND date_trunc('minute', br.borrow_date)
+                      < date_trunc('minute', CAST(:returnDate AS timestamptz))
+                  AND date_trunc('minute', br.expected_return_date)
+                      > date_trunc('minute', CAST(:borrowDate AS timestamptz))
+              )
+            ORDER BY s.created_at ASC
+            """, nativeQuery = true)
+    List<UUID> findTopNSkuIdsWithNoOverlappingReservation(
+            @Param("equipmentId") UUID equipmentId,
+            @Param("borrowDate") java.time.OffsetDateTime borrowDate,
+            @Param("returnDate") java.time.OffsetDateTime returnDate,
+            Pageable pageable
+    );
+
+    /**
+     * Kiểm tra SKU có reservation chồng khung giờ (đã confirm, còn hiệu lực) hay không.
+     * Dùng khi admin chỉ định SKU cụ thể (urgent borrow).
+     */
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1 FROM borrow_items bi
+                JOIN borrow_request_lines brl ON brl.id = bi.borrow_request_detail_id
+                JOIN borrow_requests br ON br.id = brl.request_id
+                WHERE bi.sku_id = :skuId
+                  AND bi.deleted_at IS NULL
+                  AND brl.deleted_at IS NULL
+                  AND br.deleted_at IS NULL
+                  AND br.status IN ('PENDING', 'APPROVED', 'BORROWED', 'RETURNING')
+                  AND brl.confirmed_by_admin = true
+                  AND brl.disapproved_by_admin = false
+                  AND date_trunc('minute', br.borrow_date)
+                      < date_trunc('minute', CAST(:returnDate AS timestamptz))
+                  AND date_trunc('minute', br.expected_return_date)
+                      > date_trunc('minute', CAST(:borrowDate AS timestamptz))
+            )
+            """, nativeQuery = true)
+    boolean existsOverlappingReservationForSku(
+            @Param("skuId") UUID skuId,
+            @Param("borrowDate") java.time.OffsetDateTime borrowDate,
+            @Param("returnDate") java.time.OffsetDateTime returnDate
+    );
+
+    /**
      * Tìm SKU theo mã SKU code — dùng khi in nhãn hoặc tra cứu.
      */
     Optional<EquipmentSku> findBySkuCode(String skuCode);

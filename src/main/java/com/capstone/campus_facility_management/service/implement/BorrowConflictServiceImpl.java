@@ -52,7 +52,6 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
     private final UserRepository userRepository;
     private final EquipmentRepository equipmentRepository;
     private final BorrowAdminService borrowAdminService;
-    private final BorrowInventoryHelper inventoryHelper;
     private final BorrowScheduleConflictRepository scheduleConflictRepository;
     private final BorrowExtensionService borrowExtensionService;
 
@@ -157,7 +156,7 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
                     .managementType(equipment.getManagementType())
                     .effectiveSupply(conflict.getEffectiveSupply())
                     .totalQuantity(equipment.getTotalQuantity())
-                    .availableQuantity(Math.max(0, equipment.getAvailableQuantity()))
+                    .availableQuantity(Math.max(0, conflict.getEffectiveSupply()))
                     .totalDemand(conflict.getTotalDemand())
                     .shortage(conflict.getShortage())
                     .overlapWindow(ConflictGroupResponse.OverlapWindow.builder()
@@ -213,12 +212,6 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
         disapprovePayload.setNote(request.getRejectNote().trim());
 
         if (!approveIds.isEmpty()) {
-            for (UUID detailId : approveIds) {
-                BorrowRequestDetail detail = findUndecidedDetail(detailId);
-                Equipment equipment = equipmentRepository.findById(detail.getEquipment().getId())
-                        .orElse(detail.getEquipment());
-                inventoryHelper.reconcileAvailableQuantity(equipment);
-            }
             validateApproveQuantities(approveIds);
         }
 
@@ -287,6 +280,7 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
     /**
      * Tìm tất cả các cluster xung đột trong tập dòng của một thiết bị.
      * Cluster = tập dòng liên thông qua quan hệ "trùng thời gian" (BFS).
+     * Conflict detection dùng slot capacity only — không dùng kho vật lý.
      */
     private List<ConflictGroupResponse> detectConflictClusters(
             List<BorrowRequestDetail> lines,
@@ -294,7 +288,6 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
 
         Equipment equipment = equipmentRepository.findById(lines.get(0).getEquipment().getId())
                 .orElse(lines.get(0).getEquipment());
-        inventoryHelper.reconcileAvailableQuantity(equipment);
         List<ConflictGroupResponse> result = new ArrayList<>();
         Set<UUID> visited = new HashSet<>();
 
@@ -322,12 +315,10 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
                     equipment.getId(),
                     BorrowTimeWindowUtil.truncateToMinute(windowStart),
                     BorrowTimeWindowUtil.truncateToMinute(windowEnd));
-            int slotSupply = Math.max(0, equipment.getTotalQuantity() - committed);
-            int physicalAvailable = Math.max(0, equipment.getAvailableQuantity());
-            // Duyệt conflict trừ kho vật lý — effectiveSupply = min(slot theo giờ, tồn thật).
-            int effectiveSupply = Math.min(slotSupply, physicalAvailable);
+            // Slot-only supply: totalQuantity − committed overlapping reservations
+            int effectiveSupply = Math.max(0, equipment.getTotalQuantity() - committed);
 
-            if (totalDemand <= effectiveSupply) continue; // enough stock — not a conflict
+            if (totalDemand <= effectiveSupply) continue; // enough slot capacity — not a conflict
 
             int shortage = totalDemand - effectiveSupply;
             String key = equipment.getId() + "::" + windowStart + "::" + windowEnd;
@@ -344,7 +335,7 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
                     .managementType(equipment.getManagementType())
                     .effectiveSupply(effectiveSupply)
                     .totalQuantity(equipment.getTotalQuantity())
-                    .availableQuantity(physicalAvailable)
+                    .availableQuantity(effectiveSupply)
                     .totalDemand(totalDemand)
                     .shortage(shortage)
                     .overlapWindow(ConflictGroupResponse.OverlapWindow.builder()
@@ -429,31 +420,45 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
     }
 
     /**
-     * Tổng SL các dòng duyệt không được vượt {@code availableQuantity} (kho vật lý).
-     * Gom theo equipment — một request có thể gồm nhiều thiết bị.
+     * Tổng SL các dòng duyệt không được vượt remaining-in-window (time-slot).
+     * Gom theo (equipmentId, borrowDate, returnDate).
      */
     private void validateApproveQuantities(List<UUID> approveDetailIds) {
-        Map<UUID, Integer> approvedQtyByEquipment = new HashMap<>();
+        record WindowKey(UUID equipmentId, OffsetDateTime borrowDate, OffsetDateTime returnDate) {}
+
+        Map<WindowKey, List<BorrowRequestDetail>> groups = new HashMap<>();
         Map<UUID, String> equipmentNames = new HashMap<>();
 
         for (UUID detailId : approveDetailIds) {
             BorrowRequestDetail detail = findUndecidedDetail(detailId);
+            BorrowRequest req = detail.getBorrowRequest();
             Equipment equipment = equipmentRepository.findById(detail.getEquipment().getId())
                     .orElse(detail.getEquipment());
-            UUID equipmentId = equipment.getId();
-            approvedQtyByEquipment.merge(equipmentId, detail.getRequestedQuantity(), Integer::sum);
-            equipmentNames.putIfAbsent(equipmentId, equipment.getName());
+            WindowKey key = new WindowKey(
+                    equipment.getId(),
+                    BorrowTimeWindowUtil.truncateToMinute(req.getExpectedBorrowDate()),
+                    BorrowTimeWindowUtil.truncateToMinute(req.getExpectedReturnDate()));
+            groups.computeIfAbsent(key, k -> new ArrayList<>()).add(detail);
+            equipmentNames.putIfAbsent(equipment.getId(), equipment.getName());
         }
 
-        for (Map.Entry<UUID, Integer> entry : approvedQtyByEquipment.entrySet()) {
-            UUID equipmentId = entry.getKey();
-            int approvedQty = entry.getValue();
-            Equipment equipment = equipmentRepository.findById(equipmentId).orElseThrow();
-            int available = equipment.getAvailableQuantity();
-            if (approvedQty > available) {
+        for (Map.Entry<WindowKey, List<BorrowRequestDetail>> entry : groups.entrySet()) {
+            WindowKey key = entry.getKey();
+            List<BorrowRequestDetail> group = entry.getValue();
+            int groupQty = group.stream().mapToInt(BorrowRequestDetail::getRequestedQuantity).sum();
+
+            // overlapping includes this group's PENDING demand; subtract it to get outside demand
+            int overlapping = detailRepository.sumOverlappingDemand(
+                    key.equipmentId(), key.borrowDate(), key.returnDate(), null);
+            int outsideDemand = Math.max(0, overlapping - groupQty);
+            Equipment equipment = equipmentRepository.findById(key.equipmentId()).orElseThrow();
+            int remaining = Math.max(0, equipment.getTotalQuantity() - outsideDemand);
+
+            if (groupQty > remaining) {
                 throw new ConflictException(
-                        "Tổng số lượng duyệt (" + approvedQty + ") vượt quá tồn khả dụng ("
-                                + available + ") cho: " + equipmentNames.get(equipmentId)
+                        "Tổng số lượng duyệt (" + groupQty + ") vượt quá slot khả dụng ("
+                                + remaining + ") trong khung giờ cho: "
+                                + equipmentNames.get(key.equipmentId())
                                 + ". Vui lòng bỏ bớt dòng hoặc từ chối đơn không đủ slot.");
             }
         }

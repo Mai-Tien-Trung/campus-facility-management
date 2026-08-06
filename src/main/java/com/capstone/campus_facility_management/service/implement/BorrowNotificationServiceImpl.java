@@ -5,6 +5,7 @@ import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.common.enums.InAppNotificationType;
 import com.capstone.campus_facility_management.config.BorrowTimingProperties;
 import com.capstone.campus_facility_management.utils.DurationDisplayUtil;
+import com.capstone.campus_facility_management.entity.AssetHandoverRequest;
 import com.capstone.campus_facility_management.entity.BorrowExtensionRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.entity.User;
@@ -36,7 +37,7 @@ import java.util.UUID;
 @Slf4j
 public class BorrowNotificationServiceImpl implements BorrowNotificationService {
 
-    /** Gmail: A1, A2, U1, U2, U6, U7 (một lần/đơn). */
+    /** Gmail: A1, A2, U1, U2, U6, U7 (một lần/đơn) + overdue/handover types. */
     private static final Set<BorrowEmailType> EMAIL_ENABLED = EnumSet.of(
             BorrowEmailType.ADMIN_NEW_REQUEST,
             BorrowEmailType.ADMIN_RETURN_SUBMITTED,
@@ -45,7 +46,12 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
             BorrowEmailType.USER_RETURN_CONFIRMED,
             BorrowEmailType.USER_PICKUP_REMINDER,
             BorrowEmailType.USER_EXTENSION_APPROVED,
-            BorrowEmailType.USER_EXTENSION_REJECTED);
+            BorrowEmailType.USER_EXTENSION_REJECTED,
+            BorrowEmailType.USER_RETURN_REMINDER,
+            BorrowEmailType.ADMIN_BORROW_OVERDUE,
+            BorrowEmailType.USER_HANDOVER_REQUESTED,
+            BorrowEmailType.USER_HANDOVER_ACCEPTED,
+            BorrowEmailType.USER_HANDOVER_REJECTED);
 
     /** In-app: không gửi A4 (huỷ DRAFT), U3 (bàn giao tại chỗ), U7 (chỉ Gmail). */
     private static final Set<BorrowEmailType> IN_APP_ENABLED = EnumSet.of(
@@ -58,6 +64,10 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
             BorrowEmailType.USER_NOT_COLLECTED_AUTO,
             BorrowEmailType.USER_RETURN_CONFIRMED,
             BorrowEmailType.USER_EXTENSION_APPROVED,
+            BorrowEmailType.ADMIN_BORROW_OVERDUE,
+            BorrowEmailType.USER_HANDOVER_REQUESTED,
+            BorrowEmailType.USER_HANDOVER_ACCEPTED,
+            BorrowEmailType.USER_HANDOVER_REJECTED,
             BorrowEmailType.USER_EXTENSION_REJECTED);
 
     private static final DateTimeFormatter DATE_TIME_FORMATTER =
@@ -187,6 +197,95 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
                 + "\" cần admin giải quyết xung đột với đơn mượn khác.";
         deferInAppExtension(type, () ->
                 inAppNotificationService.notifyAdminsExtensionConflict(extension, body));
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Overdue workflow notifications
+    // ─────────────────────────────────────────────────────────────────────────
+
+    @Override
+    public void remindUserReturnDeadline(BorrowRequest request, java.time.Duration timeUntilDeadline) {
+        BorrowEmailType type = BorrowEmailType.USER_RETURN_REMINDER;
+        Map<String, Object> model = baseUserModel(request);
+        model.put("timeLeftDisplay", formatTimeLeft(timeUntilDeadline));
+        model.put("expectedReturnDate", formatDate(request.getExpectedReturnDate()));
+        sendUserEmail(type, request, model);
+        deferInApp(type, () -> inAppNotificationService.notifyRequesterReminder(
+                type, request, "Còn " + formatTimeLeft(timeUntilDeadline) + " đến hạn trả thiết bị."));
+    }
+
+    @Override
+    public void onBorrowOverdue(BorrowRequest request) {
+        BorrowEmailType type = BorrowEmailType.ADMIN_BORROW_OVERDUE;
+        Map<String, Object> model = baseAdminModel(request);
+        model.put("expectedReturnDate", formatDate(request.getExpectedReturnDate()));
+        model.put("actionUrl", frontendUrl + "/admin/overdue");
+        broadcastAdminEmail(type, request, model);
+        deferInApp(type, () -> inAppNotificationService.notifyAdmins(type, request));
+    }
+
+    @Override
+    public void onHandoverRequested(AssetHandoverRequest handover) {
+        BorrowEmailType type = BorrowEmailType.USER_HANDOVER_REQUESTED;
+        BorrowRequest toBorrow = handover.getToBorrow();
+        Map<String, Object> model = buildHandoverModel(handover);
+        model.put("greeting", greetingFor(toBorrow));
+        model.put("actionUrl", frontendUrl + "/user/handovers/" + handover.getId());
+
+        String email = lookupRequesterEmail(toBorrow);
+        if (email != null) {
+            sendOneShot(type, toBorrow, email, model);
+        }
+        deferInApp(type, () -> inAppNotificationService.notifyRequester(type, toBorrow));
+    }
+
+    @Override
+    public void onHandoverAccepted(AssetHandoverRequest handover) {
+        BorrowEmailType type = BorrowEmailType.USER_HANDOVER_ACCEPTED;
+        BorrowRequest fromBorrow = handover.getFromBorrow();
+        Map<String, Object> model = buildHandoverModel(handover);
+        model.put("greeting", greetingFor(fromBorrow));
+        model.put("actionUrl", frontendUrl + "/user/borrows/" + fromBorrow.getId());
+
+        String email = lookupRequesterEmail(fromBorrow);
+        if (email != null) {
+            sendOneShot(type, fromBorrow, email, model);
+        }
+        deferInApp(type, () -> inAppNotificationService.notifyRequester(type, fromBorrow));
+    }
+
+    @Override
+    public void onHandoverRejected(AssetHandoverRequest handover) {
+        BorrowEmailType type = BorrowEmailType.USER_HANDOVER_REJECTED;
+        BorrowRequest fromBorrow = handover.getFromBorrow();
+        Map<String, Object> model = buildHandoverModel(handover);
+        model.put("greeting", greetingFor(fromBorrow));
+        model.put("rejectReason", nullSafe(handover.getRejectReason()));
+        model.put("actionUrl", frontendUrl + "/user/borrows/" + fromBorrow.getId());
+
+        String email = lookupRequesterEmail(fromBorrow);
+        if (email != null) {
+            sendOneShot(type, fromBorrow, email, model);
+        }
+        deferInApp(type, () -> inAppNotificationService.notifyRequester(type, fromBorrow));
+    }
+
+    private Map<String, Object> buildHandoverModel(AssetHandoverRequest handover) {
+        Map<String, Object> model = new HashMap<>();
+        model.put("equipmentName", handover.getEquipment().getName());
+        model.put("managementType", handover.getManagementType().name());
+        model.put("fromEventPurpose", nullSafe(handover.getFromBorrow().getEventPurpose()));
+        model.put("toEventPurpose", nullSafe(handover.getToBorrow().getEventPurpose()));
+        model.put("toBorrowDate", formatDate(handover.getToBorrow().getExpectedBorrowDate()));
+        if (handover.getTransferQuantity() != null) {
+            model.put("transferQuantity", handover.getTransferQuantity());
+        }
+        if (handover.getSkus() != null && !handover.getSkus().isEmpty()) {
+            model.put("skuCodes", handover.getSkus().stream()
+                    .map(com.capstone.campus_facility_management.entity.AssetHandoverSku::getSkuCode)
+                    .toList().toString());
+        }
+        return model;
     }
 
     // ─────────────────────────────────────────────────────────────────────────

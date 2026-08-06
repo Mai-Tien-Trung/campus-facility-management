@@ -15,6 +15,12 @@ public class CompleteAuditSessionRequest {
      */
     private List<String> confirmedLostLabels;
 
+    /**
+     * Danh sách mã SKU thiếu đã được Admin xác nhận là mất.
+     * Chỉ áp dụng cho item BY_SERIAL có scan result MISSING trong phiếu.
+     */
+    private List<String> confirmedLostSkuCodes;
+
     /** Ghi chú chốt kiểm kê, sẽ được append vào notes của phiếu. */
     private String notes;
 }

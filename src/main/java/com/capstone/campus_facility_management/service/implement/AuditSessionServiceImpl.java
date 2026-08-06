@@ -217,15 +217,16 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     }
 
     // ────────────────────────────────────────────────────────────────────────
-    // A6 — Export template scan mã tem BY_QUANTITY
+    // A6 — Export template scan mã kiểm kê
     // ────────────────────────────────────────────────────────────────────────
     @Override
     @Transactional(readOnly = true)
     public byte[] exportScanTemplate(UUID sessionId) {
         AuditSession session = getSessionOrThrow(sessionId);
-        List<BatchAuditContext> contexts = getBatchAuditContexts(sessionId);
-        if (contexts.isEmpty()) {
-            throw new BadRequestException("Phiếu kiểm kê không có lô BY_QUANTITY để scan mã tem.");
+        List<SerialAuditContext> serialContexts = getSerialAuditContexts(sessionId);
+        List<BatchAuditContext> batchContexts = getBatchAuditContexts(sessionId);
+        if (serialContexts.isEmpty() && batchContexts.isEmpty()) {
+            throw new BadRequestException("Phiếu kiểm kê không có dữ liệu để tạo template scan.");
         }
 
         try (XSSFWorkbook workbook = new XSSFWorkbook();
@@ -257,49 +258,111 @@ public class AuditSessionServiceImpl implements AuditSessionService {
             scanSheet.autoSizeColumn(0);
             scanSheet.autoSizeColumn(1);
 
-            Sheet expectedSheet = workbook.createSheet("Expected labels");
-            String[] expectedHeaders = {
-                    "Mã tem",
-                    "Mã lô",
-                    "STT trong lô",
-                    "Tên thiết bị",
-                    "Số lượng hệ thống",
-                    "Số lượng lô"
-            };
-            Row expectedHeader = expectedSheet.createRow(0);
-            for (int i = 0; i < expectedHeaders.length; i++) {
-                setCell(expectedHeader, i, expectedHeaders[i], headerStyle);
-            }
+            if (!serialContexts.isEmpty()) {
+                Sheet serialSheet = workbook.createSheet("Expected serials");
+                String[] serialHeaders = {
+                        "Mã SKU",
+                        "Tên thiết bị",
+                        "Trạng thái kiểm kê",
+                        "Cần scan",
+                        "Ghi chú"
+                };
+                Row serialHeader = serialSheet.createRow(0);
+                for (int i = 0; i < serialHeaders.length; i++) {
+                    setCell(serialHeader, i, serialHeaders[i], headerStyle);
+                }
 
-            int rowIndex = 1;
-            for (BatchAuditContext context : contexts) {
-                for (int sequence = 1; sequence <= context.batch().getQuantity(); sequence++) {
-                    Row row = expectedSheet.createRow(rowIndex++);
-                    String labelNo = context.formatLabelNo(sequence);
-                    setCell(row, 0, context.labelCode(sequence), dataStyle);
-                    setCell(row, 1, context.batch().getBatchCode(), dataStyle);
-                    setCell(row, 2, labelNo, dataStyle);
-                    setCell(row, 3, context.equipment().getName(), dataStyle);
-                    setCell(row, 4, context.item().getSystemQuantity(), dataStyle);
-                    setCell(row, 5, context.batch().getQuantity(), dataStyle);
+                List<SerialAuditContext> sortedSerials = serialContexts.stream()
+                        .sorted(Comparator
+                                .comparing((SerialAuditContext context) -> context.equipment().getName())
+                                .thenComparing(SerialAuditContext::scanCode,
+                                        Comparator.nullsLast(String::compareTo)))
+                        .toList();
+                int serialRowIndex = 1;
+                for (SerialAuditContext context : sortedSerials) {
+                    Row row = serialSheet.createRow(serialRowIndex++);
+                    setCell(row, 0, context.scanCode(), dataStyle);
+                    setCell(row, 1, context.equipment().getName(), dataStyle);
+                    setCell(row, 2,
+                            context.requiredToScan() ? "PENDING_SCAN" : "AUTO_CONFIRMED",
+                            dataStyle);
+                    setCell(row, 3, context.requiredToScan() ? "YES" : "NO", dataStyle);
+                    setCell(row, 4,
+                            context.requiredToScan()
+                                    ? "Cần scan barcode SKU khi kiểm kê."
+                                    : "Đã tự xác nhận vì SKU đang được mượn/đặt trước tại lúc tạo phiếu.",
+                            dataStyle);
+                }
+                serialSheet.createFreezePane(0, 1);
+                for (int i = 0; i < serialHeaders.length; i++) {
+                    serialSheet.autoSizeColumn(i);
                 }
             }
-            expectedSheet.createFreezePane(0, 1);
-            for (int i = 0; i < expectedHeaders.length; i++) {
-                expectedSheet.autoSizeColumn(i);
+
+            if (!batchContexts.isEmpty()) {
+                Sheet expectedSheet = workbook.createSheet("Expected labels");
+                String[] expectedHeaders = {
+                        "Mã tem",
+                        "Mã lô",
+                        "STT trong lô",
+                        "Tên thiết bị",
+                        "Số lượng hệ thống",
+                        "Số lượng lô"
+                };
+                Row expectedHeader = expectedSheet.createRow(0);
+                for (int i = 0; i < expectedHeaders.length; i++) {
+                    setCell(expectedHeader, i, expectedHeaders[i], headerStyle);
+                }
+
+                int rowIndex = 1;
+                for (BatchAuditContext context : batchContexts) {
+                    for (int sequence = 1; sequence <= context.batch().getQuantity(); sequence++) {
+                        Row row = expectedSheet.createRow(rowIndex++);
+                        String labelNo = context.formatLabelNo(sequence);
+                        setCell(row, 0, context.labelCode(sequence), dataStyle);
+                        setCell(row, 1, context.batch().getBatchCode(), dataStyle);
+                        setCell(row, 2, labelNo, dataStyle);
+                        setCell(row, 3, context.equipment().getName(), dataStyle);
+                        setCell(row, 4, context.item().getSystemQuantity(), dataStyle);
+                        setCell(row, 5, context.batch().getQuantity(), dataStyle);
+                    }
+                }
+                expectedSheet.createFreezePane(0, 1);
+                for (int i = 0; i < expectedHeaders.length; i++) {
+                    expectedSheet.autoSizeColumn(i);
+                }
             }
+
+            Sheet guideSheet = workbook.createSheet("Hướng dẫn");
+            Row guideHeader = guideSheet.createRow(0);
+            setCell(guideHeader, 0, "Bước", headerStyle);
+            setCell(guideHeader, 1, "Nội dung", headerStyle);
+            String[] guideLines = {
+                    "Mở sheet Scan input.",
+                    "Đặt con trỏ vào ô A2.",
+                    "Scan liên tục mã SKU BY_SERIAL hoặc mã tem lô BY_QUANTITY vào cột Mã đã quét.",
+                    "Không cần sửa các sheet Expected serials / Expected labels.",
+                    "Lưu file và import lại vào hệ thống."
+            };
+            for (int i = 0; i < guideLines.length; i++) {
+                Row row = guideSheet.createRow(i + 1);
+                setCell(row, 0, i + 1, dataStyle);
+                setCell(row, 1, guideLines[i], dataStyle);
+            }
+            guideSheet.autoSizeColumn(0);
+            guideSheet.autoSizeColumn(1);
 
             workbook.write(out);
             log.info("Exported scan template for session [{}] - {}", session.getId(), session.getName());
             return out.toByteArray();
         } catch (IOException e) {
             log.error("Failed to generate scan template", e);
-            throw new RuntimeException("Không thể tạo file Excel kiểm kê mã tem: " + e.getMessage(), e);
+            throw new RuntimeException("Không thể tạo file Excel kiểm kê mã scan: " + e.getMessage(), e);
         }
     }
 
     // ────────────────────────────────────────────────────────────────────────
-    // A7 — Import file scan mã tem BY_QUANTITY
+    // A7 — Import file scan mã kiểm kê
     // ────────────────────────────────────────────────────────────────────────
     @Override
     @Transactional
@@ -307,47 +370,85 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         AuditSession session = getSessionOrThrow(sessionId);
         assertInProgress(session);
 
+        List<SerialAuditContext> serialContexts = getSerialAuditContexts(sessionId);
         List<BatchAuditContext> contexts = getBatchAuditContexts(sessionId);
-        if (contexts.isEmpty()) {
-            throw new BadRequestException("Phiếu kiểm kê không có lô BY_QUANTITY để import mã scan.");
+        if (serialContexts.isEmpty() && contexts.isEmpty()) {
+            throw new BadRequestException("Phiếu kiểm kê không có dữ liệu để import mã scan.");
         }
 
         List<String> scannedCodes = readScannedLabelCodes(file);
         if (scannedCodes.isEmpty()) {
-            throw new BadRequestException("File import không có mã tem nào ở cột đầu tiên.");
+            throw new BadRequestException("File import không có mã scan kiểm kê nào ở cột đầu tiên.");
         }
 
         UUID scannedBy = getCurrentUserId();
         scanRepository.deleteByAuditSessionId(sessionId);
+        resetSerialScanState(serialContexts);
 
+        Map<String, SerialAuditContext> contextBySkuCode = serialContexts.stream()
+                .filter(context -> context.scanCode() != null && !context.scanCode().isBlank())
+                .collect(Collectors.toMap(
+                        context -> normalizeScanCode(context.scanCode()),
+                        context -> context,
+                        (first, ignored) -> first));
         Map<UUID, BatchAuditContext> contextByItemId = contexts.stream()
                 .collect(Collectors.toMap(context -> context.item().getId(), context -> context));
         Map<String, BatchAuditContext> contextByBatchCode = contexts.stream()
-                .collect(Collectors.toMap(context -> context.batch().getBatchCode(), context -> context));
+                .collect(Collectors.toMap(
+                        context -> normalizeScanCode(context.batch().getBatchCode()),
+                        context -> context,
+                        (first, ignored) -> first));
         List<String> batchCodesByLengthDesc = contextByBatchCode.keySet().stream()
                 .sorted(Comparator.comparingInt(String::length).reversed())
                 .toList();
 
         List<AuditSessionScan> scans = new ArrayList<>();
+        Set<String> validSkuCodes = new HashSet<>();
         Map<UUID, Set<String>> validLabelsByItem = new HashMap<>();
 
         for (String rawCode : scannedCodes) {
             ScanClassification classification = classifyScanCode(
                     sessionId,
                     rawCode,
+                    contextBySkuCode,
                     batchCodesByLengthDesc,
                     contextByBatchCode,
                     scannedBy,
+                    validSkuCodes,
                     validLabelsByItem
             );
             scans.add(classification.scan());
+        }
+
+        for (SerialAuditContext context : serialContexts) {
+            if (!context.requiredToScan()) {
+                continue;
+            }
+            String skuCode = normalizeScanCode(context.scanCode());
+            if (!validSkuCodes.contains(skuCode)) {
+                scans.add(buildScan(
+                        sessionId,
+                        context.item(),
+                        context.equipment().getId(),
+                        null,
+                        context.scanCode(),
+                        AuditScanResult.MISSING,
+                        scannedBy
+                ));
+                context.item().setIsFound(false);
+            }
+        }
+        if (!serialContexts.isEmpty()) {
+            itemRepository.saveAll(serialContexts.stream()
+                    .map(SerialAuditContext::item)
+                    .toList());
         }
 
         for (BatchAuditContext context : contexts) {
             Set<String> validLabels = validLabelsByItem.getOrDefault(context.item().getId(), Set.of());
             for (int sequence = 1; sequence <= context.batch().getQuantity(); sequence++) {
                 String expectedCode = context.labelCode(sequence);
-                if (!validLabels.contains(expectedCode)) {
+                if (!validLabels.contains(normalizeScanCode(expectedCode))) {
                     scans.add(buildScan(
                             sessionId,
                             context.item(),
@@ -366,7 +467,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         }
 
         scanRepository.saveAll(scans);
-        log.info("Imported batch label scans: sessionId={}, scannedRows={}, totalResults={}",
+        log.info("Imported audit scan codes: sessionId={}, scannedRows={}, totalResults={}",
                 sessionId, scannedCodes.size(), scans.size());
 
         return buildScanSummary(sessionId, contextByItemId, scanRepository.findByAuditSessionId(sessionId));
@@ -415,6 +516,8 @@ public class AuditSessionServiceImpl implements AuditSessionService {
 
         UUID adminId = getCurrentUserId();
         validateConfirmedMissingLabels(sessionId, request);
+        validateConfirmedMissingSkuCodes(sessionId, request);
+        Set<String> confirmedLostSkuCodes = new HashSet<>(normalizeSubmittedSkuCodes(request));
         appendCompletionNotes(session, request);
 
         // ── BY_QUANTITY ──────────────────────────────────────────────────────
@@ -424,7 +527,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         // ── BY_SERIAL ────────────────────────────────────────────────────────
         List<UUID> serialEquipmentIds = itemRepository.findDistinctEquipmentIdsBySerialInSession(sessionId);
         for (UUID equipmentId : serialEquipmentIds) {
-            handleBySerialComplete(sessionId, equipmentId, session.getName(), adminId);
+            handleBySerialComplete(sessionId, equipmentId, session.getName(), adminId, confirmedLostSkuCodes);
         }
 
         // Đóng phiếu
@@ -443,7 +546,10 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     private void validateConfirmedMissingLabels(UUID sessionId, CompleteAuditSessionRequest request) {
         List<AuditSessionScan> missingScans = scanRepository
                 .findByAuditSessionIdAndScanResult(sessionId, AuditScanResult.MISSING);
-        if (missingScans.isEmpty()) {
+        List<AuditSessionScan> missingBatchScans = missingScans.stream()
+                .filter(this::isBatchMissingScan)
+                .toList();
+        if (missingBatchScans.isEmpty()) {
             List<String> submittedLabels = normalizeSubmittedLabels(request);
             if (!submittedLabels.isEmpty()) {
                 throw new BadRequestException(
@@ -455,16 +561,16 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         List<String> submittedLabels = normalizeSubmittedLabels(request);
         if (submittedLabels.isEmpty()) {
             throw new BadRequestException(
-                    "Còn " + missingScans.size()
+                    "Còn " + missingBatchScans.size()
                             + " mã tem MISSING. Admin cần xác nhận confirmedLostLabels trước khi complete.");
         }
 
-        Map<String, AuditSessionScan> missingByCode = missingScans.stream()
+        Map<String, AuditSessionScan> missingByCode = missingBatchScans.stream()
                 .collect(Collectors.toMap(
                         scan -> scan.getLabelCode().trim(),
                         scan -> scan,
                         (first, ignored) -> first));
-        Map<String, List<AuditSessionScan>> missingByLabelNo = missingScans.stream()
+        Map<String, List<AuditSessionScan>> missingByLabelNo = missingBatchScans.stream()
                 .filter(scan -> scan.getLabelNo() != null && !scan.getLabelNo().isBlank())
                 .collect(Collectors.groupingBy(scan -> scan.getLabelNo().trim()));
 
@@ -511,6 +617,64 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         }
     }
 
+    private void validateConfirmedMissingSkuCodes(UUID sessionId, CompleteAuditSessionRequest request) {
+        List<AuditSessionScan> missingScans = scanRepository
+                .findByAuditSessionIdAndScanResult(sessionId, AuditScanResult.MISSING);
+        List<AuditSessionScan> missingSerialScans = missingScans.stream()
+                .filter(this::isSerialMissingScan)
+                .toList();
+        List<String> submittedSkuCodes = normalizeSubmittedSkuCodes(request);
+
+        if (missingSerialScans.isEmpty()) {
+            if (!submittedSkuCodes.isEmpty()) {
+                throw new BadRequestException(
+                        "Phiếu kiểm kê không có SKU MISSING, không cần gửi confirmedLostSkuCodes.");
+            }
+            return;
+        }
+
+        if (submittedSkuCodes.isEmpty()) {
+            throw new BadRequestException(
+                    "Còn " + missingSerialScans.size()
+                            + " SKU MISSING. Admin cần xác nhận confirmedLostSkuCodes trước khi complete.");
+        }
+
+        Map<String, AuditSessionScan> missingBySkuCode = missingSerialScans.stream()
+                .collect(Collectors.toMap(
+                        scan -> normalizeScanCode(scan.getLabelCode()),
+                        scan -> scan,
+                        (first, ignored) -> first));
+
+        List<String> invalidSkuCodes = submittedSkuCodes.stream()
+                .filter(skuCode -> !missingBySkuCode.containsKey(skuCode))
+                .toList();
+        if (!invalidSkuCodes.isEmpty()) {
+            throw new BadRequestException(
+                    "confirmedLostSkuCodes có mã không thuộc danh sách SKU MISSING: "
+                            + previewLabels(invalidSkuCodes));
+        }
+
+        List<String> unconfirmed = missingBySkuCode.keySet().stream()
+                .filter(skuCode -> !submittedSkuCodes.contains(skuCode))
+                .sorted()
+                .toList();
+        if (!unconfirmed.isEmpty()) {
+            throw new BadRequestException(
+                    "Vẫn còn " + unconfirmed.size()
+                            + " SKU MISSING chưa được xác nhận: " + previewLabels(unconfirmed));
+        }
+    }
+
+    private boolean isBatchMissingScan(AuditSessionScan scan) {
+        return scan.getAuditSessionItem() != null
+                && scan.getAuditSessionItem().getBatchId() != null;
+    }
+
+    private boolean isSerialMissingScan(AuditSessionScan scan) {
+        return scan.getAuditSessionItem() != null
+                && scan.getAuditSessionItem().getSkuId() != null;
+    }
+
     private List<String> normalizeSubmittedLabels(CompleteAuditSessionRequest request) {
         if (request == null || request.getConfirmedLostLabels() == null) {
             return List.of();
@@ -519,6 +683,18 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 .filter(Objects::nonNull)
                 .map(String::trim)
                 .filter(label -> !label.isBlank())
+                .distinct()
+                .toList();
+    }
+
+    private List<String> normalizeSubmittedSkuCodes(CompleteAuditSessionRequest request) {
+        if (request == null || request.getConfirmedLostSkuCodes() == null) {
+            return List.of();
+        }
+        return request.getConfirmedLostSkuCodes().stream()
+                .filter(Objects::nonNull)
+                .map(this::normalizeScanCode)
+                .filter(code -> !code.isBlank())
                 .distinct()
                 .toList();
     }
@@ -576,6 +752,32 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         return contexts;
     }
 
+    private List<SerialAuditContext> getSerialAuditContexts(UUID sessionId) {
+        List<AuditSessionItem> items = itemRepository.findAllBySessionId(sessionId).stream()
+                .filter(item -> item.getSkuId() != null)
+                .toList();
+        if (items.isEmpty()) {
+            return List.of();
+        }
+
+        Set<UUID> equipmentIds = items.stream()
+                .map(AuditSessionItem::getEquipmentId)
+                .collect(Collectors.toSet());
+        Map<UUID, Equipment> equipmentMap = equipmentRepository.findAllById(equipmentIds).stream()
+                .collect(Collectors.toMap(Equipment::getId, equipment -> equipment));
+
+        List<SerialAuditContext> contexts = new ArrayList<>();
+        for (AuditSessionItem item : items) {
+            Equipment equipment = equipmentMap.get(item.getEquipmentId());
+            if (equipment == null) {
+                throw new ResourceNotFoundException(
+                        "Không thể resolve thiết bị cho SKU kiểm kê: " + item.getId());
+            }
+            contexts.add(new SerialAuditContext(item, equipment));
+        }
+        return contexts;
+    }
+
     private List<String> readScannedLabelCodes(MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new BadRequestException("File import scan không được để trống.");
@@ -610,23 +812,76 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 || normalized.equals("ma da quet")
                 || normalized.equals("mã tem")
                 || normalized.equals("ma tem")
+                || normalized.equals("mã scan")
+                || normalized.equals("ma scan")
+                || normalized.equals("mã sku")
+                || normalized.equals("ma sku")
+                || normalized.equals("sku code")
+                || normalized.equals("sku_code")
+                || normalized.equals("scan code")
+                || normalized.equals("scan_code")
                 || normalized.equals("label code")
                 || normalized.equals("label_code")
                 || normalized.equals("scanned label code");
     }
 
+    private void resetSerialScanState(List<SerialAuditContext> serialContexts) {
+        if (serialContexts.isEmpty()) {
+            return;
+        }
+        for (SerialAuditContext context : serialContexts) {
+            if (context.requiredToScan()) {
+                context.item().setIsFound(null);
+            }
+        }
+        itemRepository.saveAll(serialContexts.stream()
+                .map(SerialAuditContext::item)
+                .toList());
+    }
+
+    private String normalizeScanCode(String value) {
+        return value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
+    }
+
     private ScanClassification classifyScanCode(
             UUID sessionId,
             String rawCode,
+            Map<String, SerialAuditContext> contextBySkuCode,
             List<String> batchCodesByLengthDesc,
             Map<String, BatchAuditContext> contextByBatchCode,
             UUID scannedBy,
+            Set<String> validSkuCodes,
             Map<UUID, Set<String>> validLabelsByItem
     ) {
-        String labelCode = rawCode == null ? "" : rawCode.trim();
+        String labelCode = normalizeScanCode(rawCode);
         if (labelCode.isBlank()) {
             return new ScanClassification(buildScan(
                     sessionId, null, null, null, "", AuditScanResult.INVALID_FORMAT, scannedBy));
+        }
+
+        SerialAuditContext serialContext = contextBySkuCode.get(labelCode);
+        if (serialContext != null) {
+            if (validSkuCodes.contains(labelCode)) {
+                return new ScanClassification(buildScan(
+                        sessionId,
+                        serialContext.item(),
+                        serialContext.equipment().getId(),
+                        null,
+                        serialContext.scanCode(),
+                        AuditScanResult.DUPLICATE,
+                        scannedBy));
+            }
+
+            validSkuCodes.add(labelCode);
+            serialContext.item().setIsFound(true);
+            return new ScanClassification(buildScan(
+                    sessionId,
+                    serialContext.item(),
+                    serialContext.equipment().getId(),
+                    null,
+                    serialContext.scanCode(),
+                    AuditScanResult.VALID,
+                    scannedBy));
         }
 
         for (String batchCode : batchCodesByLengthDesc) {
@@ -660,14 +915,15 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                         scannedBy));
             }
             String normalizedLabelNo = context.formatLabelNo(sequence);
-            String normalizedLabelCode = context.labelCode(sequence);
+            String displayLabelCode = context.labelCode(sequence);
+            String normalizedLabelCode = normalizeScanCode(displayLabelCode);
             if (sequence < 1 || sequence > context.batch().getQuantity()) {
                 return new ScanClassification(buildScan(
                         sessionId,
                         context.item(),
                         context.equipment().getId(),
                         normalizedLabelNo,
-                        normalizedLabelCode,
+                        displayLabelCode,
                         AuditScanResult.OUT_OF_RANGE,
                         scannedBy));
             }
@@ -680,7 +936,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                         context.item(),
                         context.equipment().getId(),
                         normalizedLabelNo,
-                        normalizedLabelCode,
+                        displayLabelCode,
                         AuditScanResult.DUPLICATE,
                         scannedBy));
             }
@@ -691,7 +947,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                     context.item(),
                     context.equipment().getId(),
                     normalizedLabelNo,
-                    normalizedLabelCode,
+                    displayLabelCode,
                     AuditScanResult.VALID,
                     scannedBy));
         }
@@ -870,6 +1126,19 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         cell.setCellStyle(style);
     }
 
+    private record SerialAuditContext(
+            AuditSessionItem item,
+            Equipment equipment
+    ) {
+        String scanCode() {
+            return item.getSkuCode();
+        }
+
+        boolean requiredToScan() {
+            return !item.isAutoConfirmed();
+        }
+    }
+
     private record BatchAuditContext(
             AuditSessionItem item,
             ImportBatch batch,
@@ -991,23 +1260,21 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         }
     }
 
-    /**
-     * Xử lý hoàn thành kiểm kê BY_SERIAL cho 1 thiết bị.
-     * Khác với kiểm kê đột xuất: cho phép mark LOST cả SKU ở MAINTENANCE/DAMAGED
-     * (không chỉ AVAILABLE) vì audit session pre-populate tất cả status != LOST.
-     */
     private void handleBySerialComplete(UUID sessionId, UUID equipmentId,
-                                        String sessionName, UUID adminId) {
+                                        String sessionName, UUID adminId,
+                                        Set<String> confirmedLostSkuCodes) {
+        if (confirmedLostSkuCodes == null || confirmedLostSkuCodes.isEmpty()) {
+            return;
+        }
+
         List<AuditSessionItem> allSerialItems = itemRepository
                 .findBySerialItemsBySessionAndEquipment(sessionId, equipmentId);
 
-        // F8: is_found IS NULL cũng coi như mất — chưa quét = không tìm thấy
-        List<AuditSessionItem> lostItems = allSerialItems.stream()
-                .filter(i -> !i.isAutoConfirmed())
-                .filter(i -> i.getIsFound() == null || !i.getIsFound())
+        List<AuditSessionItem> confirmedLostItems = allSerialItems.stream()
+                .filter(item -> confirmedLostSkuCodes.contains(normalizeScanCode(item.getSkuCode())))
                 .toList();
 
-        if (lostItems.isEmpty()) return; // tất cả SKU đều tìm thấy
+        if (confirmedLostItems.isEmpty()) return;
 
         Equipment equipment = equipmentRepository.findByIdWithLock(equipmentId)
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -1015,19 +1282,23 @@ public class AuditSessionServiceImpl implements AuditSessionService {
 
         int previousQty = equipment.getTotalQuantity();
         int availableDelta = 0;
-        // Fix 3: đếm số SKU đã xử lý thực tế, thiếu
-        // lỗi nếu dùng lostItems.size() vì vòng lặp có thể skip 1 số item (sku null / đã LOST)
         int actualLostCount = 0;
+        int skippedStatusChangedCount = 0;
 
-        for (AuditSessionItem lostItem : lostItems) {
+        for (AuditSessionItem lostItem : confirmedLostItems) {
             EquipmentSku sku = skuRepository.findByIdWithActiveEquipment(lostItem.getSkuId())
                     .orElse(null);
             if (sku == null || sku.getStatus() == SkuStatus.LOST) continue;
 
-            actualLostCount++; // chỉ đếm SKU thực sự bị xử lý
             SkuStatus fromStatus = sku.getStatus();
+            if (fromStatus == SkuStatus.BORROWED || fromStatus == SkuStatus.RESERVED) {
+                skippedStatusChangedCount++;
+                log.warn("Skip marking SKU {} as LOST because current status is {} (audit session {})",
+                        sku.getSkuCode(), fromStatus, sessionId);
+                continue;
+            }
 
-            // Chỉ AVAILABLE → LOST mới giảm available_quantity
+            actualLostCount++;
             if (fromStatus == SkuStatus.AVAILABLE) {
                 availableDelta--;
             }
@@ -1041,35 +1312,39 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                     SkuStatus.LOST,
                     adminId,
                     SkuLogSource.AUDIT_LOST,
-                    "Kiểm kê định kỳ — phiếu: " + sessionName
+                    "Kiểm kê định kỳ — Admin xác nhận mất trong phiếu: " + sessionName
             );
 
             log.info("SKU {} {} → LOST (audit session)", sku.getSkuCode(), fromStatus);
         }
 
-        if (actualLostCount == 0) return; // tất cả đã là LOST từ trước, không cần tạo audit record
+        if (actualLostCount == 0) {
+            if (skippedStatusChangedCount > 0) {
+                log.warn("BY_SERIAL audit complete skipped {} confirmed SKU(s) due to current BORROWED/RESERVED status: equipmentId={}",
+                        skippedStatusChangedCount, equipmentId);
+            }
+            return;
+        }
 
-        // Dùng actualLostCount (số SKU thực sự xử lý), không phải lostItems.size()
         int newTotalQty = previousQty - actualLostCount;
         int newAvailableQty = Math.max(0, equipment.getAvailableQuantity() + availableDelta);
         equipment.setTotalQuantity(newTotalQty);
         equipment.setAvailableQuantity(newAvailableQty);
         equipmentRepository.save(equipment);
 
-        // Tạo audit record với sessionId
         EquipmentAudit audit = EquipmentAudit.builder()
                 .equipment(equipment)
                 .previousQty(previousQty)
                 .newQty(newTotalQty)
-                .reason("Kiểm kê định kỳ — phiếu: " + sessionName
-                        + " (" + actualLostCount + " SKU không tìm thấy)")
+                .reason("Kiểm kê định kỳ — Admin xác nhận mất trong phiếu: " + sessionName
+                        + " (" + actualLostCount + " SKU)")
                 .createdBy(adminId)
                 .sessionId(sessionId)
                 .build();
         auditRepository.save(audit);
 
-        log.info("BY_SERIAL audit: equipmentId={}, actualLostCount={}, newQty={}",
-                equipmentId, actualLostCount, newTotalQty);
+        log.info("BY_SERIAL audit: equipmentId={}, actualLostCount={}, skippedStatusChanged={}, newQty={}",
+                equipmentId, actualLostCount, skippedStatusChangedCount, newTotalQty);
     }
 
     /**

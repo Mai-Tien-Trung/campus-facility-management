@@ -109,7 +109,7 @@ public class AuditSessionController {
             @RequestParam("file") MultipartFile file) {
         return ResponseEntity.ok(
                 ApiResponse.ok(auditSessionService.importBatchLabelScans(id, file),
-                        "Import kết quả scan mã tem thành công."));
+                        "Import kết quả scan kiểm kê thành công."));
     }
 
     // ── A7.1: GET /api/v1/audit-sessions/{id}/scan-summary ──────────────────
@@ -119,7 +119,7 @@ public class AuditSessionController {
             @PathVariable UUID id) {
         return ResponseEntity.ok(
                 ApiResponse.ok(auditSessionService.getScanSummary(id),
-                        "Tổng hợp kết quả scan mã tem."));
+                        "Tổng hợp kết quả scan kiểm kê."));
     }
 
     // ── A7.2: GET /api/v1/audit-sessions/{id}/scan-results ──────────────────

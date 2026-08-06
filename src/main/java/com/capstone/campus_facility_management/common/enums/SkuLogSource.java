@@ -28,5 +28,8 @@ public enum SkuLogSource {
     BORROW_DAMAGED,
 
     /** Đơn bị hủy hoặc từ chối — RESERVED → AVAILABLE */
-    BORROW_CANCEL
+    BORROW_CANCEL,
+
+    /** Bàn giao tài sản giữa hai người mượn — BORROWED → BORROWED (re-link) */
+    ASSET_HANDOVER
 }

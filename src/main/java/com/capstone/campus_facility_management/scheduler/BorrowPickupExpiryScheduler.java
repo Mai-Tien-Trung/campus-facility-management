@@ -17,8 +17,8 @@ public class BorrowPickupExpiryScheduler {
 
     private final BorrowAdminService borrowAdminService;
 
-    /** Poll interval from {@code app.borrow.pickup.expiry-poll-interval-ms} (default 10s). */
-    @Scheduled(fixedRateString = "${app.borrow.pickup.expiry-poll-interval-ms:10000}")
+    /** Poll interval from {@code app.borrow.pickup.expiry-poll-interval} (default 10s). */
+    @Scheduled(fixedRateString = "#{@borrowTimingProperties.pickup.expiryPollInterval.toMillis()}")
     public void expireUncollectedApprovedRequests() {
         try {
             int updated = borrowAdminService.expireApprovedNotCollected();

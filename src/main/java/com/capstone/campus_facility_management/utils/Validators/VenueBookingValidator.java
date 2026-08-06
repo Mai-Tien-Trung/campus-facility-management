@@ -148,12 +148,15 @@ public final class VenueBookingValidator {
         LocalDateTime startLocal = LocalDateTime.ofInstant(startTime, DEFAULT_ZONE);
         LocalDateTime endLocal = LocalDateTime.ofInstant(endTime, DEFAULT_ZONE);
 
-        if (startLocal.getHour() < startHour) {
-            throw new BadRequestException("Booking must start at or after " + startHour + ":00 AM");
+        if (startLocal.getHour() < startHour || startLocal.getHour() >= endHour) {
+            throw new BadRequestException(
+                    "Booking must start between " + startHour + ":00 AM and before " + endHour + ":00 PM"
+            );
         }
 
         if (endLocal.getHour() > endHour ||
-                (endLocal.getHour() == endHour && (endLocal.getMinute() > 0 || endLocal.getSecond() > 0))) {
+                (endLocal.getHour() == endHour &&
+                        (endLocal.getMinute() > 0 || endLocal.getSecond() > 0 || endLocal.getNano() > 0))) {
             throw new BadRequestException("Booking must end at or before " + endHour + ":00 PM");
         }
     }

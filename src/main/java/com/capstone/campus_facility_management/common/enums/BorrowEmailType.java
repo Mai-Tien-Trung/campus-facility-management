@@ -89,6 +89,36 @@ public enum BorrowEmailType {
             "[Campus FM] Yêu cầu gia hạn mượn đã bị từ chối",
             Audience.USER),
 
+    /** U10 — Nhắc user trước hạn trả thiết bị (approaching deadline reminder) */
+    USER_RETURN_REMINDER(
+            "borrow-user-return-reminder",
+            "[Campus FM] Nhắc nhở: Sắp đến hạn trả thiết bị",
+            Audience.USER),
+
+    /** A5 — Đơn mượn quá hạn trả — admin cần xử lý */
+    ADMIN_BORROW_OVERDUE(
+            "borrow-admin-overdue",
+            "[Campus FM] Đơn mượn quá hạn trả cần xử lý",
+            Audience.ADMIN),
+
+    /** U11 — Người mượn B nhận yêu cầu bàn giao thiết bị từ người mượn A */
+    USER_HANDOVER_REQUESTED(
+            "borrow-user-handover-requested",
+            "[Campus FM] Yêu cầu nhận bàn giao thiết bị",
+            Audience.USER),
+
+    /** U12 — Người mượn A nhận thông báo B đã chấp nhận bàn giao */
+    USER_HANDOVER_ACCEPTED(
+            "borrow-user-handover-accepted",
+            "[Campus FM] Yêu cầu bàn giao đã được chấp nhận",
+            Audience.USER),
+
+    /** U13 — Người mượn A nhận thông báo B đã từ chối bàn giao */
+    USER_HANDOVER_REJECTED(
+            "borrow-user-handover-rejected",
+            "[Campus FM] Yêu cầu bàn giao đã bị từ chối",
+            Audience.USER),
+
     /** W1 — Admin gửi cảnh báo tới user đang bị blacklist (auto do credits < 50) */
     BLACKLIST_WARNING(
             "blacklist-warning",
