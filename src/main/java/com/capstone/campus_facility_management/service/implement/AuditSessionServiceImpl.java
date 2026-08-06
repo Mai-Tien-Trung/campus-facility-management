@@ -62,6 +62,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     public AuditSessionResponse createSession(CreateAuditSessionRequest request) {
         List<UUID> requestedEquipmentIds = normalizeRequestedEquipmentIds(request);
         validateCreateFilters(request);
+        assertNoOpenSession();
 
         UUID createdBy = getCurrentUserId();
 
@@ -531,6 +532,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         assertInProgress(session);
 
         UUID adminId = getCurrentUserId();
+        validateInventorySnapshotStillCurrent(sessionId);
         validateNoCriticalScanIssues(sessionId);
         validateConfirmedQuantityLosses(sessionId, request);
         validateConfirmedMissingLabels(sessionId, request);
@@ -560,6 +562,139 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     // ────────────────────────────────────────────────────────────────────────
     // Private helpers
     // ────────────────────────────────────────────────────────────────────────
+
+    private void assertNoOpenSession() {
+        if (sessionRepository.existsByStatus(AuditSessionStatus.IN_PROGRESS)) {
+            throw new ConflictException(
+                    "Đang có phiếu kiểm kê IN_PROGRESS. Vui lòng hoàn tất phiếu hiện tại trước khi tạo phiếu mới.");
+        }
+    }
+
+    private void validateInventorySnapshotStillCurrent(UUID sessionId) {
+        List<AuditSessionItem> items = itemRepository.findAllBySessionId(sessionId);
+        if (items.isEmpty()) {
+            return;
+        }
+
+        List<String> conflicts = new ArrayList<>();
+        validateQuantitySnapshotStillCurrent(items, conflicts);
+        validateSerialSnapshotStillCurrent(items, conflicts);
+
+        if (!conflicts.isEmpty()) {
+            throw new ConflictException(
+                    "Dữ liệu kho đã thay đổi sau khi tạo phiếu kiểm kê: "
+                            + previewLabels(conflicts)
+                            + ". Vui lòng tạo phiếu kiểm kê mới để lấy snapshot hiện tại.");
+        }
+    }
+
+    private void validateQuantitySnapshotStillCurrent(
+            List<AuditSessionItem> items,
+            List<String> conflicts
+    ) {
+        List<AuditSessionItem> quantityItems = items.stream()
+                .filter(item -> item.getSkuId() == null)
+                .toList();
+        if (quantityItems.isEmpty()) {
+            return;
+        }
+
+        Set<UUID> equipmentIds = quantityItems.stream()
+                .map(AuditSessionItem::getEquipmentId)
+                .collect(Collectors.toSet());
+        Map<UUID, Equipment> equipmentMap = equipmentRepository.findAllById(equipmentIds).stream()
+                .collect(Collectors.toMap(Equipment::getId, equipment -> equipment));
+        Map<UUID, String> equipmentNames = equipmentMap.values().stream()
+                .collect(Collectors.toMap(Equipment::getId, Equipment::getName));
+
+        Set<UUID> batchIds = quantityItems.stream()
+                .map(AuditSessionItem::getBatchId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<UUID, ImportBatch> batchMap = importBatchRepository.findAllById(batchIds).stream()
+                .collect(Collectors.toMap(ImportBatch::getId, batch -> batch));
+
+        for (AuditSessionItem item : quantityItems) {
+            String equipmentLabel = formatEquipmentLabel(item.getEquipmentId(), equipmentNames);
+            if (item.getBatchId() == null) {
+                Equipment equipment = equipmentMap.get(item.getEquipmentId());
+                if (equipment == null) {
+                    conflicts.add(equipmentLabel + " không còn tồn tại hoặc đã bị xóa");
+                    continue;
+                }
+
+                int snapshotQuantity = resolveQuantityItemSystemQuantity(item);
+                int currentExpectedQuantity = resolveExpectedWarehouseQuantity(equipment);
+                if (snapshotQuantity != currentExpectedQuantity) {
+                    conflicts.add(equipmentLabel
+                            + " expected đổi từ " + snapshotQuantity
+                            + " sang " + currentExpectedQuantity);
+                }
+                continue;
+            }
+
+            ImportBatch batch = batchMap.get(item.getBatchId());
+            if (batch == null) {
+                conflicts.add(equipmentLabel + " có lô kiểm kê không còn tồn tại: " + item.getBatchId());
+                continue;
+            }
+            if (item.getSystemQuantity() != null
+                    && !Objects.equals(item.getSystemQuantity(), batch.getUsableQuantity())) {
+                conflicts.add(equipmentLabel
+                        + " / " + batch.getBatchCode()
+                        + " usable đổi từ " + item.getSystemQuantity()
+                        + " sang " + batch.getUsableQuantity());
+            }
+        }
+    }
+
+    private void validateSerialSnapshotStillCurrent(
+            List<AuditSessionItem> items,
+            List<String> conflicts
+    ) {
+        List<AuditSessionItem> serialItems = items.stream()
+                .filter(item -> item.getSkuId() != null)
+                .toList();
+        if (serialItems.isEmpty()) {
+            return;
+        }
+
+        Set<UUID> skuIds = serialItems.stream()
+                .map(AuditSessionItem::getSkuId)
+                .collect(Collectors.toSet());
+        Map<UUID, EquipmentSku> skuMap = skuRepository.findAllById(skuIds).stream()
+                .collect(Collectors.toMap(EquipmentSku::getId, sku -> sku));
+
+        Set<SkuStatus> expectedWarehouseStatuses = EnumSet.of(
+                SkuStatus.AVAILABLE,
+                SkuStatus.MAINTENANCE,
+                SkuStatus.DAMAGED
+        );
+        Set<SkuStatus> expectedOutsideStatuses = EnumSet.of(
+                SkuStatus.BORROWED,
+                SkuStatus.RESERVED
+        );
+
+        for (AuditSessionItem item : serialItems) {
+            EquipmentSku sku = skuMap.get(item.getSkuId());
+            String skuLabel = item.getSkuCode() == null ? String.valueOf(item.getSkuId()) : item.getSkuCode();
+            if (sku == null) {
+                conflicts.add("SKU " + skuLabel + " không còn tồn tại");
+                continue;
+            }
+
+            SkuStatus currentStatus = sku.getStatus();
+            if (item.isAutoConfirmed()) {
+                if (!expectedOutsideStatuses.contains(currentStatus)) {
+                    conflicts.add("SKU " + skuLabel
+                            + " đã đổi trạng thái từ ngoài kho sang " + currentStatus);
+                }
+            } else if (!expectedWarehouseStatuses.contains(currentStatus)) {
+                conflicts.add("SKU " + skuLabel
+                        + " đã đổi trạng thái trong khi kiểm kê: " + currentStatus);
+            }
+        }
+    }
 
     private void validateNoCriticalScanIssues(UUID sessionId) {
         Set<AuditScanResult> criticalResults = EnumSet.of(
