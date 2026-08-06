@@ -61,9 +61,8 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     @Override
     @Transactional
     public AuditSessionResponse createSession(CreateAuditSessionRequest request) {
-        if (request.getBatchId() != null && request.getScope() == AuditScope.BY_SERIAL) {
-            throw new BadRequestException("batchId chỉ áp dụng cho phiếu kiểm kê BY_QUANTITY.");
-        }
+        List<UUID> requestedEquipmentIds = normalizeRequestedEquipmentIds(request);
+        validateBatchScope(request, requestedEquipmentIds);
 
         UUID createdBy = getCurrentUserId();
 
@@ -77,7 +76,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         session = sessionRepository.save(session);
 
         // 2. Query equipment theo scope
-        List<Equipment> equipments = queryEquipmentByScope(request);
+        List<Equipment> equipments = queryEquipmentByScope(request, requestedEquipmentIds);
 
         // Guard: không có thiết bị nào phù hợp scope
         if (equipments.isEmpty()) {
@@ -1348,19 +1347,89 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     }
 
     /**
-     * Query equipment theo AuditScope — Fix 1: dùng query thẳng trong repository,
+     * Guard các filter chưa hỗ trợ khi tạo phiếu.
+     */
+    private void validateBatchScope(CreateAuditSessionRequest request, List<UUID> requestedEquipmentIds) {
+        if (request.getBatchId() == null) {
+            return;
+        }
+        if (request.getScope() != AuditScope.BY_QUANTITY) {
+            throw new BadRequestException("batchId chỉ áp dụng cho phiếu kiểm kê BY_QUANTITY.");
+        }
+        if (requestedEquipmentIds.size() > 1) {
+            throw new BadRequestException(
+                    "batchId chỉ áp dụng khi phiếu kiểm kê giới hạn một thiết bị BY_QUANTITY.");
+        }
+    }
+
+    private List<UUID> normalizeRequestedEquipmentIds(CreateAuditSessionRequest request) {
+        List<UUID> equipmentIds = request.getEquipmentIds() == null
+                ? List.of()
+                : request.getEquipmentIds().stream()
+                        .filter(Objects::nonNull)
+                        .distinct()
+                        .toList();
+
+        if (request.getEquipmentId() != null && !equipmentIds.isEmpty()) {
+            throw new BadRequestException("Chỉ gửi equipmentId hoặc equipmentIds, không gửi đồng thời.");
+        }
+
+        if (request.getEquipmentId() != null) {
+            return List.of(request.getEquipmentId());
+        }
+        return equipmentIds;
+    }
+
+    /**
+     * Query equipment theo AuditScope — dùng query thẳng trong repository,
      * không load toàn bộ rồi filter trong Java.
      */
-    private List<Equipment> queryEquipmentByScope(CreateAuditSessionRequest request) {
+    private List<Equipment> queryEquipmentByScope(
+            CreateAuditSessionRequest request,
+            List<UUID> requestedEquipmentIds) {
         ManagementType managementType = switch (request.getScope()) {
             case ALL -> null;
             case BY_SERIAL -> ManagementType.BY_SERIAL;
             case BY_QUANTITY -> ManagementType.BY_QUANTITY;
         };
+        if (!requestedEquipmentIds.isEmpty()) {
+            List<Equipment> equipments = equipmentRepository.findAuditCandidatesByIds(
+                    managementType,
+                    request.getCategoryId(),
+                    requestedEquipmentIds);
+            validateAllRequestedEquipmentsMatched(requestedEquipmentIds, equipments);
+            return equipments;
+        }
         return equipmentRepository.findAuditCandidates(
                 managementType,
                 request.getCategoryId(),
-                request.getEquipmentId());
+                null);
+    }
+
+    private void validateAllRequestedEquipmentsMatched(List<UUID> requestedEquipmentIds, List<Equipment> equipments) {
+        Set<UUID> foundIds = equipments.stream()
+                .map(Equipment::getId)
+                .collect(Collectors.toSet());
+
+        List<UUID> invalidIds = requestedEquipmentIds.stream()
+                .filter(id -> !foundIds.contains(id))
+                .toList();
+        if (!invalidIds.isEmpty()) {
+            throw new BadRequestException(
+                    "Một số thiết bị không tồn tại, đã bị xóa hoặc không phù hợp scope/danh mục: "
+                            + previewIds(invalidIds));
+        }
+    }
+
+    private String previewIds(List<UUID> ids) {
+        int previewSize = Math.min(ids.size(), 10);
+        String preview = ids.subList(0, previewSize).stream()
+                .map(UUID::toString)
+                .collect(Collectors.joining(", "));
+        if (ids.size() > previewSize) {
+            return preview + ", ...";
+        }
+        return preview;
     }
 
     /**
