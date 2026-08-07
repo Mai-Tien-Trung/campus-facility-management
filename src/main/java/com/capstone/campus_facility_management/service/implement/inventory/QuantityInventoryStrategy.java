@@ -22,14 +22,14 @@ public class QuantityInventoryStrategy implements InventoryReservationStrategy {
     @Override
     public void reserveOnConfirm(BorrowRequestDetail detail, Equipment equipment,
                                  OffsetDateTime borrowDate, OffsetDateTime returnDate, int qty) {
-        // BY_QUANTITY uses time-slot validation only; no physical availableQuantity mutation.
+        // Time-slot reservation only; availableQuantity drops when status becomes BORROWED (handover).
         log.info("BY_QUANTITY confirmed (time-slot): equipment={}, qty={}",
                 equipment.getId(), qty);
     }
 
     @Override
     public void releaseDetail(BorrowRequestDetail detail, Equipment equipment) {
-        // BY_QUANTITY: slot reservation only — no availableQuantity restore needed.
+        // BY_QUANTITY: slot reservation only — approve did not reduce availableQuantity.
     }
 
     @Override
@@ -46,7 +46,6 @@ public class QuantityInventoryStrategy implements InventoryReservationStrategy {
                 .filter(b -> b.isPending() && b.getCondition() == ItemCondition.LOST)
                 .mapToInt(BorrowReturnQuantityBreakdown::getQuantity)
                 .sum();
-        // Fallback: if no pending rows (legacy full return), count all
         if (goodQty + damagedQty + lostQty == 0) {
             goodQty = detail.getQuantityBreakdown().stream()
                     .filter(b -> b.getCondition() == ItemCondition.GOOD)
@@ -64,24 +63,27 @@ public class QuantityInventoryStrategy implements InventoryReservationStrategy {
         log.info("BY_QUANTITY confirm-return: equipment={}, good={}, damaged={}, lost={}",
                 equipment.getId(), goodQty, damagedQty, lostQty);
 
-        // DAMAGED and LOST units leave the usable pool permanently.
-        // totalQuantity is fixed (admin-set) and never auto-changed by code.
-        // Only availableQuantity decreases, so future booking-slot calculations
-        // (remaining = availableQuantity − overlappingDemand) correctly reflect capacity.
-        int unserviceable = damagedQty + lostQty;
-        if (unserviceable > 0) {
-            int prevAvailable = equipment.getAvailableQuantity();
-            equipment.setAvailableQuantity(Math.max(0, prevAvailable - unserviceable));
-            log.warn("BY_QUANTITY confirm-return: equipment={}, damaged={}, lost={} — "
-                    + "availableQty {} → {} (totalQty={} unchanged)",
-                    equipment.getId(), damagedQty, lostQty,
-                    prevAvailable, equipment.getAvailableQuantity(),
-                    equipment.getTotalQuantity());
+        if (goodQty > 0) {
+            int prev = equipment.getAvailableQuantity();
+            equipment.setAvailableQuantity(
+                    Math.min(equipment.getTotalQuantity(), prev + goodQty));
+            log.info("BY_QUANTITY confirm-return: equipment={}, good={} — availableQty {} → {}",
+                    equipment.getId(), goodQty, prev, equipment.getAvailableQuantity());
         }
     }
 
     @Override
     public void markBorrowed(BorrowRequestDetail detail, Equipment equipment) {
-        // BY_QUANTITY: no SKU status changes needed.
+        int qty = detail.getOutstandingQuantity();
+        if (qty <= 0) {
+            qty = detail.getRequestedQuantity();
+        }
+        if (qty <= 0) {
+            return;
+        }
+        int prev = equipment.getAvailableQuantity();
+        equipment.setAvailableQuantity(Math.max(0, prev - qty));
+        log.info("BY_QUANTITY markBorrowed: equipment={}, qty={}, availableQty {} → {}",
+                equipment.getId(), qty, prev, equipment.getAvailableQuantity());
     }
 }

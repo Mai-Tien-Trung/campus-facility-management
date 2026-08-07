@@ -364,6 +364,16 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
         }
         log.info("[HANDOVER-PHASE2] END: replaced={}/{}", replaced, transferResult.shortage());
 
+        if (handover.getManagementType() == ManagementType.BY_QUANTITY && replaced > 0) {
+            Equipment lockedEq = equipmentRepository.findByIdWithLock(equipment.getId())
+                    .orElse(equipment);
+            int prevAvail = lockedEq.getAvailableQuantity();
+            lockedEq.setAvailableQuantity(Math.max(0, prevAvail - replaced));
+            equipmentRepository.save(lockedEq);
+            log.info("[HANDOVER-PHASE2] BY_QUANTITY availableQty {} → {} (warehouse replaced={})",
+                    prevAvail, lockedEq.getAvailableQuantity(), replaced);
+        }
+
         // ── Phase 3: Auto-cut if still unmet ─────────────────────────────────
         int unmet = transferResult.shortage() - replaced;
         // BY_SERIAL: goodHeld + replaced (matches BY_QUANTITY logic exactly — avoids
@@ -598,7 +608,7 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
      *       with a {@code shortage * 2} batch so that duplicates/skips never exhaust the quota.</li>
      *   <li>Iterates candidates; stops as soon as {@code assigned == shortage}.</li>
      *   <li>Skips SKUs already in B's detail or not in AVAILABLE/RESERVED state.</li>
-     *   <li>Updates {@code equipment.availableQuantity} only for genuinely AVAILABLE→BORROWED moves.</li>
+     *   <li>Updates {@code equipment.availableQuantity} for every unit taken from warehouse (AVAILABLE or RESERVED).</li>
      * </ol>
      *
      * @return number of replacement SKUs actually assigned to B's detail.
@@ -638,7 +648,6 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
                 .map(ds -> ds.getEquipmentSku().getId())
                 .collect(Collectors.toSet());
 
-        int newlyBorrowedFromAvailable = 0;
         int assigned = 0;
 
         for (EquipmentSku sku : candidates) {
@@ -652,7 +661,6 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
             SkuStatus prevStatus = sku.getStatus();
             if (prevStatus == SkuStatus.AVAILABLE) {
                 sku.setStatus(SkuStatus.BORROWED);
-                newlyBorrowedFromAvailable++;
             } else if (prevStatus == SkuStatus.RESERVED) {
                 sku.setStatus(SkuStatus.BORROWED);
             } else {
@@ -678,17 +686,17 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
                     "Thay thế từ kho cho đơn " + toBorrow.getId() + " sau bàn giao A→B (DAMAGED/LOST)");
         }
 
-        if (newlyBorrowedFromAvailable > 0) {
+        if (assigned > 0) {
             int prevAvailable = equipment.getAvailableQuantity();
             equipment.setAvailableQuantity(
-                    Math.max(0, prevAvailable - newlyBorrowedFromAvailable));
+                    Math.max(0, prevAvailable - assigned));
             equipmentRepository.save(equipment);
-            log.info("[HANDOVER-PHASE2] availableQuantity {} → {} (took {} from AVAILABLE)",
-                    prevAvailable, equipment.getAvailableQuantity(), newlyBorrowedFromAvailable);
+            log.info("[HANDOVER-PHASE2] availableQuantity {} → {} (warehouse units={})",
+                    prevAvailable, equipment.getAvailableQuantity(), assigned);
         }
 
-        log.info("[HANDOVER-PHASE2] BY_SERIAL complete: assigned={}/{}, newlyFromAvailable={}, borrow={}",
-                assigned, shortage, newlyBorrowedFromAvailable, toBorrow.getId());
+        log.info("[HANDOVER-PHASE2] BY_SERIAL complete: assigned={}/{}, borrow={}",
+                assigned, shortage, toBorrow.getId());
         return assigned;
     }
 

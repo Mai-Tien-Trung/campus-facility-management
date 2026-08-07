@@ -728,14 +728,14 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
             }
         }
 
-        int deducted = 0;
+        int leavingWarehouse = 0;
         for (EquipmentSku sku : lockedSkus) {
             if (sku.getStatus() == SkuStatus.AVAILABLE) {
                 sku.setStatus(SkuStatus.BORROWED);
-                deducted++;
+                leavingWarehouse++;
             } else if (sku.getStatus() == SkuStatus.RESERVED) {
                 sku.setStatus(SkuStatus.BORROWED);
-                // availableQuantity already decremented when that SKU was reserved
+                leavingWarehouse++;
             }
             // already BORROWED for non-overlapping window: leave status, just link
             BorrowDetailSku detailSku = BorrowDetailSku.builder()
@@ -744,14 +744,15 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                     .build();
             detail.getAssignedSkus().add(detailSku);
         }
-        if (deducted > 0) {
-            equipment.setAvailableQuantity(equipment.getAvailableQuantity() - deducted);
+        if (leavingWarehouse > 0) {
+            equipment.setAvailableQuantity(
+                    Math.max(0, equipment.getAvailableQuantity() - leavingWarehouse));
         }
     }
 
     /**
      * Xử lý thiết bị BY_QUANTITY cho đơn mượn khẩn cấp.
-     * Validate theo time-slot; không trừ available_quantity.
+     * Validate theo time-slot; trừ {@code availableQuantity} khi đơn vào trạng thái BORROWED ngay.
      */
     private void processUrgentQuantityItem(BorrowRequestLine item,
                                            Equipment equipment,
@@ -769,6 +770,8 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                             + equipment.getName() + " khả dụng"
                             + " (cần: " + item.getQuantity() + ").");
         }
+        int prev = equipment.getAvailableQuantity();
+        equipment.setAvailableQuantity(Math.max(0, prev - item.getQuantity()));
     }
 
     /**

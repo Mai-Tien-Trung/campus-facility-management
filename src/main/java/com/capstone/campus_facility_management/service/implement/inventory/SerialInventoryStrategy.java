@@ -61,9 +61,7 @@ public class SerialInventoryStrategy implements InventoryReservationStrategy {
                             .equipmentSku(sku)
                             .build());
         }
-        if (newlyReserved > 0) {
-            equipment.setAvailableQuantity(equipment.getAvailableQuantity() - newlyReserved);
-        }
+        // availableQuantity decreases when admin hands over (markBorrowed), not on approve.
         log.info("BY_SERIAL confirmed (time-slot): equipment={}, assigned={}, newlyReserved={}",
                 equipment.getId(), candidates.size(), newlyReserved);
     }
@@ -83,9 +81,7 @@ public class SerialInventoryStrategy implements InventoryReservationStrategy {
                 released++;
             }
         }
-        if (released > 0) {
-            equipment.setAvailableQuantity(equipment.getAvailableQuantity() + released);
-        }
+        // availableQuantity restored on return (GOOD), not on disapprove — approve never reduced it.
     }
 
     @Override
@@ -103,49 +99,44 @@ public class SerialInventoryStrategy implements InventoryReservationStrategy {
             }
             ItemCondition cond = detailSku.getReturnCondition();
             if (cond == ItemCondition.DAMAGED) {
-                // SKU was RESERVED → availableQuantity already decremented at reservation time.
-                // No further availableQuantity change needed; just mark the physical unit as unusable.
                 sku.setStatus(SkuStatus.DAMAGED);
             } else if (cond == ItemCondition.LOST) {
-                // Same rationale as DAMAGED above.
                 sku.setStatus(SkuStatus.LOST);
             } else {
                 sku.setStatus(SkuStatus.AVAILABLE);
                 restored++;
             }
         }
-        // GOOD returns restore availableQuantity (each unit goes back to warehouse).
-        // totalQuantity is never auto-changed — it reflects the fixed total ever registered.
         if (restored > 0) {
-            equipment.setAvailableQuantity(equipment.getAvailableQuantity() + restored);
+            equipment.setAvailableQuantity(
+                    Math.min(equipment.getTotalQuantity(), equipment.getAvailableQuantity() + restored));
         }
     }
 
     @Override
     public void markBorrowed(BorrowRequestDetail detail, Equipment equipment) {
-        int newlyBorrowedFromAvailable = 0;
+        int leavingWarehouse = 0;
         for (BorrowDetailSku detailSku : detail.getAssignedSkus()) {
             EquipmentSku sku = detailSku.getEquipmentSku();
             if (sku == null) continue;
             if (sku.getStatus() == SkuStatus.RESERVED) {
                 sku.setStatus(SkuStatus.BORROWED);
+                leavingWarehouse++;
             } else if (sku.getStatus() == SkuStatus.AVAILABLE) {
-                // SKU is in warehouse but was not formally reserved (edge case — still safe to hand over).
                 sku.setStatus(SkuStatus.BORROWED);
-                newlyBorrowedFromAvailable++;
+                leavingWarehouse++;
             } else {
-                // Safety net: validateWarehouseHandover should have blocked this before we get here.
-                // If we still reach this point it means the SKU is BORROWED by someone else,
-                // DAMAGED, or LOST — physically not in the warehouse.
                 throw new BadRequestException(
                         "Không thể bàn giao SKU \"" + sku.getSkuCode()
                                 + "\" từ kho: thiết bị đang ở trạng thái " + sku.getStatus()
                                 + " (không có trong kho). Vui lòng kiểm tra lại.");
             }
         }
-        if (newlyBorrowedFromAvailable > 0) {
-            equipment.setAvailableQuantity(
-                    equipment.getAvailableQuantity() - newlyBorrowedFromAvailable);
+        if (leavingWarehouse > 0) {
+            int prev = equipment.getAvailableQuantity();
+            equipment.setAvailableQuantity(Math.max(0, prev - leavingWarehouse));
+            log.info("BY_SERIAL markBorrowed: equipment={}, units={}, availableQty {} → {}",
+                    equipment.getId(), leavingWarehouse, prev, equipment.getAvailableQuantity());
         }
     }
 

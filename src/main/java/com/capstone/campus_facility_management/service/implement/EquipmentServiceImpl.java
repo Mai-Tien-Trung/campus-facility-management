@@ -165,14 +165,11 @@ public class EquipmentServiceImpl implements EquipmentService {
                     equipment.getId(), borrowMinute, returnMinute, null);
 
             // BY_SERIAL:  capacity = live count of usable SKUs (AVAILABLE + RESERVED + BORROWED).
-            //             totalQuantity is a fixed historical total and may include DAMAGED/LOST/
-            //             MAINTENANCE units, so we query the actual SKU statuses instead.
-            // BY_QUANTITY: capacity = availableQuantity, which starts equal to totalQuantity and
-            //             permanently decreases each time DAMAGED/LOST units are confirmed.
-            //             totalQuantity itself is never auto-changed — it is admin-controlled.
+            // BY_QUANTITY: capacity = totalQuantity for time-slot math; availableQuantity on the
+            //             entity reflects warehouse stock (decrements on admin confirm like serial).
             int capacity = (equipment.getManagementType() == ManagementType.BY_SERIAL)
                     ? (int) skuRepository.countUsableSkusByEquipmentId(equipment.getId())
-                    : equipment.getAvailableQuantity();
+                    : equipment.getTotalQuantity();
 
             int remaining = Math.max(0, capacity - overlapping);
             return toResponseWithAvailability(equipment, remaining);

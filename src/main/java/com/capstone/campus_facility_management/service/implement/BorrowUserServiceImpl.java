@@ -426,12 +426,4 @@ public class BorrowUserServiceImpl implements BorrowUserService {
         return request;
     }
 
-    /**
-     * Ghi đè toàn bộ quantityBreakdown của một dòng BY_QUANTITY.
-     * Xoá rows cũ (orphanRemoval), thêm rows mới từ request.
-     */
-    private void applyQuantityBreakdown(BorrowRequestDetail detail,
-                                        List<QuantityBreakdownRequest> breakdown) {
-        inventoryHelper.replacePendingQuantityBreakdown(detail, breakdown);
-    }
 }

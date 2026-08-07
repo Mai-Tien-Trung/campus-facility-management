@@ -106,12 +106,10 @@ public class BorrowInventoryHelper {
         Equipment eq = equipmentRepository.findById(equipmentId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Equipment not found: " + equipmentId));
-        // BY_QUANTITY: capacity = availableQuantity (permanently reduced for DAMAGED/LOST units).
-        // BY_SERIAL:   capacity = totalQuantity (manageable via SKU statuses; overlapping demand
-        //              already excludes DAMAGED/LOST serials through the SKU-status filter).
-        int capacity = (eq.getManagementType() == ManagementType.BY_SERIAL)
-                ? eq.getTotalQuantity()
-                : eq.getAvailableQuantity();
+        // BY_QUANTITY: time-slot capacity = totalQuantity − overlapping.
+        // availableQuantity tracks physical warehouse stock (decrements on BORROWED / handover, not on approve).
+        // BY_SERIAL: capacity = totalQuantity for window math; SKU statuses track physical units.
+        int capacity = eq.getTotalQuantity();
         return Math.max(0, capacity - overlapping);
     }
 
@@ -196,23 +194,6 @@ public class BorrowInventoryHelper {
     // ─────────────────────────────────────────────────────────────────────────
 
     /**
-     * Đồng bộ {@code availableQuantity} với tổng dòng đã confirm còn hiệu lực.
-     */
-    public void reconcileAvailableQuantity(Equipment equipment) {
-        if (equipment.getManagementType() != ManagementType.BY_QUANTITY) {
-            return;
-        }
-        int activeLocked = borrowRequestDetailRepository.sumActiveConfirmedQuantity(equipment.getId());
-        int expectedAvailable = Math.max(0, equipment.getTotalQuantity() - activeLocked);
-        if (equipment.getAvailableQuantity() != expectedAvailable) {
-            log.warn("Reconciling BY_QUANTITY available: equipment={}, {} -> {} (activeLocked={})",
-                    equipment.getId(), equipment.getAvailableQuantity(), expectedAvailable, activeLocked);
-            equipment.setAvailableQuantity(expectedAvailable);
-            equipmentRepository.save(equipment);
-        }
-    }
-
-    /**
      * Gán reservation theo time-slot khi admin xác nhận một dòng thiết bị PENDING.
      * Delegates type-specific logic to the appropriate {@link InventoryReservationStrategy}.
      *
@@ -237,6 +218,7 @@ public class BorrowInventoryHelper {
         }
 
         strategyFor(locked).reserveOnConfirm(detail, locked, borrowDate, returnDate, qty);
+        equipmentRepository.save(locked);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -256,7 +238,9 @@ public class BorrowInventoryHelper {
     }
 
     public void releaseDetailInventory(BorrowRequestDetail detail) {
-        strategyFor(detail.getEquipment()).releaseDetail(detail, detail.getEquipment());
+        Equipment equipment = detail.getEquipment();
+        strategyFor(equipment).releaseDetail(detail, equipment);
+        equipmentRepository.save(equipment);
     }
 
     public void releaseReturnedDetailInventory(BorrowRequestDetail detail) {
@@ -289,6 +273,7 @@ public class BorrowInventoryHelper {
         }
         Equipment equipment = detail.getEquipment();
         strategyFor(equipment).markBorrowed(detail, equipment);
+        equipmentRepository.save(equipment);
         detail.setHandoverConfirmedByAdmin(true);
     }
 
@@ -399,25 +384,6 @@ public class BorrowInventoryHelper {
     public void replacePendingQuantityBreakdown(BorrowRequestDetail detail,
                                                 List<QuantityBreakdownRequest> breakdown) {
         detail.getQuantityBreakdown().removeIf(BorrowReturnQuantityBreakdown::isPending);
-        entityManager.flush();
-        for (QuantityBreakdownRequest b : breakdown) {
-            detail.getQuantityBreakdown().add(
-                    BorrowReturnQuantityBreakdown.builder()
-                            .borrowRequestDetail(detail)
-                            .condition(b.getCondition())
-                            .quantity(b.getQuantity())
-                            .pending(true)
-                            .build());
-        }
-    }
-
-    /**
-     * Ghi đè toàn bộ quantityBreakdown của một dòng BY_QUANTITY.
-     * @deprecated Prefer {@link #replacePendingQuantityBreakdown} for early return.
-     */
-    public void replaceQuantityBreakdown(BorrowRequestDetail detail,
-                                         List<QuantityBreakdownRequest> breakdown) {
-        detail.getQuantityBreakdown().clear();
         entityManager.flush();
         for (QuantityBreakdownRequest b : breakdown) {
             detail.getQuantityBreakdown().add(

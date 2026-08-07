@@ -30,14 +30,6 @@ public interface BorrowExtensionRepository extends JpaRepository<BorrowExtension
             """)
     List<BorrowExtensionRequest> findByBorrowRequestId(@Param("borrowRequestId") UUID borrowRequestId);
 
-    /** Tất cả yêu cầu gia hạn của một user, mới nhất trước. */
-    @Query("""
-            SELECT e FROM BorrowExtensionRequest e
-            WHERE e.userId = :userId
-            ORDER BY e.createdAt DESC
-            """)
-    List<BorrowExtensionRequest> findByUserId(@Param("userId") UUID userId);
-
     /** Các yêu cầu gia hạn theo trạng thái — dùng cho scheduler revalidate. */
     List<BorrowExtensionRequest> findByStatus(ExtensionStatus status);
 }

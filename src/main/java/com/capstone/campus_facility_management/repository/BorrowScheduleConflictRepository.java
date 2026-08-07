@@ -21,7 +21,5 @@ public interface BorrowScheduleConflictRepository extends JpaRepository<BorrowSc
             """)
     List<BorrowScheduleConflict> findByStatusOrderByOverlapStart(@Param("status") ConflictStatus status);
 
-    long countByStatus(ConflictStatus status);
-
     Optional<BorrowScheduleConflict> findByExtensionIdAndStatus(UUID extensionId, ConflictStatus status);
 }
