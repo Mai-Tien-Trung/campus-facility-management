@@ -6,6 +6,7 @@ import com.capstone.campus_facility_management.dto.request.ScanSkuRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateItemQuantityRequest;
 import com.capstone.campus_facility_management.dto.response.AuditSessionDetailResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionItemResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionReportResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionScanResultResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionScanSummaryResponse;
@@ -72,6 +73,11 @@ public interface AuditSessionService {
      * Xem chi tiết từng dòng result: VALID, DUPLICATE, MISSING, UNKNOWN...
      */
     Page<AuditSessionScanResultResponse> getScanResults(UUID sessionId, AuditScanResult status, Pageable pageable);
+
+    /**
+     * Báo cáo tổng hợp theo từng thiết bị cho FE review/in kết quả kiểm kê.
+     */
+    AuditSessionReportResponse getAuditReport(UUID sessionId);
 
     /**
      * A8 — Submit phiếu → COMPLETED, cập nhật kho cho các thiết bị có chênh lệch.

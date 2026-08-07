@@ -6,7 +6,11 @@ import com.capstone.campus_facility_management.dto.request.CreateAuditSessionReq
 import com.capstone.campus_facility_management.dto.request.ScanSkuRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateItemQuantityRequest;
 import com.capstone.campus_facility_management.dto.response.AuditSessionDetailResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionBatchBreakdownResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionBorrowExplanationResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionEquipmentReportResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionItemResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionReportResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionBatchScanSummaryResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionEquipmentScanSummaryResponse;
@@ -520,6 +524,59 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 .collect(Collectors.toMap(Equipment::getId, Equipment::getName));
 
         return page.map(scan -> toScanResultResponse(scan, equipmentNameCache));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AuditSessionReportResponse getAuditReport(UUID sessionId) {
+        AuditSession session = getSessionOrThrow(sessionId);
+        List<SerialAuditContext> serialContexts = getSerialAuditContexts(sessionId);
+        List<QuantityAuditContext> quantityContexts = getQuantityAuditContexts(sessionId);
+        List<BatchAuditContext> legacyBatchContexts = getBatchAuditContexts(sessionId);
+        List<AuditSessionScan> scans = scanRepository.findByAuditSessionId(sessionId);
+
+        AuditSessionScanSummaryResponse scanSummary = buildScanSummary(
+                sessionId,
+                serialContexts,
+                quantityContexts,
+                legacyBatchContexts,
+                scans);
+        List<AuditSessionEquipmentReportResponse> equipmentReports = buildEquipmentReports(
+                scanSummary.getEquipments(),
+                scans);
+
+        int totalExpectedQuantity = equipmentReports.stream()
+                .map(AuditSessionEquipmentReportResponse::getExpectedInWarehouse)
+                .filter(Objects::nonNull)
+                .reduce(0, Integer::sum);
+        boolean allCounted = equipmentReports.stream()
+                .allMatch(report -> report.getCountedQuantity() != null);
+        Integer totalCountedQuantity = allCounted
+                ? equipmentReports.stream()
+                        .map(AuditSessionEquipmentReportResponse::getCountedQuantity)
+                        .reduce(0, Integer::sum)
+                : null;
+        Integer totalVariance = totalCountedQuantity == null
+                ? null
+                : totalCountedQuantity - totalExpectedQuantity;
+
+        return AuditSessionReportResponse.builder()
+                .sessionId(sessionId)
+                .session(toSessionResponse(session))
+                .generatedAt(OffsetDateTime.now())
+                .totalEquipments(equipmentReports.size())
+                .matchedEquipmentCount(countEquipmentStatus(equipmentReports, "MATCHED"))
+                .shortageEquipmentCount(countEquipmentStatus(equipmentReports, "SHORTAGE"))
+                .surplusEquipmentCount(countEquipmentStatus(equipmentReports, "SURPLUS"))
+                .reviewEquipmentCount(countEquipmentStatus(equipmentReports, "NEEDS_REVIEW"))
+                .notImportedEquipmentCount(countEquipmentStatus(equipmentReports, "NOT_IMPORTED"))
+                .totalExpectedQuantity(totalExpectedQuantity)
+                .totalCountedQuantity(totalCountedQuantity)
+                .totalVariance(totalVariance)
+                .scanIssueCount(countReportScanIssues(scanSummary))
+                .scanSummary(scanSummary)
+                .equipments(equipmentReports)
+                .build();
     }
 
     // ────────────────────────────────────────────────────────────────────────
@@ -1421,6 +1478,238 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 .scanResult(result)
                 .scannedBy(scannedBy)
                 .build();
+    }
+
+    private List<AuditSessionEquipmentReportResponse> buildEquipmentReports(
+            List<AuditSessionEquipmentScanSummaryResponse> equipmentSummaries,
+            List<AuditSessionScan> scans
+    ) {
+        if (equipmentSummaries == null || equipmentSummaries.isEmpty()) {
+            return List.of();
+        }
+
+        Set<UUID> equipmentIds = equipmentSummaries.stream()
+                .map(AuditSessionEquipmentScanSummaryResponse::getEquipmentId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<UUID, List<AuditSessionScan>> scansByEquipmentId = scans.stream()
+                .filter(scan -> scan.getEquipmentId() != null)
+                .collect(Collectors.groupingBy(AuditSessionScan::getEquipmentId));
+        Map<UUID, List<AuditSessionBorrowExplanationResponse>> borrowExplanations =
+                buildBorrowExplanations(equipmentIds);
+        Map<UUID, List<AuditSessionBatchBreakdownResponse>> batchBreakdowns =
+                buildBatchBreakdowns(scans, equipmentIds);
+
+        return equipmentSummaries.stream()
+                .map(summary -> {
+                    UUID equipmentId = summary.getEquipmentId();
+                    List<AuditSessionScan> equipmentScans = scansByEquipmentId.getOrDefault(
+                            equipmentId, List.of());
+                    List<AuditSessionBorrowExplanationResponse> borrows =
+                            borrowExplanations.getOrDefault(equipmentId, List.of());
+                    int activeBorrowedQuantity = summary.getManagementType() == ManagementType.BY_QUANTITY
+                            ? borrows.stream()
+                                    .map(AuditSessionBorrowExplanationResponse::getQuantity)
+                                    .filter(Objects::nonNull)
+                                    .reduce(0, Integer::sum)
+                            : defaultInt(summary.getAutoConfirmedCount());
+                    int activeExportedQuantity = 0;
+                    int excludedFromWarehouseQuantity = activeBorrowedQuantity + activeExportedQuantity;
+                    Integer expectedInWarehouse = summary.getExpectedQuantity();
+                    boolean notImported = "NOT_IMPORTED".equals(summary.getStatus());
+                    Integer countedQuantity = notImported ? null : summary.getCountedQuantity();
+                    Integer systemTotalQuantity = expectedInWarehouse == null
+                            ? null
+                            : expectedInWarehouse + excludedFromWarehouseQuantity;
+                    Integer variance = countedQuantity == null || expectedInWarehouse == null
+                            ? null
+                            : countedQuantity - expectedInWarehouse;
+                    int scanIssueCount = defaultInt(summary.getDuplicateCount())
+                            + defaultInt(summary.getWrongBatchCount())
+                            + defaultInt(summary.getOutOfRangeCount())
+                            + defaultInt(summary.getInvalidFormatCount())
+                            + defaultInt(summary.getInvalidTypeCount());
+
+                    return AuditSessionEquipmentReportResponse.builder()
+                            .equipmentId(equipmentId)
+                            .equipmentName(summary.getEquipmentName())
+                            .managementType(summary.getManagementType())
+                            .auditSessionItemIds(summary.getAuditSessionItemIds())
+                            .systemTotalQuantity(systemTotalQuantity)
+                            .activeBorrowedQuantity(activeBorrowedQuantity)
+                            .activeExportedQuantity(activeExportedQuantity)
+                            .excludedFromWarehouseQuantity(excludedFromWarehouseQuantity)
+                            .expectedInWarehouse(expectedInWarehouse)
+                            .countedQuantity(countedQuantity)
+                            .variance(variance)
+                            .rawScanRows((int) equipmentScans.stream()
+                                    .filter(scan -> scan.getScanResult() != AuditScanResult.MISSING)
+                                    .count())
+                            .validCount(summary.getValidCount())
+                            .duplicateScanCount(summary.getDuplicateCount())
+                            .missingCount(summary.getMissingCount())
+                            .scanIssueCount(scanIssueCount)
+                            .autoConfirmedCount(summary.getAutoConfirmedCount())
+                            .status(summary.getStatus())
+                            .requiresConfirmation(!"MATCHED".equals(summary.getStatus()))
+                            .borrowExplanations(borrows)
+                            .batchBreakdown(batchBreakdowns.getOrDefault(equipmentId, List.of()))
+                            .batchConclusionMode("REFERENCE_ONLY")
+                            .build();
+                })
+                .toList();
+    }
+
+    private Map<UUID, List<AuditSessionBorrowExplanationResponse>> buildBorrowExplanations(
+            Set<UUID> equipmentIds
+    ) {
+        if (equipmentIds == null || equipmentIds.isEmpty()) {
+            return Map.of();
+        }
+
+        List<BorrowRequestDetail> details = borrowRequestDetailRepository
+                .findHandedOverOutstandingDetailsByEquipmentIds(
+                        new ArrayList<>(equipmentIds),
+                        List.of(
+                                BorrowStatus.APPROVED,
+                                BorrowStatus.BORROWED,
+                                BorrowStatus.OVERDUE,
+                                BorrowStatus.RETURNING));
+        Set<UUID> requesterIds = details.stream()
+                .map(BorrowRequestDetail::getBorrowRequest)
+                .filter(Objects::nonNull)
+                .map(BorrowRequest::getRequesterId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<UUID, User> userMap = requesterIds.isEmpty()
+                ? Map.of()
+                : userRepository.findAllById(requesterIds).stream()
+                        .collect(Collectors.toMap(User::getId, user -> user));
+
+        return details.stream()
+                .collect(Collectors.groupingBy(
+                        detail -> detail.getEquipment().getId(),
+                        LinkedHashMap::new,
+                        Collectors.mapping(
+                                detail -> toBorrowExplanation(detail, userMap),
+                                Collectors.toList())));
+    }
+
+    private AuditSessionBorrowExplanationResponse toBorrowExplanation(
+            BorrowRequestDetail detail,
+            Map<UUID, User> userMap
+    ) {
+        BorrowRequest request = detail.getBorrowRequest();
+        User requester = request == null ? null : userMap.get(request.getRequesterId());
+        return AuditSessionBorrowExplanationResponse.builder()
+                .requestId(request != null ? request.getId() : null)
+                .requestCode(request != null ? shortBorrowCode(request.getId()) : null)
+                .requesterId(request != null ? request.getRequesterId() : null)
+                .requesterName(requester != null ? requester.getFullName() : null)
+                .requesterEmail(requester != null ? requester.getEmail() : null)
+                .quantity(detail.effectiveOutstandingQuantity())
+                .status(request != null ? request.getStatus() : null)
+                .expectedBorrowDate(request != null ? request.getExpectedBorrowDate() : null)
+                .expectedReturnDate(request != null ? request.getExpectedReturnDate() : null)
+                .build();
+    }
+
+    private Map<UUID, List<AuditSessionBatchBreakdownResponse>> buildBatchBreakdowns(
+            List<AuditSessionScan> scans,
+            Set<UUID> sessionEquipmentIds
+    ) {
+        Map<UUID, Map<String, Integer>> scannedByEquipmentAndBatch = new LinkedHashMap<>();
+        for (AuditSessionScan scan : scans) {
+            if (scan.getScanResult() != AuditScanResult.VALID
+                    || scan.getEquipmentId() == null
+                    || scan.getLabelNo() == null) {
+                continue;
+            }
+
+            ParsedLabelCode parsed = parseByLastDash(scan.getLabelCode());
+            if (parsed == null || parsed.batchCode().isBlank()) {
+                continue;
+            }
+            scannedByEquipmentAndBatch
+                    .computeIfAbsent(scan.getEquipmentId(), ignored -> new LinkedHashMap<>())
+                    .merge(parsed.batchCode(), 1, Integer::sum);
+        }
+        if (scannedByEquipmentAndBatch.isEmpty()) {
+            return Map.of();
+        }
+
+        List<UUID> equipmentIds = scannedByEquipmentAndBatch.keySet().stream()
+                .filter(sessionEquipmentIds::contains)
+                .toList();
+        Map<String, ImportBatch> batchByKey = equipmentIds.isEmpty()
+                ? Map.of()
+                : importBatchRepository.findByEquipmentIds(equipmentIds).stream()
+                        .collect(Collectors.toMap(
+                                batch -> batchLookupKey(batch.getEquipment().getId(), batch.getBatchCode()),
+                                batch -> batch,
+                                (first, ignored) -> first));
+
+        Map<UUID, List<AuditSessionBatchBreakdownResponse>> result = new LinkedHashMap<>();
+        for (Map.Entry<UUID, Map<String, Integer>> equipmentEntry : scannedByEquipmentAndBatch.entrySet()) {
+            UUID equipmentId = equipmentEntry.getKey();
+            if (!sessionEquipmentIds.contains(equipmentId)) {
+                continue;
+            }
+
+            List<AuditSessionBatchBreakdownResponse> breakdowns = equipmentEntry.getValue().entrySet().stream()
+                    .sorted(Map.Entry.comparingByKey())
+                    .map(batchEntry -> {
+                        ImportBatch batch = batchByKey.get(batchLookupKey(equipmentId, batchEntry.getKey()));
+                        return AuditSessionBatchBreakdownResponse.builder()
+                                .batchId(batch != null ? batch.getId() : null)
+                                .batchCode(batchEntry.getKey())
+                                .scannedQuantity(batchEntry.getValue())
+                                .warrantyStartedAt(batch != null ? batch.getWarrantyStartedAt() : null)
+                                .warrantyExpiresAt(batch != null ? batch.getWarrantyExpiresAt() : null)
+                                .contractNumber(batch != null ? batch.getContractNumber() : null)
+                                .supplier(batch != null ? batch.getSupplier() : null)
+                                .note(batch != null ? batch.getNote() : null)
+                                .conclusionMode("REFERENCE_ONLY")
+                                .build();
+                    })
+                    .toList();
+            result.put(equipmentId, breakdowns);
+        }
+        return result;
+    }
+
+    private String batchLookupKey(UUID equipmentId, String batchCode) {
+        return equipmentId + "::" + normalizeScanCode(batchCode);
+    }
+
+    private int countEquipmentStatus(
+            List<AuditSessionEquipmentReportResponse> reports,
+            String status
+    ) {
+        return (int) reports.stream()
+                .filter(report -> Objects.equals(report.getStatus(), status))
+                .count();
+    }
+
+    private int countReportScanIssues(AuditSessionScanSummaryResponse summary) {
+        return summary.getDuplicateCount()
+                + summary.getUnknownCount()
+                + summary.getWrongBatchCount()
+                + summary.getOutOfRangeCount()
+                + summary.getInvalidFormatCount()
+                + summary.getInvalidTypeCount();
+    }
+
+    private int defaultInt(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    private String shortBorrowCode(UUID id) {
+        if (id == null) {
+            return null;
+        }
+        String hex = id.toString().replace("-", "");
+        return "#" + hex.substring(0, Math.min(8, hex.length())).toUpperCase(Locale.ROOT);
     }
 
     private AuditSessionScanSummaryResponse buildScanSummary(

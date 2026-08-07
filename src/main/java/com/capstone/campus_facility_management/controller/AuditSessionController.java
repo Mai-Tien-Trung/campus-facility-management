@@ -8,6 +8,7 @@ import com.capstone.campus_facility_management.dto.request.ScanSkuRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateItemQuantityRequest;
 import com.capstone.campus_facility_management.dto.response.AuditSessionDetailResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionItemResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionReportResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionScanResultResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionScanSummaryResponse;
@@ -132,6 +133,16 @@ public class AuditSessionController {
         return ResponseEntity.ok(
                 ApiResponse.ok(auditSessionService.getScanResults(id, status, pageable),
                         "Chi tiết kết quả scan mã tem."));
+    }
+
+    // ── A7.3: GET /api/v1/audit-sessions/{id}/report ───────────────────────
+    @GetMapping("/api/v1/audit-sessions/{id}/report")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<AuditSessionReportResponse>> getAuditReport(
+            @PathVariable UUID id) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(auditSessionService.getAuditReport(id),
+                        "Báo cáo tổng hợp phiên kiểm kê."));
     }
 
     // ── A8: POST /api/v1/audit-sessions/{id}/complete ────────────────────────

@@ -96,6 +96,30 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
     int sumHandedOverOutstandingQuantity(@Param("equipmentId") UUID equipmentId);
 
     /**
+     * Các dòng đã bàn giao thực tế ra khỏi kho và người mượn còn đang giữ.
+     * Dùng cho report kiểm kê để giải thích vì sao expectedInWarehouse nhỏ hơn tổng tài sản.
+     */
+    @Query("""
+            SELECT d FROM BorrowRequestDetail d
+            JOIN FETCH d.borrowRequest r
+            JOIN FETCH d.equipment e
+            WHERE e.id IN :equipmentIds
+              AND d.confirmedByAdmin = true
+              AND d.disapprovedByAdmin = false
+              AND d.handoverConfirmedByAdmin = true
+              AND d.returnConfirmedByAdmin = false
+              AND d.outstandingQuantity > 0
+              AND d.deletedAt IS NULL
+              AND r.deletedAt IS NULL
+              AND r.status IN :statuses
+            ORDER BY e.name ASC, r.expectedReturnDate ASC
+            """)
+    List<BorrowRequestDetail> findHandedOverOutstandingDetailsByEquipmentIds(
+            @Param("equipmentIds") List<UUID> equipmentIds,
+            @Param("statuses") List<BorrowStatus> statuses
+    );
+
+    /**
      * Tổng SUM(quantity) chiếm slot overlap theo <strong>phút</strong>.
      * OVERDUE/RETURNING: effective return = GREATEST(expected_return, NOW()).
      */
