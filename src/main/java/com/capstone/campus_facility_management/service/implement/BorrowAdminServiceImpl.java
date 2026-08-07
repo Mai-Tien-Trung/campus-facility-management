@@ -7,12 +7,14 @@ import com.capstone.campus_facility_management.config.BorrowTimingProperties;
 import com.capstone.campus_facility_management.utils.DurationDisplayUtil;
 import com.capstone.campus_facility_management.common.enums.ItemCondition;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowDisapproveDetailRequest;
+import com.capstone.campus_facility_management.dto.request.borrow.ResolveShortageDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.ConfirmHandoverRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.UrgentBorrowRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowRequestLine;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.ConfirmReturnDetailRequest;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowDetailResponse;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
+import com.capstone.campus_facility_management.dto.response.borrow.ResolveShortageResponse;
 import com.capstone.campus_facility_management.entity.BorrowDetailSku;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
@@ -470,6 +472,79 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
             borrowNotificationService.onReturnCompleted(saved);
         }
         return borrowRequestMapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public ResolveShortageResponse resolveShortage(UUID requestId, UUID detailId, ResolveShortageDetailRequest request) {
+        BorrowRequest borrowRequest = borrowRequestRepository.findById(requestId)
+                .orElseThrow(() -> new ResourceNotFoundException("Borrow request not found: " + requestId));
+
+        if (borrowRequest.getStatus() != BorrowStatus.APPROVED) {
+            throw new BadRequestException(
+                    "Chỉ có thể cắt giảm thiếu hàng khi đơn ở trạng thái APPROVED. Trạng thái hiện tại: "
+                            + borrowRequest.getStatus());
+        }
+
+        BorrowRequestDetail detail = findDetail(borrowRequest, detailId);
+        if (!detail.isConfirmedByAdmin() || detail.isDisapprovedByAdmin()) {
+            throw new BadRequestException("Dòng thiết bị này không hợp lệ để cắt giảm thiếu hàng.");
+        }
+        if (detail.isHandoverConfirmedByAdmin()) {
+            throw new BadRequestException("Dòng thiết bị này đã hoàn tất bàn giao, không cần cắt giảm.");
+        }
+
+        int originalQty = detail.getRequestedQuantity();
+        int held;
+        Equipment equipment = detail.getEquipment();
+
+        if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
+            held = detail.getAssignedSkus() == null ? 0 : detail.getAssignedSkus().size();
+        } else {
+            detail.ensureOutstandingInitialized();
+            held = detail.getOutstandingQuantity();
+            if (held <= 0 && detail.getAssignedSkus() != null && !detail.getAssignedSkus().isEmpty()) {
+                held = detail.getAssignedSkus().size();
+            }
+        }
+
+        if (held >= originalQty) {
+            throw new BadRequestException(
+                    "Dòng này không còn thiếu hàng (đang giữ " + held + "/" + originalQty + ").");
+        }
+        if (held < 1) {
+            throw new BadRequestException(
+                    "Không thể cắt giảm — người mượn chưa nhận thiết bị nào cho dòng: "
+                            + equipment.getName());
+        }
+
+        int reducedBy = originalQty - held;
+        detail.setRequestedQuantity(held);
+        detail.setOutstandingQuantity(held);
+        detail.setHandoverConfirmedByAdmin(true);
+
+        String note = request.getAdminNote().trim();
+        String prefix = "[Cắt thiếu hàng A→B] ";
+        detail.setReturnNote(detail.getReturnNote() != null && !detail.getReturnNote().isBlank()
+                ? detail.getReturnNote() + "\n" + prefix + note
+                : prefix + note);
+
+        borrowRequestDetailRepository.save(detail);
+
+        if (!inventoryHelper.promoteToBorrowedIfFullyHandedOver(borrowRequest)) {
+            borrowRequestRepository.save(borrowRequest);
+        }
+
+        BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
+        log.info("Shortage resolved: requestId={}, detailId={}, reducedBy={}, held={}",
+                requestId, detailId, reducedBy, held);
+
+        BorrowResponse response = borrowRequestMapper.toResponse(saved);
+        return ResolveShortageResponse.builder()
+                .borrow(response)
+                .reducedBy(reducedBy)
+                .held(held)
+                .build();
     }
 
     // ─────────────────────────────────────────────────────────────────────────

@@ -466,6 +466,8 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
                 .map(s -> HandoverSkuResponse.builder()
                         .skuId(s.getSku().getId())
                         .skuCode(s.getSkuCode())
+                        .condition(s.getCondition())
+                        .acceptedCondition(s.getAcceptedCondition())
                         .build())
                 .toList();
 
@@ -484,6 +486,12 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
                 .managementType(h.getManagementType())
                 .transferQuantity(h.getTransferQuantity())
                 .skus(skus)
+                .goodQuantity(h.getGoodQuantity())
+                .damagedQuantity(h.getDamagedQuantity())
+                .lostQuantity(h.getLostQuantity())
+                .acceptedGoodQuantity(h.getAcceptedGoodQuantity())
+                .acceptedDamagedQuantity(h.getAcceptedDamagedQuantity())
+                .acceptedLostQuantity(h.getAcceptedLostQuantity())
                 .status(h.getStatus())
                 .rejectReason(h.getRejectReason())
                 .borrowerNote(h.getBorrowerNote())

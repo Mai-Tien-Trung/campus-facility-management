@@ -163,7 +163,18 @@ public class EquipmentServiceImpl implements EquipmentService {
             OffsetDateTime returnMinute = BorrowTimeWindowUtil.truncateToMinute(returnDate);
             int overlapping = borrowRequestDetailRepository.sumOverlappingDemand(
                     equipment.getId(), borrowMinute, returnMinute, null);
-            int remaining = Math.max(0, equipment.getTotalQuantity() - overlapping);
+
+            // BY_SERIAL:  capacity = live count of usable SKUs (AVAILABLE + RESERVED + BORROWED).
+            //             totalQuantity is a fixed historical total and may include DAMAGED/LOST/
+            //             MAINTENANCE units, so we query the actual SKU statuses instead.
+            // BY_QUANTITY: capacity = availableQuantity, which starts equal to totalQuantity and
+            //             permanently decreases each time DAMAGED/LOST units are confirmed.
+            //             totalQuantity itself is never auto-changed — it is admin-controlled.
+            int capacity = (equipment.getManagementType() == ManagementType.BY_SERIAL)
+                    ? (int) skuRepository.countUsableSkusByEquipmentId(equipment.getId())
+                    : equipment.getAvailableQuantity();
+
+            int remaining = Math.max(0, capacity - overlapping);
             return toResponseWithAvailability(equipment, remaining);
         });
     }

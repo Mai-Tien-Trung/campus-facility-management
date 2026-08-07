@@ -103,14 +103,19 @@ public class SerialInventoryStrategy implements InventoryReservationStrategy {
             }
             ItemCondition cond = detailSku.getReturnCondition();
             if (cond == ItemCondition.DAMAGED) {
+                // SKU was RESERVED → availableQuantity already decremented at reservation time.
+                // No further availableQuantity change needed; just mark the physical unit as unusable.
                 sku.setStatus(SkuStatus.DAMAGED);
             } else if (cond == ItemCondition.LOST) {
+                // Same rationale as DAMAGED above.
                 sku.setStatus(SkuStatus.LOST);
             } else {
                 sku.setStatus(SkuStatus.AVAILABLE);
                 restored++;
             }
         }
+        // GOOD returns restore availableQuantity (each unit goes back to warehouse).
+        // totalQuantity is never auto-changed — it reflects the fixed total ever registered.
         if (restored > 0) {
             equipment.setAvailableQuantity(equipment.getAvailableQuantity() + restored);
         }

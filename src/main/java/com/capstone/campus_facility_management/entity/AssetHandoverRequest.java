@@ -77,6 +77,30 @@ public class AssetHandoverRequest {
     @Column(name = "transfer_quantity")
     private Integer transferQuantity;
 
+    /** BY_QUANTITY: số thiết bị tốt trong lô bàn giao (khai báo bởi A). */
+    @Column(name = "good_quantity")
+    private Integer goodQuantity;
+
+    /** BY_QUANTITY: số thiết bị hỏng trong lô bàn giao (khai báo bởi A). */
+    @Column(name = "damaged_quantity")
+    private Integer damagedQuantity;
+
+    /** BY_QUANTITY: số thiết bị mất trong lô bàn giao (khai báo bởi A). */
+    @Column(name = "lost_quantity")
+    private Integer lostQuantity;
+
+    /** BY_QUANTITY: số thiết bị tốt được B xác nhận khi chấp nhận (final). */
+    @Column(name = "accepted_good_quantity")
+    private Integer acceptedGoodQuantity;
+
+    /** BY_QUANTITY: số thiết bị hỏng được B xác nhận khi chấp nhận (final). */
+    @Column(name = "accepted_damaged_quantity")
+    private Integer acceptedDamagedQuantity;
+
+    /** BY_QUANTITY: số thiết bị mất được B xác nhận khi chấp nhận (final). */
+    @Column(name = "accepted_lost_quantity")
+    private Integer acceptedLostQuantity;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 15)
     @Builder.Default

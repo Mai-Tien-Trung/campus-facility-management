@@ -119,6 +119,12 @@ public enum BorrowEmailType {
             "[Campus FM] Yêu cầu bàn giao đã bị từ chối",
             Audience.USER),
 
+    /** A6 — Đơn B thiếu hàng sau bàn giao A→B, admin cần cắt giảm */
+    ADMIN_HANDOVER_SHORTAGE(
+            "borrow-admin-handover-shortage",
+            "[Campus FM] Thiếu hàng sau bàn giao A→B",
+            Audience.ADMIN),
+
     /** W1 — Admin gửi cảnh báo tới user đang bị blacklist (auto do credits < 50) */
     BLACKLIST_WARNING(
             "blacklist-warning",

@@ -30,7 +30,8 @@ public enum InAppNotificationType {
     BORROW_OVERDUE(Audience.ADMIN, "Đơn mượn quá hạn trả cần xử lý"),
     HANDOVER_REQUESTED(Audience.USER, "Yêu cầu nhận bàn giao thiết bị"),
     HANDOVER_ACCEPTED(Audience.USER, "Yêu cầu bàn giao đã được chấp nhận"),
-    HANDOVER_REJECTED(Audience.USER, "Yêu cầu bàn giao đã bị từ chối");
+    HANDOVER_REJECTED(Audience.USER, "Yêu cầu bàn giao đã bị từ chối"),
+    HANDOVER_SHORTAGE(Audience.ADMIN, "Thiếu hàng sau bàn giao A→B");
 
     private final Audience audience;
     private final String defaultTitle;
@@ -66,6 +67,7 @@ public enum InAppNotificationType {
             case USER_HANDOVER_REQUESTED -> HANDOVER_REQUESTED;
             case USER_HANDOVER_ACCEPTED -> HANDOVER_ACCEPTED;
             case USER_HANDOVER_REJECTED -> HANDOVER_REJECTED;
+            case ADMIN_HANDOVER_SHORTAGE -> HANDOVER_SHORTAGE;
             case BLACKLIST_WARNING -> null; // unreachable due to guard above; kept for exhaustiveness
         };
     }

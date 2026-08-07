@@ -244,6 +244,8 @@ public class BorrowInAppNotificationServiceImpl implements BorrowInAppNotificati
             case USER_RETURN_REMINDER -> "Sắp đến hạn trả thiết bị cho \"" + purpose + "\""
                     + (extra != null ? " — " + extra : "") + ".";
             case ADMIN_BORROW_OVERDUE -> "Đơn \"" + purpose + "\" đã quá hạn trả và cần xử lý.";
+            case ADMIN_HANDOVER_SHORTAGE -> "Đơn \"" + purpose + "\" thiếu hàng sau bàn giao A→B"
+                    + (extra != null ? " — " + extra : "") + ".";
             case USER_HANDOVER_REQUESTED -> "Bạn nhận được yêu cầu bàn giao thiết bị cho đơn \"" + purpose + "\".";
             case USER_HANDOVER_ACCEPTED -> "Yêu cầu bàn giao thiết bị cho đơn \"" + purpose + "\" đã được chấp nhận.";
             case USER_HANDOVER_REJECTED -> "Yêu cầu bàn giao thiết bị cho đơn \"" + purpose + "\" đã bị từ chối.";

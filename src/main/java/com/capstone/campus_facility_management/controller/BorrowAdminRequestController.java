@@ -4,6 +4,8 @@ import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.config.JwtAuthFilter;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowDisapproveDetailRequest;
+import com.capstone.campus_facility_management.dto.request.borrow.ResolveShortageDetailRequest;
+import com.capstone.campus_facility_management.dto.response.borrow.ResolveShortageResponse;
 import com.capstone.campus_facility_management.dto.request.borrow.ConfirmHandoverRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.UrgentBorrowRequest;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.ConfirmReturnDetailRequest;
@@ -184,6 +186,25 @@ public class BorrowAdminRequestController {
 
         BorrowResponse result = borrowRequestService.disapproveBorrowDetail(requestId, detailId, request);
         return ResponseEntity.ok(ApiResponse.ok(result, "Equipment line disapproved successfully."));
+    }
+
+    /**
+     * Cắt giảm thiếu hàng trên dòng thiết bị (admin only) — tự động về số lượng B đang giữ
+     * sau bàn giao A→B khi kho không đủ thay thế DAMAGED/LOST.
+     */
+    @PatchMapping("/{requestId}/items/{detailId}/resolve-shortage")
+    public ResponseEntity<ApiResponse<BorrowResponse>> resolveShortage(
+            @PathVariable UUID requestId,
+            @PathVariable UUID detailId,
+            @Valid @RequestBody ResolveShortageDetailRequest request) {
+
+        ResolveShortageResponse result = borrowRequestService.resolveShortage(requestId, detailId, request);
+        String message = String.format(
+                "Đã giảm %d thiết bị — còn %d. %s",
+                result.getReducedBy(),
+                result.getHeld(),
+                request.getAdminNote().trim());
+        return ResponseEntity.ok(ApiResponse.ok(result.getBorrow(), message));
     }
 
     private UUID resolveAdminId(HttpServletRequest httpRequest) {

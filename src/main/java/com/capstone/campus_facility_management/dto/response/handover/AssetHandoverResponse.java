@@ -32,6 +32,20 @@ public class AssetHandoverResponse {
     private Integer transferQuantity;
     private List<HandoverSkuResponse> skus;
 
+    /** BY_QUANTITY: số thiết bị tốt khai báo bởi A. */
+    private Integer goodQuantity;
+    /** BY_QUANTITY: số thiết bị hỏng khai báo bởi A. */
+    private Integer damagedQuantity;
+    /** BY_QUANTITY: số thiết bị mất khai báo bởi A. */
+    private Integer lostQuantity;
+
+    /** BY_QUANTITY: số thiết bị tốt xác nhận bởi B (final). */
+    private Integer acceptedGoodQuantity;
+    /** BY_QUANTITY: số thiết bị hỏng xác nhận bởi B (final). */
+    private Integer acceptedDamagedQuantity;
+    /** BY_QUANTITY: số thiết bị mất xác nhận bởi B (final). */
+    private Integer acceptedLostQuantity;
+
     private HandoverStatus status;
     private String rejectReason;
     private String borrowerNote;

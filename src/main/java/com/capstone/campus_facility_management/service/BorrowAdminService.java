@@ -5,8 +5,10 @@ import com.capstone.campus_facility_management.controller.BorrowAdminRequestCont
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowDisapproveDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.ConfirmHandoverRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.UrgentBorrowRequest;
+import com.capstone.campus_facility_management.dto.request.borrow.ResolveShortageDetailRequest;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.ConfirmReturnDetailRequest;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
+import com.capstone.campus_facility_management.dto.response.borrow.ResolveShortageResponse;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
@@ -107,4 +109,10 @@ public interface BorrowAdminService {
      * </ul>
      */
     BorrowResponse confirmReturnDetail(UUID requestId, UUID detailId, ConfirmReturnDetailRequest request);
+
+    /**
+     * Admin — cắt giảm dòng thiết bị về số lượng tối thiểu B đang giữ sau bàn giao A→B
+     * (khi kho không đủ thay thế DAMAGED/LOST).
+     */
+    ResolveShortageResponse resolveShortage(UUID requestId, UUID detailId, ResolveShortageDetailRequest request);
 }

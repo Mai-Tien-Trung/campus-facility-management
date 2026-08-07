@@ -106,7 +106,44 @@ public class BorrowInventoryHelper {
         Equipment eq = equipmentRepository.findById(equipmentId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Equipment not found: " + equipmentId));
-        return Math.max(0, eq.getTotalQuantity() - overlapping);
+        // BY_QUANTITY: capacity = availableQuantity (permanently reduced for DAMAGED/LOST units).
+        // BY_SERIAL:   capacity = totalQuantity (manageable via SKU statuses; overlapping demand
+        //              already excludes DAMAGED/LOST serials through the SKU-status filter).
+        int capacity = (eq.getManagementType() == ManagementType.BY_SERIAL)
+                ? eq.getTotalQuantity()
+                : eq.getAvailableQuantity();
+        return Math.max(0, capacity - overlapping);
+    }
+
+    /**
+     * Free BY_QUANTITY units available to replace DAMAGED/LOST shortage on A→B handover.
+     *
+     * <p>A's outstanding demand must not block the check — A is finishing via this handover.
+     * GOOD units already transferred from A are subtracted so they are not double-counted as
+     * both "transferred" and "spare warehouse stock".
+     *
+     * @param fromDetailBeingReleased A's detail (outstanding zeroed + flushed before the query)
+     * @param excludeRecipientRequestId B's borrow request id
+     * @param goodAlreadyHeld           GOOD units already counted for B from Phase 1
+     * @return spare units that can cover shortage (never negative)
+     */
+    public int freeQuantityForHandoverReplacement(
+            UUID equipmentId,
+            OffsetDateTime borrowDate,
+            OffsetDateTime returnDate,
+            UUID excludeRecipientRequestId,
+            BorrowRequestDetail fromDetailBeingReleased,
+            int goodAlreadyHeld) {
+        // Release A's hold so sumOverlappingDemand no longer counts the overdue line.
+        fromDetailBeingReleased.setOutstandingQuantity(0);
+        entityManager.flush();
+
+        int windowRemaining = remainingInWindow(
+                equipmentId, borrowDate, returnDate, excludeRecipientRequestId);
+        int free = Math.max(0, windowRemaining - Math.max(0, goodAlreadyHeld));
+        log.info("[HANDOVER-REPLACE] BY_QUANTITY freeStock: windowRemaining={}, goodHeld={}, free={}",
+                windowRemaining, goodAlreadyHeld, free);
+        return free;
     }
 
     /**
@@ -120,6 +157,38 @@ public class BorrowInventoryHelper {
             int quantity) {
         SerialInventoryStrategy serial = (SerialInventoryStrategy) strategyMap.get(ManagementType.BY_SERIAL);
         return serial.findAndLockSkus(equipmentId, borrowDate, returnDate, quantity);
+    }
+
+    /**
+     * Replacement-specific variant: only returns SKUs with status {@code AVAILABLE} or
+     * {@code RESERVED} that have no overlapping confirmed reservation in the given window.
+     * BORROWED serials are excluded so they never consume the shortage quota.
+     *
+     * <p>Fetches {@code quantity} IDs via the dedicated native query, then pessimistic-locks
+     * the entities via JPQL — same two-step pattern as {@link #findAndLockSkusWithNoOverlappingReservation}.
+     *
+     * @param quantity maximum number of SKUs to return
+     */
+    public List<EquipmentSku> findAndLockAvailableSkusForReplacement(
+            UUID equipmentId,
+            OffsetDateTime borrowDate,
+            OffsetDateTime returnDate,
+            int quantity) {
+        List<UUID> skuIds = skuRepository.findTopNAvailableSkuIdsForReplacement(
+                equipmentId, borrowDate, returnDate, PageRequest.of(0, quantity));
+        if (skuIds.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, EquipmentSku> byId = skuRepository.findByIdIn(skuIds).stream()
+                .collect(Collectors.toMap(EquipmentSku::getId, s -> s));
+        List<EquipmentSku> ordered = new java.util.ArrayList<>(skuIds.size());
+        for (UUID id : skuIds) {
+            EquipmentSku sku = byId.get(id);
+            if (sku != null) ordered.add(sku);
+        }
+        log.debug("[HANDOVER-REPLACE] findAvailableSkusForReplacement: equipment={}, requested={}, found={}",
+                equipmentId, quantity, ordered.size());
+        return ordered;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -191,7 +260,12 @@ public class BorrowInventoryHelper {
     }
 
     public void releaseReturnedDetailInventory(BorrowRequestDetail detail) {
-        strategyFor(detail.getEquipment()).releaseOnReturn(detail, detail.getEquipment());
+        Equipment equipment = detail.getEquipment();
+        strategyFor(equipment).releaseOnReturn(detail, equipment);
+        // Explicit save ensures totalQuantity / availableQuantity changes (e.g. DAMAGED/LOST
+        // reductions in both SerialInventoryStrategy and QuantityInventoryStrategy) are
+        // persisted even if the Equipment entity falls outside the caller's dirty-check scope.
+        equipmentRepository.save(equipment);
     }
 
     // ─────────────────────────────────────────────────────────────────────────

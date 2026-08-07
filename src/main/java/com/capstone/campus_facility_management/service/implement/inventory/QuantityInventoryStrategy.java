@@ -61,8 +61,23 @@ public class QuantityInventoryStrategy implements InventoryReservationStrategy {
                     .mapToInt(BorrowReturnQuantityBreakdown::getQuantity)
                     .sum();
         }
-        log.info("BY_QUANTITY confirm-return (time-slot): equipment={}, good={}, damaged={}, lost={}",
+        log.info("BY_QUANTITY confirm-return: equipment={}, good={}, damaged={}, lost={}",
                 equipment.getId(), goodQty, damagedQty, lostQty);
+
+        // DAMAGED and LOST units leave the usable pool permanently.
+        // totalQuantity is fixed (admin-set) and never auto-changed by code.
+        // Only availableQuantity decreases, so future booking-slot calculations
+        // (remaining = availableQuantity − overlappingDemand) correctly reflect capacity.
+        int unserviceable = damagedQty + lostQty;
+        if (unserviceable > 0) {
+            int prevAvailable = equipment.getAvailableQuantity();
+            equipment.setAvailableQuantity(Math.max(0, prevAvailable - unserviceable));
+            log.warn("BY_QUANTITY confirm-return: equipment={}, damaged={}, lost={} — "
+                    + "availableQty {} → {} (totalQty={} unchanged)",
+                    equipment.getId(), damagedQty, lostQty,
+                    prevAvailable, equipment.getAvailableQuantity(),
+                    equipment.getTotalQuantity());
+        }
     }
 
     @Override
