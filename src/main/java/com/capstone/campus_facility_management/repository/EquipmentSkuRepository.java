@@ -116,21 +116,20 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
     boolean existsByEquipmentId(UUID equipmentId);
 
     /**
-     * Lấy tất cả SKU của 1 thiết bị NGẨOAỊI trừ 1 status cụ thể.
-     * Dùng trong pre-populate AuditSession: lấy tất cả trừ LOST.
-     * Hiệu quả hơn load toàn bộ rồi filter trong Java.
+     * Dùng trong AuditSession mới: chỉ đưa vào phiên các SKU thuộc phạm vi kiểm kê kho.
+     * AVAILABLE cần scan; BORROWED/RESERVED được auto-confirm để giải thích vì sao không scan.
      */
     @Query("""
             SELECT s FROM EquipmentSku s
             JOIN s.equipment e
             WHERE e.id = :equipmentId
               AND e.deletedAt IS NULL
-              AND s.status != :excludedStatus
+              AND s.status IN :statuses
             ORDER BY s.createdAt ASC
             """)
-    List<EquipmentSku> findByEquipmentIdAndStatusNot(
+    List<EquipmentSku> findByEquipmentIdAndStatusIn(
             @Param("equipmentId") UUID equipmentId,
-            @Param("excludedStatus") SkuStatus excludedStatus
+            @Param("statuses") List<SkuStatus> statuses
     );
 
     /**

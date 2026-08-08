@@ -54,7 +54,8 @@ public interface AuditSessionService {
 
     /**
      * A6 — Tải file Excel để Admin scan mã kiểm kê vào cột đầu tiên.
-     * File kèm danh sách SKU kỳ vọng cho BY_SERIAL và mã tem lô kỳ vọng cho BY_QUANTITY.
+     * File kèm SKU cần scan cho BY_SERIAL và mã tem lô tham khảo cho BY_QUANTITY.
+     * BY_QUANTITY vẫn chốt chính thức theo tổng số lượng thiết bị trong kho.
      */
     byte[] exportScanTemplate(UUID sessionId);
 
@@ -82,7 +83,7 @@ public interface AuditSessionService {
     /**
      * A8 — Submit phiếu → COMPLETED, cập nhật kho cho các thiết bị có chênh lệch.
      * BY_QUANTITY: delta = countedQuantity - expectedInWarehouse; bỏ qua nếu countedQuantity = null hoặc delta = 0.
-     * BY_SERIAL: (is_found IS NULL OR false) AND isAutoConfirmed = false → đánh dấu LOST.
+     * BY_SERIAL: SKU AVAILABLE chưa tìm thấy và được Admin xác nhận → LOST.
      * Trả 409 nếu phiếu đã COMPLETED.
      */
     AuditSessionResponse completeSession(UUID sessionId, CompleteAuditSessionRequest request);
