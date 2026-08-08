@@ -278,50 +278,6 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
 
         return borrowRequestMapper.toResponse(saved);
     }
-
-    @Override
-    @Transactional
-    public BorrowResponse confirmHandoverDetail(UUID requestId, UUID detailId, ConfirmHandoverRequest request) {
-        BorrowRequest borrowRequest = borrowRequestRepository.findById(requestId)
-                .orElseThrow(() -> new ResourceNotFoundException("Borrow request not found: " + requestId));
-
-        if (borrowRequest.getStatus() != BorrowStatus.APPROVED) {
-            throw new BadRequestException(
-                    "Chỉ có thể bàn giao khi đơn ở trạng thái APPROVED. "
-                            + "Trạng thái hiện tại: " + borrowRequest.getStatus());
-        }
-
-        if (!Boolean.TRUE.equals(request.getCollected())) {
-            throw new BadRequestException("API này chỉ hỗ trợ xác nhận đã bàn giao cho từng dòng thiết bị.");
-        }
-
-        BorrowRequestDetail detail = findDetail(borrowRequest, detailId);
-        if (!detail.isConfirmedByAdmin() || detail.isDisapprovedByAdmin()) {
-            throw new BadRequestException("Dòng thiết bị này không hợp lệ để bàn giao.");
-        }
-        if (detail.isHandoverConfirmedByAdmin()) {
-            throw new BadRequestException("Dòng thiết bị này đã được xác nhận bàn giao trước đó.");
-        }
-
-        borrowOverdueService.validateWarehouseHandoverDetail(requestId, detailId);
-        inventoryHelper.markDetailBorrowed(detail);
-        if (request.getAdminNote() != null && !request.getAdminNote().isBlank()) {
-            borrowRequest.setAdminNote(request.getAdminNote().trim());
-        }
-        if (!inventoryHelper.promoteToBorrowedIfFullyHandedOver(borrowRequest)) {
-            if (borrowRequest.getStatus() != BorrowStatus.APPROVED) {
-                borrowRequest.setStatus(BorrowStatus.APPROVED);
-            }
-            borrowRequestRepository.save(borrowRequest);
-        }
-
-        BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
-        log.info("Handover detail confirmed: requestId={}, detailId={}, status={}",
-                requestId, detailId, saved.getStatus());
-        borrowNotificationService.onHandoverFinalized(saved, true);
-        return borrowRequestMapper.toResponse(saved);
-    }
-
     @Override
     @Transactional
     public int expireApprovedNotCollected() {
