@@ -9,11 +9,13 @@ import com.capstone.campus_facility_management.dto.response.borrow.ResolveShorta
 import com.capstone.campus_facility_management.dto.request.borrow.ConfirmHandoverRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.UrgentBorrowRequest;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.ConfirmReturnDetailRequest;
+import com.capstone.campus_facility_management.dto.response.borrow.BorrowRequestHistoryResponse;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
 import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.dto.response.handover.WarehouseHandoverEligibilityResponse;
 import com.capstone.campus_facility_management.service.BorrowAdminService;
 import com.capstone.campus_facility_management.service.BorrowOverdueService;
+import com.capstone.campus_facility_management.service.BorrowRequestHistoryService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -36,6 +38,7 @@ public class BorrowAdminRequestController {
 
     private final BorrowAdminService borrowRequestService;
     private final BorrowOverdueService borrowOverdueService;
+    private final BorrowRequestHistoryService borrowRequestHistoryService;
 
     /**
      * Tạo đơn mượn khẩn cấp (admin only).
@@ -93,6 +96,27 @@ public class BorrowAdminRequestController {
         Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
         Page<BorrowResponse> result = borrowRequestService.getBorrowHistory(status, keyword, pageable);
         return ResponseEntity.ok(ApiResponse.ok(result, "Borrow history retrieved successfully."));
+    }
+
+    /**
+     * Timeline vòng đời của một đơn mượn (admin only) — mới nhất trước.
+     * Tách biệt với Borrower Incident History và với danh sách /history (list đơn).
+     *
+     * Query params:
+     *   - page : int — default 0
+     *   - size : int — default 50
+     */
+    @GetMapping("/{requestId}/history")
+    public ResponseEntity<ApiResponse<Page<BorrowRequestHistoryResponse>>> getRequestLifecycleHistory(
+            @PathVariable UUID requestId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
+
+        Pageable pageable = PageRequest.of(page, size);
+        Page<BorrowRequestHistoryResponse> result =
+                borrowRequestHistoryService.getHistory(requestId, pageable);
+        return ResponseEntity.ok(ApiResponse.ok(result,
+                "Borrow request lifecycle history retrieved successfully."));
     }
 
     /**

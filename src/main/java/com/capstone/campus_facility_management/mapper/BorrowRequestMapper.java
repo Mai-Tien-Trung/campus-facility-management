@@ -86,6 +86,8 @@ public class BorrowRequestMapper {
                 .returnCondition(detail.getReturnCondition())
                 .assignedSkus(skuRows)
                 .quantityBreakdown(breakdownRows)
+                .originalRequestedQuantity(detail.getOriginalRequestedQuantity())
+                .quantityReductionNote(detail.getQuantityReductionNote())
                 .build();
     }
 

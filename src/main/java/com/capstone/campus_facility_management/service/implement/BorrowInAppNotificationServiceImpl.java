@@ -249,6 +249,8 @@ public class BorrowInAppNotificationServiceImpl implements BorrowInAppNotificati
             case USER_HANDOVER_REQUESTED -> "Bạn nhận được yêu cầu bàn giao thiết bị cho đơn \"" + purpose + "\".";
             case USER_HANDOVER_ACCEPTED -> "Yêu cầu bàn giao thiết bị cho đơn \"" + purpose + "\" đã được chấp nhận.";
             case USER_HANDOVER_REJECTED -> "Yêu cầu bàn giao thiết bị cho đơn \"" + purpose + "\" đã bị từ chối.";
+            case USER_EQUIPMENT_REPLACED -> "Thiết bị trong đơn \"" + purpose + "\" đã được thay thế từ kho.";
+            case USER_QUANTITY_REDUCED -> "Số lượng thiết bị trong đơn \"" + purpose + "\" đã được điều chỉnh do kho không đủ hàng.";
             case BLACKLIST_WARNING ->
                     "Tài khoản của bạn hiện đang bị hạn chế. Vui lòng kiểm tra email để biết chi tiết.";
         };

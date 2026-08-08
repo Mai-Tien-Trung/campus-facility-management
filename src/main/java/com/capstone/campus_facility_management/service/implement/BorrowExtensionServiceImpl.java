@@ -1,5 +1,6 @@
 package com.capstone.campus_facility_management.service.implement;
 
+import com.capstone.campus_facility_management.common.enums.BorrowRequestHistoryAction;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.config.BorrowTimingProperties;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowExtensionRequestDto;
@@ -25,6 +26,7 @@ import com.capstone.campus_facility_management.repository.BorrowScheduleConflict
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.BorrowExtensionService;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
+import com.capstone.campus_facility_management.service.BorrowRequestHistoryService;
 import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -53,6 +55,8 @@ public class BorrowExtensionServiceImpl implements BorrowExtensionService {
     private final UserRepository userRepository;
     private final BorrowTimingProperties borrowTiming;
     private final BorrowNotificationService borrowNotificationService;
+    private final BorrowRequestHistoryService borrowRequestHistoryService;
+    private final BorrowInventoryHelper inventoryHelper;
 
     /** Trạng thái đơn mượn có ảnh hưởng tới tồn kho trong khung gia hạn. */
     private static final List<BorrowStatus> OVERLAP_STATUSES = List.of(
@@ -193,6 +197,7 @@ public class BorrowExtensionServiceImpl implements BorrowExtensionService {
             throw new BadRequestException("Yêu cầu gia hạn này đã được xử lý.");
         }
         BorrowRequest borrow = ext.getBorrowRequest();
+        OffsetDateTime previousReturn = borrow.getExpectedReturnDate();
         borrow.setExpectedReturnDate(ext.getNewReturnDate());
         borrowRequestRepository.save(borrow);
 
@@ -203,6 +208,10 @@ public class BorrowExtensionServiceImpl implements BorrowExtensionService {
         ext.setDecidedAt(OffsetDateTime.now());
         extensionRepository.save(ext);
         log.info("Extension {} APPROVED by admin {}", extensionId, adminId);
+        borrowRequestHistoryService.record(borrow, BorrowRequestHistoryAction.EXTENSION_APPROVED,
+                borrow.getStatus(), borrow.getStatus(), adminId,
+                "Gia hạn được duyệt. Ngày trả: " + previousReturn + " → " + ext.getNewReturnDate()
+                        + (note != null && !note.isBlank() ? ". Ghi chú: " + note.trim() : ""));
         borrowNotificationService.onExtensionApproved(ext, true);
     }
 
@@ -281,7 +290,7 @@ public class BorrowExtensionServiceImpl implements BorrowExtensionService {
             UUID equipmentId = entry.getKey();
             int myQty = entry.getValue();
             Equipment equipment = equipmentById.get(equipmentId);
-            int capacity = equipment.getTotalQuantity();
+            int capacity = inventoryHelper.usableCapacity(equipment);
 
             List<BorrowRequestDetail> overlapping = detailRepository.findOverlappingLinesForExtension(
                     equipmentId, windowStart, windowEnd, OVERLAP_STATUSES, borrow.getId());
@@ -355,11 +364,15 @@ public class BorrowExtensionServiceImpl implements BorrowExtensionService {
     private void applyClassification(BorrowExtensionRequest extension, BorrowRequest borrow, Classification c) {
         switch (c.outcome) {
             case APPROVE -> {
+                OffsetDateTime previousReturn = borrow.getExpectedReturnDate();
                 borrow.setExpectedReturnDate(extension.getNewReturnDate());
                 borrowRequestRepository.save(borrow);
                 extension.setStatus(ExtensionStatus.APPROVED);
                 extension.setDecidedAt(OffsetDateTime.now());
                 extensionRepository.save(extension);
+                borrowRequestHistoryService.record(borrow, BorrowRequestHistoryAction.EXTENSION_APPROVED,
+                        borrow.getStatus(), borrow.getStatus(), null,
+                        "Gia hạn tự động duyệt. Ngày trả: " + previousReturn + " → " + extension.getNewReturnDate());
                 borrowNotificationService.onExtensionApproved(extension, false);
             }
             case REJECT_HARD -> {
@@ -451,7 +464,8 @@ public class BorrowExtensionServiceImpl implements BorrowExtensionService {
 
     private void createConflict(BorrowExtensionRequest extension, BorrowRequest borrow, Classification c) {
         for (ConflictBucket bucket : c.conflicts) {
-            int effectiveSupply = Math.max(0, bucket.equipment.getTotalQuantity() - bucket.bindingDemand);
+            int effectiveSupply = Math.max(0,
+                    inventoryHelper.usableCapacity(bucket.equipment) - bucket.bindingDemand);
             int totalDemand = bucket.pendingDemand + bucket.myQty;
             int shortage = Math.max(0, totalDemand - effectiveSupply);
 

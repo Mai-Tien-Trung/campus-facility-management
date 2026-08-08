@@ -1,10 +1,12 @@
 package com.capstone.campus_facility_management.scheduler;
 
+import com.capstone.campus_facility_management.common.enums.BorrowRequestHistoryAction;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.config.BorrowTimingProperties;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
+import com.capstone.campus_facility_management.service.BorrowRequestHistoryService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -29,6 +31,7 @@ public class BorrowDraftPromotionScheduler {
     private final BorrowNotificationService borrowNotificationService;
     private final BorrowTimingProperties borrowTiming;
     private final com.capstone.campus_facility_management.service.BorrowExtensionService borrowExtensionService;
+    private final BorrowRequestHistoryService borrowRequestHistoryService;
 
     /** Chạy mỗi 5 phút. */
     @Scheduled(cron = "0 */5 * * * *")
@@ -43,8 +46,12 @@ public class BorrowDraftPromotionScheduler {
             }
 
             for (BorrowRequest request : expired) {
+                BorrowStatus previous = request.getStatus();
                 request.setStatus(BorrowStatus.PENDING);
                 borrowRequestRepository.save(request);
+                borrowRequestHistoryService.record(request, BorrowRequestHistoryAction.SUBMITTED,
+                        previous, BorrowStatus.PENDING, null,
+                        "Hết cửa sổ DRAFT — hệ thống chuyển sang PENDING.");
                 // Thông báo admin về đơn mượn mới (chỉ gửi sau khi hết cửa sổ DRAFT)
                 borrowNotificationService.onRequestCreated(request);
                 // DRAFT rời pool → revalidate extension đang chờ đơn này.

@@ -86,4 +86,33 @@ public interface BorrowNotificationService {
     /** Admin — đơn B thiếu hàng sau bàn giao A→B (kho không đủ thay thế DAMAGED/LOST). */
     void onHandoverShortage(BorrowRequest toBorrow, BorrowRequestDetail toDetail, int unmetQuantity,
                             String equipmentName);
+
+    /**
+     * Người mượn — thiết bị bị hư/mất đã được thay thế thành công từ kho
+     * (shortage == 0 sau thay thế, không xảy ra cắt giảm).
+     *
+     * <p>Áp dụng cho cả luồng bàn giao kho thường và A→B.</p>
+     *
+     * @param request       đơn mượn
+     * @param detail        dòng thiết bị được thay thế
+     * @param replacedCount số thiết bị được thay thế từ kho
+     * @param equipmentName tên thiết bị
+     */
+    void onEquipmentReplaced(BorrowRequest request, BorrowRequestDetail detail,
+                             int replacedCount, String equipmentName);
+
+    /**
+     * Người mượn — số lượng bị cắt giảm tự động vì kho không đủ hàng sau khi thay thế hết mức.
+     *
+     * <p>Áp dụng cho cả luồng bàn giao kho thường và A→B.</p>
+     *
+     * @param request       đơn mượn
+     * @param detail        dòng thiết bị bị cắt giảm
+     * @param unmet         số lượng không thể đáp ứng (đã được cắt giảm)
+     * @param originalQty   số lượng yêu cầu ban đầu
+     * @param reducedTo     số lượng sau khi cắt giảm (finalised)
+     * @param equipmentName tên thiết bị
+     */
+    void onQuantityAutoReduced(BorrowRequest request, BorrowRequestDetail detail,
+                               int unmet, int originalQty, int reducedTo, String equipmentName);
 }

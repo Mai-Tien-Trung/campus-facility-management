@@ -125,6 +125,24 @@ public enum BorrowEmailType {
             "[Campus FM] Thiếu hàng sau bàn giao A→B",
             Audience.ADMIN),
 
+    /**
+     * U14 — Kho thiếu hàng nhưng đã tìm thay thế thành công (BY_SERIAL/BY_QUANTITY).
+     * Gửi cho người mượn khi một hoặc nhiều thiết bị hư/mất được thay thế từ kho.
+     */
+    USER_EQUIPMENT_REPLACED(
+            "borrow-user-equipment-replaced",
+            "[Campus FM] Đã thay thế thiết bị từ kho cho đơn mượn của bạn",
+            Audience.USER),
+
+    /**
+     * U15 — Số lượng bị cắt giảm tự động vì kho không đủ sau khi đã thay thế hết mức có thể.
+     * Gửi cho người mượn khi số lượng được xác nhận thấp hơn số lượng yêu cầu ban đầu.
+     */
+    USER_QUANTITY_REDUCED(
+            "borrow-user-quantity-reduced",
+            "[Campus FM] Số lượng mượn đã được điều chỉnh do kho không đủ thiết bị",
+            Audience.USER),
+
     /** W1 — Admin gửi cảnh báo tới user đang bị blacklist (auto do credits < 50) */
     BLACKLIST_WARNING(
             "blacklist-warning",

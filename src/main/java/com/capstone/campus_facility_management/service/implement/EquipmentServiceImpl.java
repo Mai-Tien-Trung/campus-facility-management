@@ -89,6 +89,7 @@ public class EquipmentServiceImpl implements EquipmentService {
     private final EquipmentSkuLogRepository skuLogRepository;
     private final ImportBatchRepository importBatchRepository;
     private final BorrowRequestDetailRepository borrowRequestDetailRepository;
+    private final BorrowInventoryHelper borrowInventoryHelper;
     private final ExcelEquipmentImportParser excelEquipmentImportParser;
 
     @Value("${supabase.bucket.warranty:warranty-docs}")
@@ -164,13 +165,9 @@ public class EquipmentServiceImpl implements EquipmentService {
             int overlapping = borrowRequestDetailRepository.sumOverlappingDemand(
                     equipment.getId(), borrowMinute, returnMinute, null);
 
-            // BY_SERIAL:  capacity = live count of usable SKUs (AVAILABLE + RESERVED + BORROWED).
-            // BY_QUANTITY: capacity = totalQuantity for time-slot math; availableQuantity on the
-            //             entity reflects warehouse stock (decrements on admin confirm like serial).
-            int capacity = (equipment.getManagementType() == ManagementType.BY_SERIAL)
-                    ? (int) skuRepository.countUsableSkusByEquipmentId(equipment.getId())
-                    : equipment.getTotalQuantity();
-
+            // Usable capacity excludes DAMAGED/LOST (BY_SERIAL via SKU status;
+            // BY_QUANTITY via availableQuantity + physically outstanding).
+            int capacity = borrowInventoryHelper.usableCapacity(equipment);
             int remaining = Math.max(0, capacity - overlapping);
             return toResponseWithAvailability(equipment, remaining);
         });

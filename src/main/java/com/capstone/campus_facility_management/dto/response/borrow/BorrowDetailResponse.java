@@ -53,4 +53,16 @@ public class BorrowDetailResponse {
      * Được set bởi service sau khi mapping, không phải từ entity trực tiếp.
      */
     private boolean isConflict;
+
+    /**
+     * Số lượng gốc trước khi bị cắt giảm tự động trong quá trình bàn giao kho.
+     * NULL nếu không xảy ra cắt giảm.
+     */
+    private Integer originalRequestedQuantity;
+
+    /**
+     * Ghi chú giải thích lý do cắt giảm số lượng tự động.
+     * NULL nếu không xảy ra cắt giảm. Hiển thị cho cả user và admin.
+     */
+    private String quantityReductionNote;
 }

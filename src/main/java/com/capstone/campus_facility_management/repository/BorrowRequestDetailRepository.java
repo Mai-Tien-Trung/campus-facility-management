@@ -245,4 +245,23 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
               AND d.disapprovedByAdmin = false
             """)
     List<BorrowRequestDetail> findOverdueConfirmedDetailsByEquipment(@Param("equipmentId") UUID equipmentId);
+
+    /**
+     * Tổng outstanding đang nằm ngoài kho (đã bàn giao / quá hạn / đang trả).
+     * Dùng với {@code availableQuantity} để suy ra usable capacity cho BY_QUANTITY
+     * (loại trừ đơn vị đã DAMAGED/LOST không còn quay lại kho).
+     */
+    @Query("""
+            SELECT COALESCE(SUM(d.outstandingQuantity), 0)
+            FROM BorrowRequestDetail d
+            JOIN d.borrowRequest r
+            WHERE d.equipment.id = :equipmentId
+              AND r.status IN (
+                  com.capstone.campus_facility_management.common.enums.BorrowStatus.BORROWED,
+                  com.capstone.campus_facility_management.common.enums.BorrowStatus.OVERDUE,
+                  com.capstone.campus_facility_management.common.enums.BorrowStatus.RETURNING
+              )
+              AND d.outstandingQuantity > 0
+            """)
+    int sumPhysicallyOutstandingQuantity(@Param("equipmentId") UUID equipmentId);
 }

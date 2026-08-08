@@ -1,5 +1,6 @@
 package com.capstone.campus_facility_management.service.implement;
 
+import com.capstone.campus_facility_management.common.enums.BorrowRequestHistoryAction;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
@@ -20,8 +21,10 @@ import com.capstone.campus_facility_management.repository.AssetHandoverRepositor
 import com.capstone.campus_facility_management.repository.BorrowRequestDetailRepository;
 import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
+import com.capstone.campus_facility_management.service.BorrowerIncidentService;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import com.capstone.campus_facility_management.service.BorrowOverdueService;
+import com.capstone.campus_facility_management.service.BorrowRequestHistoryService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -47,6 +50,8 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
     private final BorrowNotificationService borrowNotificationService;
     private final BorrowTimingProperties borrowTiming;
     private final BorrowInventoryHelper inventoryHelper;
+    private final BorrowerIncidentService borrowerIncidentService;
+    private final BorrowRequestHistoryService borrowRequestHistoryService;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Scheduler hooks
@@ -63,8 +68,12 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
         }
 
         for (BorrowRequest request : overdue) {
+            BorrowStatus previous = request.getStatus();
             request.setStatus(BorrowStatus.OVERDUE);
             request.setOverdueAt(now);
+            borrowRequestHistoryService.record(request, BorrowRequestHistoryAction.MARKED_OVERDUE,
+                    previous, BorrowStatus.OVERDUE, null,
+                    "Scheduler đánh dấu quá hạn trả.");
         }
 
         borrowRequestRepository.saveAll(overdue);
@@ -75,6 +84,11 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
                 borrowNotificationService.onBorrowOverdue(request);
             } catch (Exception e) {
                 log.error("Failed to notify overdue for request {}: {}", request.getId(), e.getMessage());
+            }
+            try {
+                borrowerIncidentService.recordOverdue(request);
+            } catch (Exception e) {
+                log.error("Failed to record OVERDUE incident for request {}: {}", request.getId(), e.getMessage());
             }
         }
 
@@ -177,8 +191,9 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
         }
 
         List<WarehouseHandoverEligibilityResponse.LineEligibility> lines = new ArrayList<>();
-        boolean canConfirm = true;
-        String blockReason = null;
+        // Warehouse handover now always proceeds — shortage is handled by replace + auto-cut.
+        // blockReason is repurposed as a warning shown to the admin (does NOT disable the button).
+        String shortageWarning = null;
 
         for (BorrowRequestDetail detail : approvedBorrow.getDetails()) {
             if (!detail.isConfirmedByAdmin() || detail.isDisapprovedByAdmin()) {
@@ -196,19 +211,31 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
             }
             WarehouseHandoverEligibilityResponse.LineEligibility lineEligibility =
                     evaluateWarehouseLine(approvedBorrow, detail);
-            lines.add(lineEligibility);
-            if (!lineEligibility.isCanConfirmFromWarehouse()) {
-                canConfirm = false;
-                if (blockReason == null) {
-                    blockReason = lineEligibility.getReason();
-                }
+            // Always allow confirm — auto-cut covers shortage at handover time
+            WarehouseHandoverEligibilityResponse.LineEligibility adjusted =
+                    WarehouseHandoverEligibilityResponse.LineEligibility.builder()
+                            .detailId(lineEligibility.getDetailId())
+                            .equipmentName(lineEligibility.getEquipmentName())
+                            .canConfirmFromWarehouse(true)           // always allowed
+                            .reason(lineEligibility.getReason())     // kept as info
+                            .blockingOverdueBorrowId(lineEligibility.getBlockingOverdueBorrowId())
+                            .blockingOverdueEventPurpose(lineEligibility.getBlockingOverdueEventPurpose())
+                            .remainingInWindow(lineEligibility.getRemainingInWindow())
+                            .unmetQuantity(lineEligibility.getUnmetQuantity())
+                            .build();
+            lines.add(adjusted);
+            if (lineEligibility.getUnmetQuantity() != null && lineEligibility.getUnmetQuantity() > 0
+                    && shortageWarning == null) {
+                shortageWarning = "Kho không đủ " + lineEligibility.getUnmetQuantity()
+                        + " " + lineEligibility.getEquipmentName()
+                        + " — số lượng sẽ được tự động cắt giảm khi xác nhận bàn giao.";
             }
         }
 
         return WarehouseHandoverEligibilityResponse.builder()
                 .borrowRequestId(approvedBorrowId)
-                .canConfirmFromWarehouse(canConfirm)
-                .blockReason(blockReason)
+                .canConfirmFromWarehouse(true)     // always true — auto-cut handles shortage
+                .blockReason(shortageWarning)      // repurposed: warning only, not a block
                 .lines(lines)
                 .build();
     }

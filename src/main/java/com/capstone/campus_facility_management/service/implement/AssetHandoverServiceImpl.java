@@ -1,5 +1,6 @@
 package com.capstone.campus_facility_management.service.implement;
 
+import com.capstone.campus_facility_management.common.enums.BorrowRequestHistoryAction;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
 import com.capstone.campus_facility_management.common.enums.SkuLogSource;
@@ -29,7 +30,9 @@ import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.AssetHandoverService;
+import com.capstone.campus_facility_management.service.BorrowerIncidentService;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
+import com.capstone.campus_facility_management.service.BorrowRequestHistoryService;
 import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -59,6 +62,8 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
     private final EquipmentSkuRepository equipmentSkuRepository;
     private final EquipmentRepository equipmentRepository;
     private final BorrowInventoryHelper inventoryHelper;
+    private final BorrowerIncidentService borrowerIncidentService;
+    private final BorrowRequestHistoryService borrowRequestHistoryService;
 
     /** Result of transferring units from A → B before warehouse replacement. */
     private record HandoverTransferResult(int goodHeld, int shortage) {}
@@ -333,6 +338,8 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
             transferResult = transferSkus(handover, fromDetail, toDetail, decidedBy, req);
         } else {
             transferResult = transferQuantity(handover, fromDetail, toDetail, req);
+            // Ghi nhận sự cố DAMAGED / LOST cho thiết bị BY_QUANTITY từ bàn giao A→B
+            recordQuantityHandoverIncidents(fromBorrow, fromDetail, handover, decidedBy);
         }
 
         log.info("[HANDOVER-ACCEPT] phase1 complete: good={}, shortage={}",
@@ -389,7 +396,11 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
         toDetail.setOutstandingQuantity(Math.max(0, held));
 
         if (unmet > 0) {
+            // Auto-cut (including cut-to-zero) is a valid outcome; quantity >= 0 is allowed by DB.
+            toDetail.setOriginalRequestedQuantity(originalRequested);
             toDetail.setRequestedQuantity(held);
+            toDetail.setQuantityReductionNote(
+                    BorrowInventoryHelper.buildReductionNote(unmet, originalRequested, held));
             log.warn("[HANDOVER-PHASE3] AUTOCUT applied: equipment='{}', originalQty={} → held={}, unmet={}",
                     equipment.getName(), originalRequested, held, unmet);
         } else {
@@ -407,6 +418,12 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
         if (unmet > 0) {
             // Notify admin for info/audit (no action required — quantity already auto-cut).
             borrowNotificationService.onHandoverShortage(toBorrow, toDetail, unmet, equipment.getName());
+            // Notify user — số lượng bị cắt giảm tự động
+            borrowNotificationService.onQuantityAutoReduced(
+                    toBorrow, toDetail, unmet, originalRequested, held, equipment.getName());
+        } else if (replaced > 0) {
+            // Replacement fully covered the shortage — notify user about replacement (no cut)
+            borrowNotificationService.onEquipmentReplaced(toBorrow, toDetail, replaced, equipment.getName());
         }
 
         // BY_QUANTITY: record good/damaged/lost breakdown on A's detail so the UI
@@ -439,10 +456,14 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
                 .allMatch(BorrowRequestDetail::isReturnConfirmedByAdmin);
 
         if (allFromResolved) {
+            BorrowStatus fromPrevious = fromBorrow.getStatus();
             fromBorrow.setStatus(BorrowStatus.RETURNED);
             fromBorrow.setActualReturnDate(OffsetDateTime.now());
             borrowRequestRepository.save(fromBorrow);
             log.info("Borrow {} completed via handover acceptance", fromBorrow.getId());
+            borrowRequestHistoryService.record(fromBorrow, BorrowRequestHistoryAction.RETURNED,
+                    fromPrevious, BorrowStatus.RETURNED, decidedBy,
+                    "Hoàn tất đơn A qua chấp nhận bàn giao A→B.");
         }
 
         // B → BORROWED only when every confirmed line has been handed over
@@ -451,9 +472,15 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
                 .allMatch(BorrowRequestDetail::isHandoverConfirmedByAdmin);
 
         if (allToHandedOver) {
+            BorrowStatus toPrevious = toBorrow.getStatus();
             toBorrow.setStatus(BorrowStatus.BORROWED);
             borrowRequestRepository.save(toBorrow);
             log.info("Borrow {} set to BORROWED — all lines handed over via A→B", toBorrow.getId());
+            if (toPrevious != BorrowStatus.BORROWED) {
+                borrowRequestHistoryService.record(toBorrow, BorrowRequestHistoryAction.HANDOVER_COLLECTED,
+                        toPrevious, BorrowStatus.BORROWED, decidedBy,
+                        "Nhận bàn giao A→B — đơn chuyển BORROWED.");
+            }
         } else {
             // Stay APPROVED while remaining lines await warehouse (or further A→B) handover
             if (toBorrow.getStatus() != BorrowStatus.APPROVED) {
@@ -547,6 +574,12 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
                                 + fromDetail.getBorrowRequest().getId());
                 log.warn("SKU {} confirmed LOST by B on handover {} — removed from B's detail, kept on A as audit trail",
                         sku.getId(), handover.getId());
+                // Ghi nhận sự cố LOST cho A (người gây mất thiết bị)
+                try {
+                    borrowerIncidentService.recordLostFromSerial(fromDetail.getBorrowRequest(), fromDetail, ds, decidedBy);
+                } catch (Exception ex) {
+                    log.error("Failed to record LOST incident for sku={}: {}", sku.getId(), ex.getMessage());
+                }
                 shortageCount++;
 
             } else if (bCondition == ItemCondition.DAMAGED) {
@@ -567,6 +600,12 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
                                 + fromDetail.getBorrowRequest().getId());
                 log.warn("SKU {} confirmed DAMAGED by B on handover {} — removed from B's detail, kept on A as audit trail",
                         sku.getId(), handover.getId());
+                // Ghi nhận sự cố DAMAGED cho A (người gây hỏng thiết bị)
+                try {
+                    borrowerIncidentService.recordDamagedFromSerial(fromDetail.getBorrowRequest(), fromDetail, ds, decidedBy);
+                } catch (Exception ex) {
+                    log.error("Failed to record DAMAGED incident for sku={}: {}", sku.getId(), ex.getMessage());
+                }
                 shortageCount++;
 
             } else {
@@ -703,10 +742,9 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
     /**
      * Handles BY_QUANTITY handover using B's accepted quantities as the final authority.
      *
-     * <p>Both DAMAGED and LOST units leave the usable pool:
-     * BY_QUANTITY availability = {@code totalQuantity − sumOverlappingDemand}, so reducing
-     * only {@code availableQuantity} is insufficient — {@code totalQuantity} must also
-     * decrease to prevent future overbooking.
+     * <p>Both DAMAGED and LOST units leave the usable pool via {@code availableQuantity}.
+     * Booking capacity uses {@code usableCapacity = availableQuantity + physicallyOutstanding},
+     * so reducing availableQuantity is enough to prevent future overbooking.
      */
     private HandoverTransferResult transferQuantity(AssetHandoverRequest handover, BorrowRequestDetail fromDetail,
                                    BorrowRequestDetail toDetail, DecideHandoverRequest req) {
@@ -775,5 +813,27 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
                 .filter(d -> d.getId().equals(detailId))
                 .findFirst()
                 .orElseThrow(() -> new ResourceNotFoundException("Detail not found in borrow request: " + detailId));
+    }
+
+    /**
+     * Ghi nhận sự cố DAMAGED / LOST cho thiết bị BY_QUANTITY từ bàn giao A→B.
+     * Sử dụng acceptedDamagedQuantity và acceptedLostQuantity đã được set trong handover entity
+     * sau khi {@link #transferQuantity} chạy xong.
+     */
+    private void recordQuantityHandoverIncidents(BorrowRequest fromBorrow, BorrowRequestDetail fromDetail,
+                                                  AssetHandoverRequest handover, UUID createdBy) {
+        try {
+            int damaged = handover.getAcceptedDamagedQuantity() != null ? handover.getAcceptedDamagedQuantity() : 0;
+            int lost = handover.getAcceptedLostQuantity() != null ? handover.getAcceptedLostQuantity() : 0;
+            if (damaged > 0) {
+                borrowerIncidentService.recordDamagedFromQuantity(fromBorrow, fromDetail, damaged, createdBy);
+            }
+            if (lost > 0) {
+                borrowerIncidentService.recordLostFromQuantity(fromBorrow, fromDetail, lost, createdBy);
+            }
+        } catch (Exception e) {
+            log.error("Failed to record DAMAGED/LOST quantity incident for handover {}: {}",
+                    handover.getId(), e.getMessage());
+        }
     }
 }

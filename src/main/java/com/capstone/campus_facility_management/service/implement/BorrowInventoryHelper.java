@@ -1,5 +1,6 @@
 package com.capstone.campus_facility_management.service.implement;
 
+import com.capstone.campus_facility_management.common.enums.BorrowRequestHistoryAction;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.common.enums.ItemCondition;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
@@ -21,6 +22,7 @@ import com.capstone.campus_facility_management.repository.BorrowRequestRepositor
 import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
+import com.capstone.campus_facility_management.service.BorrowRequestHistoryService;
 import com.capstone.campus_facility_management.service.implement.inventory.InventoryReservationStrategy;
 import com.capstone.campus_facility_management.service.implement.inventory.SerialInventoryStrategy;
 import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
@@ -35,26 +37,28 @@ import org.springframework.stereotype.Component;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-/**
- * Shared inventory and status-resolution helpers used by both
- * {@link BorrowUserServiceImpl} (user return flow) and
- * {@link BorrowAdminServiceImpl} (admin confirm/disapprove/confirm-return flows).
- *
- * <p>Reservation capacity and SKU assignment follow a <strong>time-slot</strong> model:
- * availability = {@code totalQuantity - sumOverlappingDemand(window)}.
- * Demand includes OVERDUE/RETURNING (held until returned; effective end extends to now).
- *
- * <p>Type-specific inventory operations (reserve, release, return, mark-borrowed) are
- * delegated to {@link InventoryReservationStrategy} implementations via the Strategy pattern.</p>
- *
- * All methods rely on the caller's existing {@code @Transactional} context.
- * JPA dirty-checking handles entity persistence; only explicit saves
- * (e.g., in {@link #resolveRequestStatus}) go through the repository.
- */
+    /**
+     * Shared inventory and status-resolution helpers used by both
+     * {@link BorrowUserServiceImpl} (user return flow) and
+     * {@link BorrowAdminServiceImpl} (admin confirm/disapprove/confirm-return flows).
+     *
+     * <p>Reservation capacity and SKU assignment follow a <strong>time-slot</strong> model:
+     * availability = {@code usableCapacity - sumOverlappingDemand(window)}.
+     * Usable capacity excludes DAMAGED/LOST (and MAINTENANCE for BY_SERIAL).
+     * Demand includes OVERDUE/RETURNING (held until returned; effective end extends to now).
+     *
+     * <p>Type-specific inventory operations (reserve, release, return, mark-borrowed) are
+     * delegated to {@link InventoryReservationStrategy} implementations via the Strategy pattern.</p>
+     *
+     * All methods rely on the caller's existing {@code @Transactional} context.
+     * JPA dirty-checking handles entity persistence; only explicit saves
+     * (e.g., in {@link #resolveRequestStatus}) go through the repository.
+     */
 @Component
 @RequiredArgsConstructor
 @Slf4j
@@ -64,6 +68,7 @@ public class BorrowInventoryHelper {
     private final BorrowRequestDetailRepository borrowRequestDetailRepository;
     private final BorrowDetailSkuRepository borrowDetailSkuRepository;
     private final BorrowNotificationService borrowNotificationService;
+    private final BorrowRequestHistoryService borrowRequestHistoryService;
     private final EquipmentRepository equipmentRepository;
     private final EquipmentSkuRepository skuRepository;
     private final List<InventoryReservationStrategy> strategies;
@@ -93,8 +98,27 @@ public class BorrowInventoryHelper {
     // ─────────────────────────────────────────────────────────────────────────
 
     /**
+     * Số đơn vị còn dùng được cho booking (không gồm DAMAGED/LOST/MAINTENANCE).
+     *
+     * <ul>
+     *   <li>BY_SERIAL — đếm SKU usable (AVAILABLE + RESERVED + BORROWED).</li>
+     *   <li>BY_QUANTITY — {@code availableQuantity + physicallyOutstanding}
+     *       (đơn vị ngoài kho đang mượn), capped bởi {@code totalQuantity}.</li>
+     * </ul>
+     */
+    public int usableCapacity(Equipment equipment) {
+        if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
+            return (int) skuRepository.countUsableSkusByEquipmentId(equipment.getId());
+        }
+        int physicallyOut = borrowRequestDetailRepository
+                .sumPhysicallyOutstandingQuantity(equipment.getId());
+        int usable = equipment.getAvailableQuantity() + Math.max(0, physicallyOut);
+        return Math.max(0, Math.min(equipment.getTotalQuantity(), usable));
+    }
+
+    /**
      * Số lượng còn khả dụng trong khung giờ [borrowDate, returnDate).
-     * Công thức: {@code totalQuantity - sumOverlappingDemand(...)}.
+     * Công thức: {@code usableCapacity - sumOverlappingDemand(...)}.
      */
     public int remainingInWindow(UUID equipmentId, OffsetDateTime borrowDate,
                                  OffsetDateTime returnDate, UUID excludeRequestId) {
@@ -106,10 +130,7 @@ public class BorrowInventoryHelper {
         Equipment eq = equipmentRepository.findById(equipmentId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Equipment not found: " + equipmentId));
-        // BY_QUANTITY: time-slot capacity = totalQuantity − overlapping.
-        // availableQuantity tracks physical warehouse stock (decrements on BORROWED / handover, not on approve).
-        // BY_SERIAL: capacity = totalQuantity for window math; SKU statuses track physical units.
-        int capacity = eq.getTotalQuantity();
+        int capacity = usableCapacity(eq);
         return Math.max(0, capacity - overlapping);
     }
 
@@ -222,6 +243,193 @@ public class BorrowInventoryHelper {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
+    // Warehouse handover — replace + auto-cut (shared with normal "Đã bàn giao" flow)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Kết quả fulfill kho cho một dòng thiết bị trong bàn giao.
+     *
+     * @param unmet    số đơn vị bị cắt giảm tự động (0 = đủ hàng hoặc thay thế đủ)
+     * @param replaced số đơn vị thay thế từ kho (BY_SERIAL only; 0 với BY_QUANTITY)
+     */
+    public record HandoverFulfillResult(int unmet, int replaced) {}
+
+    /**
+     * Fulfills warehouse handover for a single confirmed, not-yet-handed-over line.
+     *
+     * <p>Mirrors Phase 2/3 logic from A→B accept ({@code AssetHandoverServiceImpl}):
+     * <ol>
+     *   <li>Count units physically in warehouse (BY_SERIAL: RESERVED/AVAILABLE assigned SKUs;
+     *       BY_QUANTITY: {@code equipment.availableQuantity}).</li>
+     *   <li>Attempt warehouse replacement for any shortage.</li>
+     *   <li>Auto-cut {@code requestedQuantity} and {@code outstandingQuantity} if still short
+     *       (including cut-to-zero when nothing can be fulfilled).</li>
+     *   <li>Set {@code handoverConfirmedByAdmin = true}; write {@code quantityReductionNote}
+     *       when a cut was applied. No note / unmet=0 when fully covered or replacement covers shortage.</li>
+     * </ol>
+     *
+     * @return {@link HandoverFulfillResult} with {@code unmet} (units cut) and {@code replaced}
+     *         (units sourced from warehouse replacement; BY_QUANTITY always 0)
+     */
+    public HandoverFulfillResult fulfillWarehouseHandoverDetail(BorrowRequest borrowRequest,
+                                                                BorrowRequestDetail detail) {
+        Equipment equipment = equipmentRepository.findByIdWithLock(detail.getEquipment().getId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Equipment not found: " + detail.getEquipment().getId()));
+        int originalQty = detail.getRequestedQuantity();
+
+        int held;
+        int replaced;
+        if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
+            SerialHandoverResult serialResult =
+                    fulfillSerialWarehouseHandover(borrowRequest, detail, equipment, originalQty);
+            held     = serialResult.held();
+            replaced = serialResult.replaced();
+        } else {
+            held     = fulfillQuantityWarehouseHandover(detail, equipment, originalQty);
+            replaced = 0; // BY_QUANTITY has no separate replacement concept
+        }
+
+        int unmet = Math.max(0, originalQty - held);
+
+        detail.setOutstandingQuantity(Math.max(0, held));
+        if (unmet > 0) {
+            detail.setOriginalRequestedQuantity(originalQty);
+            detail.setRequestedQuantity(held);
+            detail.setQuantityReductionNote(buildReductionNote(unmet, originalQty, held));
+            log.warn("[WAREHOUSE-HANDOVER] AUTOCUT: equipment='{}', originalQty={} → held={}, unmet={}",
+                    equipment.getName(), originalQty, held, unmet);
+        } else {
+            log.info("[WAREHOUSE-HANDOVER] FULL: equipment='{}', held={}, replaced={}",
+                    equipment.getName(), held, replaced);
+        }
+        detail.setHandoverConfirmedByAdmin(true);
+        borrowRequestDetailRepository.save(detail);
+        equipmentRepository.save(equipment);
+
+        log.info("[WAREHOUSE-HANDOVER] detail={}, held={}, replaced={}, unmet={}, handoverConfirmed=true",
+                detail.getId(), held, replaced, unmet);
+        return new HandoverFulfillResult(unmet, replaced);
+    }
+
+    /** Kết quả nội bộ của fulfillSerialWarehouseHandover. */
+    private record SerialHandoverResult(int held, int replaced) {}
+
+    /**
+     * BY_SERIAL: hands over in-warehouse SKUs (RESERVED/AVAILABLE), tries replacement for
+     * any SKU that is no longer in-warehouse (BORROWED/DAMAGED/LOST/MAINTENANCE),
+     * and removes unserviceable BorrowDetailSku rows from the detail.
+     *
+     * @return {@link SerialHandoverResult} with total held (handed+replaced) and replaced count
+     */
+    private SerialHandoverResult fulfillSerialWarehouseHandover(BorrowRequest borrowRequest,
+                                               BorrowRequestDetail detail,
+                                               Equipment equipment,
+                                               int originalQty) {
+        // Partition assigned SKUs: in-warehouse vs not deliverable from warehouse
+        List<BorrowDetailSku> inWarehouse = detail.getAssignedSkus().stream()
+                .filter(ds -> ds.getEquipmentSku() != null
+                        && (ds.getEquipmentSku().getStatus() == SkuStatus.RESERVED
+                        || ds.getEquipmentSku().getStatus() == SkuStatus.AVAILABLE))
+                .collect(Collectors.toList());
+        List<BorrowDetailSku> notInWarehouse = detail.getAssignedSkus().stream()
+                .filter(ds -> ds.getEquipmentSku() == null
+                        || (ds.getEquipmentSku().getStatus() != SkuStatus.RESERVED
+                        && ds.getEquipmentSku().getStatus() != SkuStatus.AVAILABLE))
+                .collect(Collectors.toList());
+
+        int shortage = notInWarehouse.size();
+        log.info("[WAREHOUSE-HANDOVER][SERIAL] equipment='{}', inWarehouse={}, shortage={}",
+                equipment.getName(), inWarehouse.size(), shortage);
+
+        // Remove undeliverable assignments (orphanRemoval will delete the rows)
+        notInWarehouse.forEach(ds -> detail.getAssignedSkus().remove(ds));
+
+        // Hand over in-warehouse SKUs (AVAILABLE or RESERVED → BORROWED)
+        for (BorrowDetailSku ds : inWarehouse) {
+            EquipmentSku sku = ds.getEquipmentSku();
+            sku.setStatus(SkuStatus.BORROWED);
+            skuRepository.save(sku);
+        }
+        int handed = inWarehouse.size();
+
+        // Phase 2: replace shortage from warehouse
+        int replaced = 0;
+        if (shortage > 0) {
+            OffsetDateTime borrowDate = BorrowTimeWindowUtil.truncateToMinute(borrowRequest.getExpectedBorrowDate());
+            OffsetDateTime returnDate  = BorrowTimeWindowUtil.truncateToMinute(borrowRequest.getExpectedReturnDate());
+
+            Set<UUID> existingIds = detail.getAssignedSkus().stream()
+                    .filter(ds -> ds.getEquipmentSku() != null)
+                    .map(ds -> ds.getEquipmentSku().getId())
+                    .collect(Collectors.toSet());
+
+            List<EquipmentSku> candidates = findAndLockAvailableSkusForReplacement(
+                    equipment.getId(), borrowDate, returnDate, shortage * 2);
+
+            for (EquipmentSku sku : candidates) {
+                if (replaced >= shortage) break;
+                if (existingIds.contains(sku.getId())) continue;
+                SkuStatus prev = sku.getStatus();
+                if (prev != SkuStatus.AVAILABLE && prev != SkuStatus.RESERVED) continue;
+                sku.setStatus(SkuStatus.BORROWED);
+                skuRepository.save(sku);
+                detail.getAssignedSkus().add(BorrowDetailSku.builder()
+                        .borrowRequestDetail(detail)
+                        .equipmentSku(sku)
+                        .build());
+                existingIds.add(sku.getId());
+                replaced++;
+                log.info("[WAREHOUSE-HANDOVER][SERIAL] replacement: sku={} ({} → BORROWED)",
+                        sku.getSkuCode(), prev);
+            }
+            log.info("[WAREHOUSE-HANDOVER][SERIAL] shortage={}, replaced={}", shortage, replaced);
+        }
+
+        // Both AVAILABLE→BORROWED and RESERVED→BORROWED leave warehouse.
+        // This method has no other availableQuantity decrement for these units.
+        int leavingWarehouse = handed + replaced;
+        if (leavingWarehouse > 0) {
+            int prev = equipment.getAvailableQuantity();
+            equipment.setAvailableQuantity(Math.max(0, prev - leavingWarehouse));
+            log.info("[WAREHOUSE-HANDOVER][SERIAL] availableQty {} → {} (handed={}, replaced={})",
+                    prev, equipment.getAvailableQuantity(), handed, replaced);
+        }
+
+        return new SerialHandoverResult(leavingWarehouse, replaced);
+    }
+
+    /**
+     * BY_QUANTITY: deducts what is actually available; returns what was handed over.
+     * If {@code availableQuantity < needed}, the difference becomes auto-cut unmet.
+     */
+    private int fulfillQuantityWarehouseHandover(BorrowRequestDetail detail,
+                                                 Equipment equipment,
+                                                 int originalQty) {
+        int available = equipment.getAvailableQuantity();
+        int held = Math.min(originalQty, Math.max(0, available));
+        log.info("[WAREHOUSE-HANDOVER][QTY] equipment='{}', needed={}, available={}, held={}",
+                equipment.getName(), originalQty, available, held);
+        if (held > 0) {
+            equipment.setAvailableQuantity(Math.max(0, available - held));
+        }
+        return held;
+    }
+
+    /**
+     * Human-readable auto-cut note for warehouse / A→B shortage after replacement.
+     * Used when {@code unmet > 0} (including cut-to-zero when {@code held == 0}).
+     */
+    public static String buildReductionNote(int unmet, int originalQty, int held) {
+        return String.format(
+            "Đã giảm số lượng: không đủ %d thiết bị trong kho. " +
+            "Yêu cầu của bạn đã được tự động giảm từ %d xuống %d thiết bị.",
+            unmet,
+            originalQty,
+            held );
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
     // Inventory release
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -292,9 +500,14 @@ public class BorrowInventoryHelper {
             return false;
         }
 
+        BorrowStatus previous = borrowRequest.getStatus();
         borrowRequest.setStatus(BorrowStatus.BORROWED);
         borrowRequestRepository.save(borrowRequest);
         log.info("All lines handed over — borrow request BORROWED: id={}", borrowRequest.getId());
+        if (previous != BorrowStatus.BORROWED) {
+            borrowRequestHistoryService.record(borrowRequest, BorrowRequestHistoryAction.HANDOVER_COLLECTED,
+                    previous, BorrowStatus.BORROWED, null, "Đã bàn giao đủ thiết bị — đơn chuyển BORROWED.");
+        }
         return true;
     }
 
@@ -321,6 +534,8 @@ public class BorrowInventoryHelper {
             releaseInventory(borrowRequest);
             borrowRequestRepository.save(borrowRequest);
             log.info("All items disapproved — borrow request REJECTED: id={}", borrowRequest.getId());
+            borrowRequestHistoryService.record(borrowRequest, BorrowRequestHistoryAction.REJECTED,
+                    previous, BorrowStatus.REJECTED, null, "Admin từ chối toàn bộ dòng thiết bị.");
             borrowNotificationService.onRequestResolved(borrowRequest, previous);
         } else if (anyConfirmed) {
             borrowRequest.setStatus(BorrowStatus.APPROVED);
@@ -329,6 +544,10 @@ public class BorrowInventoryHelper {
                     .forEach(this::releaseDetailInventory);
             borrowRequestRepository.save(borrowRequest);
             log.info("Request APPROVED (some items may be disapproved): id={}", borrowRequest.getId());
+            if (previous != BorrowStatus.APPROVED) {
+                borrowRequestHistoryService.record(borrowRequest, BorrowRequestHistoryAction.APPROVED,
+                        previous, BorrowStatus.APPROVED, null, "Admin duyệt đơn mượn.");
+            }
             borrowNotificationService.onRequestResolved(borrowRequest, previous);
         }
     }
@@ -413,6 +632,7 @@ public class BorrowInventoryHelper {
 
         boolean anyAwaitingAdmin = active.stream().anyMatch(this::hasPendingReturnBatch);
         boolean anyStillOut = active.stream().anyMatch(d -> d.effectiveOutstandingQuantity() > 0);
+        BorrowStatus previous = borrowRequest.getStatus();
 
         if (anyAwaitingAdmin) {
             borrowRequest.setStatus(BorrowStatus.RETURNING);
@@ -420,14 +640,21 @@ public class BorrowInventoryHelper {
         }
         if (anyStillOut) {
             OffsetDateTime now = OffsetDateTime.now();
+            BorrowStatus next;
             if (borrowRequest.getExpectedReturnDate() != null
                     && !borrowRequest.getExpectedReturnDate().isAfter(now)) {
-                borrowRequest.setStatus(BorrowStatus.OVERDUE);
+                next = BorrowStatus.OVERDUE;
+                borrowRequest.setStatus(next);
                 if (borrowRequest.getOverdueAt() == null) {
                     borrowRequest.setOverdueAt(now);
                 }
             } else {
-                borrowRequest.setStatus(BorrowStatus.BORROWED);
+                next = BorrowStatus.BORROWED;
+                borrowRequest.setStatus(next);
+            }
+            if (previous != next) {
+                borrowRequestHistoryService.record(borrowRequest, BorrowRequestHistoryAction.RETURN_PARTIAL,
+                        previous, next, null, "Admin xác nhận trả một phần — còn thiết bị outstanding.");
             }
             return false;
         }
@@ -435,6 +662,8 @@ public class BorrowInventoryHelper {
         borrowRequest.setStatus(BorrowStatus.RETURNED);
         borrowRequest.setActualReturnDate(OffsetDateTime.now());
         log.info("All items fully returned — borrow request RETURNED: id={}", borrowRequest.getId());
+        borrowRequestHistoryService.record(borrowRequest, BorrowRequestHistoryAction.RETURNED,
+                previous, BorrowStatus.RETURNED, null, "Admin xác nhận trả đủ — đơn hoàn tất.");
         return true;
     }
 

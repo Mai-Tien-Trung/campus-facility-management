@@ -85,6 +85,20 @@ public class BorrowRequestDetail extends BaseEntity {
     @Column(name = "deleted_at")
     private OffsetDateTime deletedAt;
 
+    /**
+     * Số lượng gốc trước khi bị cắt giảm tự động trong quá trình bàn giao kho.
+     * NULL nếu không xảy ra cắt giảm.
+     */
+    @Column(name = "original_requested_quantity")
+    private Integer originalRequestedQuantity;
+
+    /**
+     * Ghi chú giải thích lý do cắt giảm số lượng tự động (warehouse auto-cut).
+     * NULL nếu không xảy ra cắt giảm.
+     */
+    @Column(name = "quantity_reduction_note", columnDefinition = "TEXT")
+    private String quantityReductionNote;
+
     @OneToMany(mappedBy = "borrowRequestDetail", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default
     private List<BorrowDetailSku> assignedSkus = new ArrayList<>();

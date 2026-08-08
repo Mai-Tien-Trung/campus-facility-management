@@ -20,6 +20,7 @@ import com.capstone.campus_facility_management.repository.BorrowRequestRepositor
 import com.capstone.campus_facility_management.repository.BorrowScheduleConflictRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.implement.BorrowExtensionServiceImpl;
+import com.capstone.campus_facility_management.service.implement.BorrowInventoryHelper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -49,6 +50,8 @@ class BorrowExtensionServiceImplTest {
     @Mock private BorrowRequestDetailRepository detailRepository;
     @Mock private UserRepository userRepository;
     @Mock private BorrowNotificationService borrowNotificationService;
+    @Mock private BorrowRequestHistoryService borrowRequestHistoryService;
+    @Mock private BorrowInventoryHelper inventoryHelper;
 
     private BorrowExtensionServiceImpl service;
 
@@ -63,7 +66,8 @@ class BorrowExtensionServiceImplTest {
         service = new BorrowExtensionServiceImpl(
                 extensionRepository, blockerRepository, conflictRepository,
                 borrowRequestRepository, detailRepository, userRepository,
-                timing, borrowNotificationService);
+                timing, borrowNotificationService, borrowRequestHistoryService,
+                inventoryHelper);
 
         userId = UUID.randomUUID();
         borrowId = UUID.randomUUID();
@@ -88,6 +92,10 @@ class BorrowExtensionServiceImplTest {
         when(userRepository.findById(any())).thenReturn(Optional.empty());
         when(blockerRepository.findByExtensionId(any())).thenReturn(List.of());
         when(conflictRepository.findByExtensionIdAndStatus(any(), any())).thenReturn(Optional.empty());
+        when(inventoryHelper.usableCapacity(any(Equipment.class))).thenAnswer(inv -> {
+            Equipment eq = inv.getArgument(0);
+            return eq.getTotalQuantity();
+        });
     }
 
     // ── Fixtures ────────────────────────────────────────────────────────────
