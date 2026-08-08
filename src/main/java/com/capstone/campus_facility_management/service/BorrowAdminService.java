@@ -75,10 +75,7 @@ public interface BorrowAdminService {
      */
     BorrowResponse confirmHandover(UUID requestId, ConfirmHandoverRequest request);
 
-    /**
-     * Admin — xác nhận đã bàn giao từ kho cho một dòng thiết bị cụ thể trong đơn APPROVED.
-     */
-    BorrowResponse confirmHandoverDetail(UUID requestId, UUID detailId, ConfirmHandoverRequest request);
+
 
     /**
      * Admin — tạo đơn mượn khẩn cấp, bỏ qua toàn bộ quy trình DRAFT/PENDING/APPROVED.
