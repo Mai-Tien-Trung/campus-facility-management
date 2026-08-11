@@ -253,6 +253,22 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
 
     @Override
     @Transactional(readOnly = true)
+    public void validateWarehouseHandoverDetail(UUID approvedBorrowId, UUID detailId) {
+        WarehouseHandoverEligibilityResponse eligibility = getWarehouseHandoverEligibility(approvedBorrowId);
+        WarehouseHandoverEligibilityResponse.LineEligibility line = eligibility.getLines().stream()
+                .filter(item -> item.getDetailId().equals(detailId))
+                .findFirst()
+                .orElseThrow(() -> new ResourceNotFoundException("Detail not found: " + detailId));
+
+        if (!line.isCanConfirmFromWarehouse()) {
+            throw new BadRequestException(line.getReason() != null
+                    ? line.getReason()
+                    : "Không thể bàn giao dòng thiết bị này từ kho. Cần chờ bàn giao từ đơn quá hạn.");
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public void validateAssetHandoverCreate(UUID overdueBorrowId, UUID fromDetailId) {
         BorrowRequest overdueBorrow = borrowRequestRepository.findById(overdueBorrowId)
                 .orElseThrow(() -> new ResourceNotFoundException("Borrow request not found: " + overdueBorrowId));

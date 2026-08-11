@@ -1,15 +1,20 @@
 package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.*;
+import com.capstone.campus_facility_management.dto.request.CancelAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.CompleteAuditSessionRequest;
-import com.capstone.campus_facility_management.dto.request.CreateAuditRequest;
 import com.capstone.campus_facility_management.dto.request.CreateAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.ScanSkuRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateItemQuantityRequest;
 import com.capstone.campus_facility_management.dto.response.AuditSessionDetailResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionBatchBreakdownResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionBorrowExplanationResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionEquipmentReportResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionItemResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionReportResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionBatchScanSummaryResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionEquipmentScanSummaryResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionScanResultResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionScanSummaryResponse;
 import com.capstone.campus_facility_management.entity.*;
@@ -19,7 +24,6 @@ import com.capstone.campus_facility_management.exception.ResourceNotFoundExcepti
 import com.capstone.campus_facility_management.repository.*;
 import com.capstone.campus_facility_management.repository.projection.SessionStatsProjection;
 import com.capstone.campus_facility_management.service.AuditSessionService;
-import com.capstone.campus_facility_management.service.EquipmentAuditService;
 import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -44,6 +48,12 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class AuditSessionServiceImpl implements AuditSessionService {
 
+    private static final List<SkuStatus> SERIAL_AUDIT_SCOPE_STATUSES = List.of(
+            SkuStatus.AVAILABLE,
+            SkuStatus.BORROWED,
+            SkuStatus.RESERVED
+    );
+
     private final AuditSessionRepository sessionRepository;
     private final AuditSessionItemRepository itemRepository;
     private final EquipmentRepository equipmentRepository;
@@ -51,8 +61,8 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     private final ImportBatchRepository importBatchRepository;
     private final EquipmentAuditRepository auditRepository;
     private final UserRepository userRepository;
+    private final BorrowRequestDetailRepository borrowRequestDetailRepository;
     private final EquipmentSkuLogService skuLogService;
-    private final EquipmentAuditService equipmentAuditService;
     private final AuditSessionScanRepository scanRepository;
 
     // ────────────────────────────────────────────────────────────────────────
@@ -61,9 +71,9 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     @Override
     @Transactional
     public AuditSessionResponse createSession(CreateAuditSessionRequest request) {
-        if (request.getBatchId() != null && request.getScope() == AuditScope.BY_SERIAL) {
-            throw new BadRequestException("batchId chỉ áp dụng cho phiếu kiểm kê BY_QUANTITY.");
-        }
+        List<UUID> requestedEquipmentIds = normalizeRequestedEquipmentIds(request);
+        validateCreateFilters(request);
+        assertNoOpenSession();
 
         UUID createdBy = getCurrentUserId();
 
@@ -77,7 +87,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         session = sessionRepository.save(session);
 
         // 2. Query equipment theo scope
-        List<Equipment> equipments = queryEquipmentByScope(request);
+        List<Equipment> equipments = queryEquipmentByScope(request, requestedEquipmentIds);
 
         // Guard: không có thiết bị nào phù hợp scope
         if (equipments.isEmpty()) {
@@ -89,7 +99,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         List<AuditSessionItem> items = new ArrayList<>();
         for (Equipment equipment : equipments) {
             if (equipment.getManagementType() == ManagementType.BY_QUANTITY) {
-                items.addAll(buildByQuantityItems(session.getId(), equipment, request.getBatchId()));
+                items.addAll(buildByQuantityItems(session.getId(), equipment));
             } else {
                 items.addAll(buildBySerialItems(session.getId(), equipment));
             }
@@ -224,8 +234,10 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     public byte[] exportScanTemplate(UUID sessionId) {
         AuditSession session = getSessionOrThrow(sessionId);
         List<SerialAuditContext> serialContexts = getSerialAuditContexts(sessionId);
-        List<BatchAuditContext> batchContexts = getBatchAuditContexts(sessionId);
-        if (serialContexts.isEmpty() && batchContexts.isEmpty()) {
+        List<QuantityAuditContext> quantityContexts = getQuantityAuditContexts(sessionId);
+        List<BatchAuditContext> legacyBatchContexts = getBatchAuditContexts(sessionId);
+        List<BatchAuditContext> labelContexts = getQuantityLabelContexts(quantityContexts, legacyBatchContexts);
+        if (serialContexts.isEmpty() && labelContexts.isEmpty()) {
             throw new BadRequestException("Phiếu kiểm kê không có dữ liệu để tạo template scan.");
         }
 
@@ -299,15 +311,15 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 }
             }
 
-            if (!batchContexts.isEmpty()) {
-                Sheet expectedSheet = workbook.createSheet("Expected labels");
+            if (!labelContexts.isEmpty()) {
+                Sheet expectedSheet = workbook.createSheet("Reference labels");
                 String[] expectedHeaders = {
                         "Mã tem",
                         "Mã lô",
                         "STT trong lô",
                         "Tên thiết bị",
-                        "Số lượng hệ thống",
-                        "Số lượng lô"
+                        "Số lượng cần có trong kho",
+                        "Số lượng tem của lô"
                 };
                 Row expectedHeader = expectedSheet.createRow(0);
                 for (int i = 0; i < expectedHeaders.length; i++) {
@@ -315,7 +327,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 }
 
                 int rowIndex = 1;
-                for (BatchAuditContext context : batchContexts) {
+                for (BatchAuditContext context : labelContexts) {
                     for (int sequence = 1; sequence <= context.batch().getQuantity(); sequence++) {
                         Row row = expectedSheet.createRow(rowIndex++);
                         String labelNo = context.formatLabelNo(sequence);
@@ -341,7 +353,8 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                     "Mở sheet Scan input.",
                     "Đặt con trỏ vào ô A2.",
                     "Scan liên tục mã SKU BY_SERIAL hoặc mã tem lô BY_QUANTITY vào cột Mã đã quét.",
-                    "Không cần sửa các sheet Expected serials / Expected labels.",
+                    "Không cần sửa các sheet Expected serials / Reference labels.",
+                    "Với BY_QUANTITY, mã tem lô dùng để đếm và tham khảo lô; kết luận chính thức theo tổng số lượng thiết bị trong kho.",
                     "Lưu file và import lại vào hệ thống."
             };
             for (int i = 0; i < guideLines.length; i++) {
@@ -371,8 +384,10 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         assertInProgress(session);
 
         List<SerialAuditContext> serialContexts = getSerialAuditContexts(sessionId);
-        List<BatchAuditContext> contexts = getBatchAuditContexts(sessionId);
-        if (serialContexts.isEmpty() && contexts.isEmpty()) {
+        List<QuantityAuditContext> quantityContexts = getQuantityAuditContexts(sessionId);
+        List<BatchAuditContext> legacyBatchContexts = getBatchAuditContexts(sessionId);
+        List<BatchAuditContext> labelContexts = getQuantityLabelContexts(quantityContexts, legacyBatchContexts);
+        if (serialContexts.isEmpty() && labelContexts.isEmpty()) {
             throw new BadRequestException("Phiếu kiểm kê không có dữ liệu để import mã scan.");
         }
 
@@ -383,6 +398,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
 
         UUID scannedBy = getCurrentUserId();
         scanRepository.deleteByAuditSessionId(sessionId);
+        scanRepository.flush();
         resetSerialScanState(serialContexts);
 
         Map<String, SerialAuditContext> contextBySkuCode = serialContexts.stream()
@@ -391,9 +407,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                         context -> normalizeScanCode(context.scanCode()),
                         context -> context,
                         (first, ignored) -> first));
-        Map<UUID, BatchAuditContext> contextByItemId = contexts.stream()
-                .collect(Collectors.toMap(context -> context.item().getId(), context -> context));
-        Map<String, BatchAuditContext> contextByBatchCode = contexts.stream()
+        Map<String, BatchAuditContext> contextByBatchCode = labelContexts.stream()
                 .collect(Collectors.toMap(
                         context -> normalizeScanCode(context.batch().getBatchCode()),
                         context -> context,
@@ -444,7 +458,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                     .toList());
         }
 
-        for (BatchAuditContext context : contexts) {
+        for (BatchAuditContext context : legacyBatchContexts) {
             Set<String> validLabels = validLabelsByItem.getOrDefault(context.item().getId(), Set.of());
             for (int sequence = 1; sequence <= context.batch().getQuantity(); sequence++) {
                 String expectedCode = context.labelCode(sequence);
@@ -466,21 +480,37 @@ public class AuditSessionServiceImpl implements AuditSessionService {
             itemRepository.save(item);
         }
 
+        for (QuantityAuditContext context : quantityContexts) {
+            Set<String> validLabels = validLabelsByItem.getOrDefault(context.item().getId(), Set.of());
+            AuditSessionItem item = context.item();
+            item.setCountedQuantity(validLabels.size());
+            itemRepository.save(item);
+        }
+
         scanRepository.saveAll(scans);
         log.info("Imported audit scan codes: sessionId={}, scannedRows={}, totalResults={}",
                 sessionId, scannedCodes.size(), scans.size());
 
-        return buildScanSummary(sessionId, contextByItemId, scanRepository.findByAuditSessionId(sessionId));
+        return buildScanSummary(
+                sessionId,
+                serialContexts,
+                quantityContexts,
+                legacyBatchContexts,
+                scanRepository.findByAuditSessionId(sessionId));
     }
 
     @Override
     @Transactional(readOnly = true)
     public AuditSessionScanSummaryResponse getScanSummary(UUID sessionId) {
         getSessionOrThrow(sessionId);
-        List<BatchAuditContext> contexts = getBatchAuditContexts(sessionId);
-        Map<UUID, BatchAuditContext> contextByItemId = contexts.stream()
-                .collect(Collectors.toMap(context -> context.item().getId(), context -> context));
-        return buildScanSummary(sessionId, contextByItemId, scanRepository.findByAuditSessionId(sessionId));
+        List<QuantityAuditContext> quantityContexts = getQuantityAuditContexts(sessionId);
+        List<BatchAuditContext> legacyBatchContexts = getBatchAuditContexts(sessionId);
+        return buildScanSummary(
+                sessionId,
+                getSerialAuditContexts(sessionId),
+                quantityContexts,
+                legacyBatchContexts,
+                scanRepository.findByAuditSessionId(sessionId));
     }
 
     @Override
@@ -505,6 +535,59 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         return page.map(scan -> toScanResultResponse(scan, equipmentNameCache));
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public AuditSessionReportResponse getAuditReport(UUID sessionId) {
+        AuditSession session = getSessionOrThrow(sessionId);
+        List<SerialAuditContext> serialContexts = getSerialAuditContexts(sessionId);
+        List<QuantityAuditContext> quantityContexts = getQuantityAuditContexts(sessionId);
+        List<BatchAuditContext> legacyBatchContexts = getBatchAuditContexts(sessionId);
+        List<AuditSessionScan> scans = scanRepository.findByAuditSessionId(sessionId);
+
+        AuditSessionScanSummaryResponse scanSummary = buildScanSummary(
+                sessionId,
+                serialContexts,
+                quantityContexts,
+                legacyBatchContexts,
+                scans);
+        List<AuditSessionEquipmentReportResponse> equipmentReports = buildEquipmentReports(
+                scanSummary.getEquipments(),
+                scans);
+
+        int totalExpectedQuantity = equipmentReports.stream()
+                .map(AuditSessionEquipmentReportResponse::getExpectedInWarehouse)
+                .filter(Objects::nonNull)
+                .reduce(0, Integer::sum);
+        boolean allCounted = equipmentReports.stream()
+                .allMatch(report -> report.getCountedQuantity() != null);
+        Integer totalCountedQuantity = allCounted
+                ? equipmentReports.stream()
+                        .map(AuditSessionEquipmentReportResponse::getCountedQuantity)
+                        .reduce(0, Integer::sum)
+                : null;
+        Integer totalVariance = totalCountedQuantity == null
+                ? null
+                : totalCountedQuantity - totalExpectedQuantity;
+
+        return AuditSessionReportResponse.builder()
+                .sessionId(sessionId)
+                .session(toSessionResponse(session))
+                .generatedAt(OffsetDateTime.now())
+                .totalEquipments(equipmentReports.size())
+                .matchedEquipmentCount(countEquipmentStatus(equipmentReports, "MATCHED"))
+                .shortageEquipmentCount(countEquipmentStatus(equipmentReports, "SHORTAGE"))
+                .surplusEquipmentCount(countEquipmentStatus(equipmentReports, "SURPLUS"))
+                .reviewEquipmentCount(countEquipmentStatus(equipmentReports, "NEEDS_REVIEW"))
+                .notImportedEquipmentCount(countEquipmentStatus(equipmentReports, "NOT_IMPORTED"))
+                .totalExpectedQuantity(totalExpectedQuantity)
+                .totalCountedQuantity(totalCountedQuantity)
+                .totalVariance(totalVariance)
+                .scanIssueCount(countReportScanIssues(scanSummary))
+                .scanSummary(scanSummary)
+                .equipments(equipmentReports)
+                .build();
+    }
+
     // ────────────────────────────────────────────────────────────────────────
     // A8 — Complete phiếu → cập nhật kho
     // ────────────────────────────────────────────────────────────────────────
@@ -515,6 +598,9 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         assertInProgress(session);
 
         UUID adminId = getCurrentUserId();
+        validateInventorySnapshotStillCurrent(sessionId);
+        validateNoCriticalScanIssues(sessionId);
+        validateConfirmedQuantityLosses(sessionId, request);
         validateConfirmedMissingLabels(sessionId, request);
         validateConfirmedMissingSkuCodes(sessionId, request);
         Set<String> confirmedLostSkuCodes = new HashSet<>(normalizeSubmittedSkuCodes(request));
@@ -540,8 +626,307 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     }
 
     // ────────────────────────────────────────────────────────────────────────
+    // A9 — Hủy phiếu IN_PROGRESS
+    // ────────────────────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public AuditSessionResponse cancelSession(UUID sessionId, CancelAuditSessionRequest request) {
+        AuditSession session = getSessionOrThrow(sessionId);
+        assertInProgress(session);
+
+        UUID adminId = getCurrentUserId();
+        appendCancellationNotes(session, request);
+        session.setStatus(AuditSessionStatus.CANCELLED);
+        session.setCancelledAt(OffsetDateTime.now());
+        session.setCancelledBy(adminId);
+        sessionRepository.save(session);
+
+        log.info("Phiếu kiểm kê đã hủy: sessionId={}, cancelledBy={}", sessionId, adminId);
+        return toSessionResponse(session);
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
     // Private helpers
     // ────────────────────────────────────────────────────────────────────────
+
+    private void assertNoOpenSession() {
+        if (sessionRepository.existsByStatus(AuditSessionStatus.IN_PROGRESS)) {
+            throw new ConflictException(
+                    "Đang có phiếu kiểm kê IN_PROGRESS. Vui lòng hoàn tất hoặc hủy phiếu hiện tại trước khi tạo phiếu mới.");
+        }
+    }
+
+    private void validateInventorySnapshotStillCurrent(UUID sessionId) {
+        List<AuditSessionItem> items = itemRepository.findAllBySessionId(sessionId);
+        if (items.isEmpty()) {
+            return;
+        }
+
+        List<String> conflicts = new ArrayList<>();
+        validateQuantitySnapshotStillCurrent(items, conflicts);
+        validateSerialSnapshotStillCurrent(items, conflicts);
+
+        if (!conflicts.isEmpty()) {
+            throw new ConflictException(
+                    "Dữ liệu kho đã thay đổi sau khi tạo phiếu kiểm kê: "
+                            + previewLabels(conflicts)
+                            + ". Vui lòng tạo phiếu kiểm kê mới để lấy snapshot hiện tại.");
+        }
+    }
+
+    private void validateQuantitySnapshotStillCurrent(
+            List<AuditSessionItem> items,
+            List<String> conflicts
+    ) {
+        List<AuditSessionItem> quantityItems = items.stream()
+                .filter(item -> item.getSkuId() == null)
+                .toList();
+        if (quantityItems.isEmpty()) {
+            return;
+        }
+
+        Set<UUID> equipmentIds = quantityItems.stream()
+                .map(AuditSessionItem::getEquipmentId)
+                .collect(Collectors.toSet());
+        Map<UUID, Equipment> equipmentMap = equipmentRepository.findAllById(equipmentIds).stream()
+                .collect(Collectors.toMap(Equipment::getId, equipment -> equipment));
+        Map<UUID, String> equipmentNames = equipmentMap.values().stream()
+                .collect(Collectors.toMap(Equipment::getId, Equipment::getName));
+
+        Set<UUID> batchIds = quantityItems.stream()
+                .map(AuditSessionItem::getBatchId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<UUID, ImportBatch> batchMap = importBatchRepository.findAllById(batchIds).stream()
+                .collect(Collectors.toMap(ImportBatch::getId, batch -> batch));
+
+        for (AuditSessionItem item : quantityItems) {
+            String equipmentLabel = formatEquipmentLabel(item.getEquipmentId(), equipmentNames);
+            if (item.getBatchId() == null) {
+                Equipment equipment = equipmentMap.get(item.getEquipmentId());
+                if (equipment == null) {
+                    conflicts.add(equipmentLabel + " không còn tồn tại hoặc đã bị xóa");
+                    continue;
+                }
+
+                int snapshotQuantity = resolveQuantityItemSystemQuantity(item);
+                int currentExpectedQuantity = resolveExpectedWarehouseQuantity(equipment);
+                if (snapshotQuantity != currentExpectedQuantity) {
+                    conflicts.add(equipmentLabel
+                            + " expected đổi từ " + snapshotQuantity
+                            + " sang " + currentExpectedQuantity);
+                }
+                continue;
+            }
+
+            ImportBatch batch = batchMap.get(item.getBatchId());
+            if (batch == null) {
+                conflicts.add(equipmentLabel + " có lô kiểm kê không còn tồn tại: " + item.getBatchId());
+                continue;
+            }
+            if (item.getSystemQuantity() != null
+                    && !Objects.equals(item.getSystemQuantity(), batch.getUsableQuantity())) {
+                conflicts.add(equipmentLabel
+                        + " / " + batch.getBatchCode()
+                        + " usable đổi từ " + item.getSystemQuantity()
+                        + " sang " + batch.getUsableQuantity());
+            }
+        }
+    }
+
+    private void validateSerialSnapshotStillCurrent(
+            List<AuditSessionItem> items,
+            List<String> conflicts
+    ) {
+        List<AuditSessionItem> serialItems = items.stream()
+                .filter(item -> item.getSkuId() != null)
+                .toList();
+        if (serialItems.isEmpty()) {
+            return;
+        }
+
+        Set<UUID> skuIds = serialItems.stream()
+                .map(AuditSessionItem::getSkuId)
+                .collect(Collectors.toSet());
+        Map<UUID, EquipmentSku> skuMap = skuRepository.findAllById(skuIds).stream()
+                .collect(Collectors.toMap(EquipmentSku::getId, sku -> sku));
+
+        Set<SkuStatus> expectedWarehouseStatuses = EnumSet.of(SkuStatus.AVAILABLE);
+        Set<SkuStatus> expectedOutsideStatuses = EnumSet.of(
+                SkuStatus.BORROWED,
+                SkuStatus.RESERVED
+        );
+
+        for (AuditSessionItem item : serialItems) {
+            EquipmentSku sku = skuMap.get(item.getSkuId());
+            String skuLabel = item.getSkuCode() == null ? String.valueOf(item.getSkuId()) : item.getSkuCode();
+            if (sku == null) {
+                conflicts.add("SKU " + skuLabel + " không còn tồn tại");
+                continue;
+            }
+
+            SkuStatus currentStatus = sku.getStatus();
+            if (item.isAutoConfirmed()) {
+                if (!expectedOutsideStatuses.contains(currentStatus)) {
+                    conflicts.add("SKU " + skuLabel
+                            + " đã đổi trạng thái từ ngoài kho sang " + currentStatus);
+                }
+            } else if (!expectedWarehouseStatuses.contains(currentStatus)) {
+                conflicts.add("SKU " + skuLabel
+                        + " đã đổi trạng thái trong khi kiểm kê: " + currentStatus);
+            }
+        }
+    }
+
+    private void validateNoCriticalScanIssues(UUID sessionId) {
+        Set<AuditScanResult> criticalResults = EnumSet.of(
+                AuditScanResult.UNKNOWN,
+                AuditScanResult.WRONG_BATCH,
+                AuditScanResult.OUT_OF_RANGE,
+                AuditScanResult.INVALID_FORMAT,
+                AuditScanResult.INVALID_TYPE
+        );
+
+        Map<AuditScanResult, Long> issueCounts = scanRepository.findByAuditSessionId(sessionId).stream()
+                .filter(scan -> criticalResults.contains(scan.getScanResult()))
+                .collect(Collectors.groupingBy(
+                        AuditSessionScan::getScanResult,
+                        () -> new EnumMap<>(AuditScanResult.class),
+                        Collectors.counting()));
+
+        if (issueCounts.isEmpty()) {
+            return;
+        }
+
+        String detail = issueCounts.entrySet().stream()
+                .sorted(Comparator.comparing(entry -> entry.getKey().ordinal()))
+                .map(entry -> entry.getKey() + "=" + entry.getValue())
+                .collect(Collectors.joining(", "));
+        throw new BadRequestException(
+                "Phiếu kiểm kê còn mã scan cần xử lý trước khi complete: "
+                        + detail
+                        + ". Vui lòng kiểm tra file scan và import lại.");
+    }
+
+    private void validateConfirmedQuantityLosses(UUID sessionId, CompleteAuditSessionRequest request) {
+        List<AuditSessionItem> quantityItems = itemRepository.findAllBySessionId(sessionId).stream()
+                .filter(item -> item.getSkuId() == null)
+                .toList();
+        Map<UUID, CompleteAuditSessionRequest.ConfirmedQuantityLoss> submittedLosses =
+                normalizeSubmittedQuantityLosses(request);
+
+        if (quantityItems.isEmpty()) {
+            if (!submittedLosses.isEmpty()) {
+                throw new BadRequestException(
+                        "Phiếu kiểm kê không có thiết bị BY_QUANTITY, không cần gửi confirmedQuantityLosses.");
+            }
+            return;
+        }
+
+        Set<UUID> equipmentIds = quantityItems.stream()
+                .map(AuditSessionItem::getEquipmentId)
+                .collect(Collectors.toSet());
+        Map<UUID, String> equipmentNames = equipmentRepository.findAllById(equipmentIds).stream()
+                .collect(Collectors.toMap(Equipment::getId, Equipment::getName));
+
+        List<String> notCountedItems = new ArrayList<>();
+        List<String> surplusItems = new ArrayList<>();
+        Map<UUID, Integer> requiredLosses = new LinkedHashMap<>();
+
+        for (AuditSessionItem item : quantityItems) {
+            String equipmentLabel = formatEquipmentLabel(item.getEquipmentId(), equipmentNames);
+            if (item.getCountedQuantity() == null) {
+                notCountedItems.add(equipmentLabel);
+                continue;
+            }
+            if (item.getCountedQuantity() < 0) {
+                throw new BadRequestException(
+                        "Số lượng kiểm kê của " + equipmentLabel + " không được âm.");
+            }
+
+            if (item.getBatchId() != null) {
+                continue;
+            }
+
+            int expectedQuantity = resolveQuantityItemSystemQuantity(item);
+            int countedQuantity = item.getCountedQuantity();
+            if (countedQuantity > expectedQuantity) {
+                surplusItems.add(equipmentLabel
+                        + " thừa " + (countedQuantity - expectedQuantity)
+                        + " (" + countedQuantity + "/" + expectedQuantity + ")");
+            } else if (countedQuantity < expectedQuantity) {
+                requiredLosses.merge(
+                        item.getEquipmentId(),
+                        expectedQuantity - countedQuantity,
+                        Integer::sum);
+            }
+        }
+
+        if (!notCountedItems.isEmpty()) {
+            throw new BadRequestException(
+                    "Còn thiết bị BY_QUANTITY chưa có kết quả kiểm kê: "
+                            + previewLabels(notCountedItems));
+        }
+        if (!surplusItems.isEmpty()) {
+            throw new BadRequestException(
+                    "Có thiết bị BY_QUANTITY scan/đếm nhiều hơn số lượng cần có trong kho: "
+                            + previewLabels(surplusItems)
+                            + ". Hệ thống không tự động cộng tồn từ kiểm kê, vui lòng kiểm tra lại dữ liệu trước.");
+        }
+
+        if (requiredLosses.isEmpty()) {
+            if (!submittedLosses.isEmpty()) {
+                throw new BadRequestException(
+                        "Phiếu kiểm kê không có thiết bị BY_QUANTITY bị thiếu, không cần gửi confirmedQuantityLosses.");
+            }
+            return;
+        }
+
+        if (submittedLosses.isEmpty()) {
+            throw new BadRequestException(
+                    "Còn " + requiredLosses.size()
+                            + " thiết bị BY_QUANTITY bị thiếu số lượng. Admin cần xác nhận confirmedQuantityLosses trước khi complete.");
+        }
+
+        List<String> invalidEquipments = submittedLosses.keySet().stream()
+                .filter(equipmentId -> !requiredLosses.containsKey(equipmentId))
+                .map(equipmentId -> formatEquipmentLabel(equipmentId, equipmentNames))
+                .toList();
+        if (!invalidEquipments.isEmpty()) {
+            throw new BadRequestException(
+                    "confirmedQuantityLosses có thiết bị không thuộc danh sách thiếu số lượng: "
+                            + previewLabels(invalidEquipments));
+        }
+
+        List<String> missingConfirmations = new ArrayList<>();
+        List<String> quantityMismatches = new ArrayList<>();
+        for (Map.Entry<UUID, Integer> entry : requiredLosses.entrySet()) {
+            UUID equipmentId = entry.getKey();
+            int requiredLostQuantity = entry.getValue();
+            CompleteAuditSessionRequest.ConfirmedQuantityLoss submittedLoss = submittedLosses.get(equipmentId);
+            String equipmentLabel = formatEquipmentLabel(equipmentId, equipmentNames);
+            if (submittedLoss == null) {
+                missingConfirmations.add(equipmentLabel + " thiếu " + requiredLostQuantity);
+                continue;
+            }
+            if (!Objects.equals(submittedLoss.getLostQuantity(), requiredLostQuantity)) {
+                quantityMismatches.add(equipmentLabel
+                        + " cần xác nhận " + requiredLostQuantity
+                        + " nhưng nhận " + submittedLoss.getLostQuantity());
+            }
+        }
+
+        if (!missingConfirmations.isEmpty()) {
+            throw new BadRequestException(
+                    "Vẫn còn thiết bị BY_QUANTITY thiếu số lượng chưa được xác nhận: "
+                            + previewLabels(missingConfirmations));
+        }
+        if (!quantityMismatches.isEmpty()) {
+            throw new BadRequestException(
+                    "confirmedQuantityLosses có số lượng xác nhận không khớp kết quả kiểm kê: "
+                            + previewLabels(quantityMismatches));
+        }
+    }
 
     private void validateConfirmedMissingLabels(UUID sessionId, CompleteAuditSessionRequest request) {
         List<AuditSessionScan> missingScans = scanRepository
@@ -618,14 +1003,14 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     }
 
     private void validateConfirmedMissingSkuCodes(UUID sessionId, CompleteAuditSessionRequest request) {
-        List<AuditSessionScan> missingScans = scanRepository
-                .findByAuditSessionIdAndScanResult(sessionId, AuditScanResult.MISSING);
-        List<AuditSessionScan> missingSerialScans = missingScans.stream()
-                .filter(this::isSerialMissingScan)
+        List<AuditSessionItem> missingSerialItems = itemRepository.findAllBySessionId(sessionId).stream()
+                .filter(item -> item.getSkuId() != null)
+                .filter(item -> !item.isAutoConfirmed())
+                .filter(item -> !Boolean.TRUE.equals(item.getIsFound()))
                 .toList();
         List<String> submittedSkuCodes = normalizeSubmittedSkuCodes(request);
 
-        if (missingSerialScans.isEmpty()) {
+        if (missingSerialItems.isEmpty()) {
             if (!submittedSkuCodes.isEmpty()) {
                 throw new BadRequestException(
                         "Phiếu kiểm kê không có SKU MISSING, không cần gửi confirmedLostSkuCodes.");
@@ -635,14 +1020,14 @@ public class AuditSessionServiceImpl implements AuditSessionService {
 
         if (submittedSkuCodes.isEmpty()) {
             throw new BadRequestException(
-                    "Còn " + missingSerialScans.size()
+                    "Còn " + missingSerialItems.size()
                             + " SKU MISSING. Admin cần xác nhận confirmedLostSkuCodes trước khi complete.");
         }
 
-        Map<String, AuditSessionScan> missingBySkuCode = missingSerialScans.stream()
+        Map<String, AuditSessionItem> missingBySkuCode = missingSerialItems.stream()
                 .collect(Collectors.toMap(
-                        scan -> normalizeScanCode(scan.getLabelCode()),
-                        scan -> scan,
+                        item -> normalizeScanCode(item.getSkuCode()),
+                        item -> item,
                         (first, ignored) -> first));
 
         List<String> invalidSkuCodes = submittedSkuCodes.stream()
@@ -699,6 +1084,57 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 .toList();
     }
 
+    private Map<UUID, CompleteAuditSessionRequest.ConfirmedQuantityLoss> normalizeSubmittedQuantityLosses(
+            CompleteAuditSessionRequest request
+    ) {
+        if (request == null || request.getConfirmedQuantityLosses() == null) {
+            return Map.of();
+        }
+
+        Map<UUID, CompleteAuditSessionRequest.ConfirmedQuantityLoss> lossesByEquipment = new LinkedHashMap<>();
+        List<String> invalidRows = new ArrayList<>();
+        List<UUID> duplicatedEquipmentIds = new ArrayList<>();
+
+        for (int index = 0; index < request.getConfirmedQuantityLosses().size(); index++) {
+            CompleteAuditSessionRequest.ConfirmedQuantityLoss loss =
+                    request.getConfirmedQuantityLosses().get(index);
+            if (loss == null) {
+                continue;
+            }
+
+            int rowNumber = index + 1;
+            if (loss.getEquipmentId() == null) {
+                invalidRows.add("row " + rowNumber + " thiếu equipmentId");
+                continue;
+            }
+            if (loss.getLostQuantity() == null || loss.getLostQuantity() <= 0) {
+                invalidRows.add("row " + rowNumber + " lostQuantity phải > 0");
+                continue;
+            }
+            if (lossesByEquipment.putIfAbsent(loss.getEquipmentId(), loss) != null) {
+                duplicatedEquipmentIds.add(loss.getEquipmentId());
+            }
+        }
+
+        if (!invalidRows.isEmpty()) {
+            throw new BadRequestException(
+                    "confirmedQuantityLosses không hợp lệ: " + previewLabels(invalidRows));
+        }
+        if (!duplicatedEquipmentIds.isEmpty()) {
+            throw new BadRequestException(
+                    "confirmedQuantityLosses bị trùng equipmentId: " + previewIds(duplicatedEquipmentIds));
+        }
+        return lossesByEquipment;
+    }
+
+    private String formatEquipmentLabel(UUID equipmentId, Map<UUID, String> equipmentNames) {
+        String equipmentName = equipmentNames.get(equipmentId);
+        if (equipmentName == null || equipmentName.isBlank()) {
+            return String.valueOf(equipmentId);
+        }
+        return equipmentName + " (" + equipmentId + ")";
+    }
+
     private String previewLabels(List<String> labels) {
         int previewSize = Math.min(labels.size(), 10);
         String preview = String.join(", ", labels.subList(0, previewSize));
@@ -714,6 +1150,19 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         }
 
         String noteToAppend = "[Complete] " + request.getNotes().trim();
+        if (session.getNotes() == null || session.getNotes().isBlank()) {
+            session.setNotes(noteToAppend);
+        } else {
+            session.setNotes(session.getNotes() + "\n" + noteToAppend);
+        }
+    }
+
+    private void appendCancellationNotes(AuditSession session, CancelAuditSessionRequest request) {
+        if (request == null || request.getReason() == null || request.getReason().isBlank()) {
+            return;
+        }
+
+        String noteToAppend = "[Cancel] " + request.getReason().trim();
         if (session.getNotes() == null || session.getNotes().isBlank()) {
             session.setNotes(noteToAppend);
         } else {
@@ -748,6 +1197,58 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                         "Không thể resolve lô/thiết bị cho item kiểm kê: " + item.getId());
             }
             contexts.add(new BatchAuditContext(item, batch, equipment));
+        }
+        return contexts;
+    }
+
+    private List<QuantityAuditContext> getQuantityAuditContexts(UUID sessionId) {
+        List<AuditSessionItem> items = itemRepository.findAllBySessionId(sessionId).stream()
+                .filter(item -> item.getSkuId() == null)
+                .filter(item -> item.getBatchId() == null)
+                .toList();
+        if (items.isEmpty()) {
+            return List.of();
+        }
+
+        Set<UUID> equipmentIds = items.stream()
+                .map(AuditSessionItem::getEquipmentId)
+                .collect(Collectors.toSet());
+        Map<UUID, Equipment> equipmentMap = equipmentRepository.findAllById(equipmentIds).stream()
+                .collect(Collectors.toMap(Equipment::getId, equipment -> equipment));
+
+        List<QuantityAuditContext> contexts = new ArrayList<>();
+        for (AuditSessionItem item : items) {
+            Equipment equipment = equipmentMap.get(item.getEquipmentId());
+            if (equipment == null) {
+                throw new ResourceNotFoundException(
+                        "Không thể resolve thiết bị cho item kiểm kê số lượng: " + item.getId());
+            }
+            contexts.add(new QuantityAuditContext(item, equipment));
+        }
+        return contexts;
+    }
+
+    private List<BatchAuditContext> getQuantityLabelContexts(
+            List<QuantityAuditContext> quantityContexts,
+            List<BatchAuditContext> legacyBatchContexts
+    ) {
+        if (quantityContexts.isEmpty()) {
+            return new ArrayList<>(legacyBatchContexts);
+        }
+
+        List<BatchAuditContext> contexts = new ArrayList<>();
+        for (QuantityAuditContext quantityContext : quantityContexts) {
+            List<ImportBatch> batches = importBatchRepository
+                    .findByEquipmentIdOrderByCreatedAtDesc(quantityContext.equipment().getId());
+            for (ImportBatch batch : batches) {
+                if (batch.getQuantity() <= 0) {
+                    continue;
+                }
+                contexts.add(new BatchAuditContext(
+                        quantityContext.item(),
+                        batch,
+                        quantityContext.equipment()));
+            }
         }
         return contexts;
     }
@@ -1021,9 +1522,241 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 .build();
     }
 
+    private List<AuditSessionEquipmentReportResponse> buildEquipmentReports(
+            List<AuditSessionEquipmentScanSummaryResponse> equipmentSummaries,
+            List<AuditSessionScan> scans
+    ) {
+        if (equipmentSummaries == null || equipmentSummaries.isEmpty()) {
+            return List.of();
+        }
+
+        Set<UUID> equipmentIds = equipmentSummaries.stream()
+                .map(AuditSessionEquipmentScanSummaryResponse::getEquipmentId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<UUID, List<AuditSessionScan>> scansByEquipmentId = scans.stream()
+                .filter(scan -> scan.getEquipmentId() != null)
+                .collect(Collectors.groupingBy(AuditSessionScan::getEquipmentId));
+        Map<UUID, List<AuditSessionBorrowExplanationResponse>> borrowExplanations =
+                buildBorrowExplanations(equipmentIds);
+        Map<UUID, List<AuditSessionBatchBreakdownResponse>> batchBreakdowns =
+                buildBatchBreakdowns(scans, equipmentIds);
+
+        return equipmentSummaries.stream()
+                .map(summary -> {
+                    UUID equipmentId = summary.getEquipmentId();
+                    List<AuditSessionScan> equipmentScans = scansByEquipmentId.getOrDefault(
+                            equipmentId, List.of());
+                    List<AuditSessionBorrowExplanationResponse> borrows =
+                            borrowExplanations.getOrDefault(equipmentId, List.of());
+                    int activeBorrowedQuantity = summary.getManagementType() == ManagementType.BY_QUANTITY
+                            ? borrows.stream()
+                                    .map(AuditSessionBorrowExplanationResponse::getQuantity)
+                                    .filter(Objects::nonNull)
+                                    .reduce(0, Integer::sum)
+                            : defaultInt(summary.getAutoConfirmedCount());
+                    int activeExportedQuantity = 0;
+                    int excludedFromWarehouseQuantity = activeBorrowedQuantity + activeExportedQuantity;
+                    Integer expectedInWarehouse = summary.getExpectedQuantity();
+                    boolean notImported = "NOT_IMPORTED".equals(summary.getStatus());
+                    Integer countedQuantity = notImported ? null : summary.getCountedQuantity();
+                    Integer systemTotalQuantity = expectedInWarehouse == null
+                            ? null
+                            : expectedInWarehouse + excludedFromWarehouseQuantity;
+                    Integer variance = countedQuantity == null || expectedInWarehouse == null
+                            ? null
+                            : countedQuantity - expectedInWarehouse;
+                    int scanIssueCount = defaultInt(summary.getWrongBatchCount())
+                            + defaultInt(summary.getOutOfRangeCount())
+                            + defaultInt(summary.getInvalidFormatCount())
+                            + defaultInt(summary.getInvalidTypeCount());
+
+                    return AuditSessionEquipmentReportResponse.builder()
+                            .equipmentId(equipmentId)
+                            .equipmentName(summary.getEquipmentName())
+                            .managementType(summary.getManagementType())
+                            .auditSessionItemIds(summary.getAuditSessionItemIds())
+                            .systemTotalQuantity(systemTotalQuantity)
+                            .activeBorrowedQuantity(activeBorrowedQuantity)
+                            .activeExportedQuantity(activeExportedQuantity)
+                            .excludedFromWarehouseQuantity(excludedFromWarehouseQuantity)
+                            .expectedInWarehouse(expectedInWarehouse)
+                            .countedQuantity(countedQuantity)
+                            .variance(variance)
+                            .rawScanRows((int) equipmentScans.stream()
+                                    .filter(scan -> scan.getScanResult() != AuditScanResult.MISSING)
+                                    .count())
+                            .validCount(summary.getValidCount())
+                            .duplicateScanCount(summary.getDuplicateCount())
+                            .missingCount(summary.getMissingCount())
+                            .scanIssueCount(scanIssueCount)
+                            .autoConfirmedCount(summary.getAutoConfirmedCount())
+                            .status(summary.getStatus())
+                            .requiresConfirmation(!"MATCHED".equals(summary.getStatus()))
+                            .borrowExplanations(borrows)
+                            .batchBreakdown(batchBreakdowns.getOrDefault(equipmentId, List.of()))
+                            .batchConclusionMode("REFERENCE_ONLY")
+                            .build();
+                })
+                .toList();
+    }
+
+    private Map<UUID, List<AuditSessionBorrowExplanationResponse>> buildBorrowExplanations(
+            Set<UUID> equipmentIds
+    ) {
+        if (equipmentIds == null || equipmentIds.isEmpty()) {
+            return Map.of();
+        }
+
+        List<BorrowRequestDetail> details = borrowRequestDetailRepository
+                .findHandedOverOutstandingDetailsByEquipmentIds(
+                        new ArrayList<>(equipmentIds),
+                        List.of(
+                                BorrowStatus.APPROVED,
+                                BorrowStatus.BORROWED,
+                                BorrowStatus.OVERDUE,
+                                BorrowStatus.RETURNING));
+        Set<UUID> requesterIds = details.stream()
+                .map(BorrowRequestDetail::getBorrowRequest)
+                .filter(Objects::nonNull)
+                .map(BorrowRequest::getRequesterId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<UUID, User> userMap = requesterIds.isEmpty()
+                ? Map.of()
+                : userRepository.findAllById(requesterIds).stream()
+                        .collect(Collectors.toMap(User::getId, user -> user));
+
+        return details.stream()
+                .collect(Collectors.groupingBy(
+                        detail -> detail.getEquipment().getId(),
+                        LinkedHashMap::new,
+                        Collectors.mapping(
+                                detail -> toBorrowExplanation(detail, userMap),
+                                Collectors.toList())));
+    }
+
+    private AuditSessionBorrowExplanationResponse toBorrowExplanation(
+            BorrowRequestDetail detail,
+            Map<UUID, User> userMap
+    ) {
+        BorrowRequest request = detail.getBorrowRequest();
+        User requester = request == null ? null : userMap.get(request.getRequesterId());
+        return AuditSessionBorrowExplanationResponse.builder()
+                .requestId(request != null ? request.getId() : null)
+                .requestCode(request != null ? shortBorrowCode(request.getId()) : null)
+                .requesterId(request != null ? request.getRequesterId() : null)
+                .requesterName(requester != null ? requester.getFullName() : null)
+                .requesterEmail(requester != null ? requester.getEmail() : null)
+                .quantity(detail.effectiveOutstandingQuantity())
+                .status(request != null ? request.getStatus() : null)
+                .expectedBorrowDate(request != null ? request.getExpectedBorrowDate() : null)
+                .expectedReturnDate(request != null ? request.getExpectedReturnDate() : null)
+                .build();
+    }
+
+    private Map<UUID, List<AuditSessionBatchBreakdownResponse>> buildBatchBreakdowns(
+            List<AuditSessionScan> scans,
+            Set<UUID> sessionEquipmentIds
+    ) {
+        Map<UUID, Map<String, Integer>> scannedByEquipmentAndBatch = new LinkedHashMap<>();
+        for (AuditSessionScan scan : scans) {
+            if (scan.getScanResult() != AuditScanResult.VALID
+                    || scan.getEquipmentId() == null
+                    || scan.getLabelNo() == null) {
+                continue;
+            }
+
+            ParsedLabelCode parsed = parseByLastDash(scan.getLabelCode());
+            if (parsed == null || parsed.batchCode().isBlank()) {
+                continue;
+            }
+            scannedByEquipmentAndBatch
+                    .computeIfAbsent(scan.getEquipmentId(), ignored -> new LinkedHashMap<>())
+                    .merge(parsed.batchCode(), 1, Integer::sum);
+        }
+        if (scannedByEquipmentAndBatch.isEmpty()) {
+            return Map.of();
+        }
+
+        List<UUID> equipmentIds = scannedByEquipmentAndBatch.keySet().stream()
+                .filter(sessionEquipmentIds::contains)
+                .toList();
+        Map<String, ImportBatch> batchByKey = equipmentIds.isEmpty()
+                ? Map.of()
+                : importBatchRepository.findByEquipmentIds(equipmentIds).stream()
+                        .collect(Collectors.toMap(
+                                batch -> batchLookupKey(batch.getEquipment().getId(), batch.getBatchCode()),
+                                batch -> batch,
+                                (first, ignored) -> first));
+
+        Map<UUID, List<AuditSessionBatchBreakdownResponse>> result = new LinkedHashMap<>();
+        for (Map.Entry<UUID, Map<String, Integer>> equipmentEntry : scannedByEquipmentAndBatch.entrySet()) {
+            UUID equipmentId = equipmentEntry.getKey();
+            if (!sessionEquipmentIds.contains(equipmentId)) {
+                continue;
+            }
+
+            List<AuditSessionBatchBreakdownResponse> breakdowns = equipmentEntry.getValue().entrySet().stream()
+                    .sorted(Map.Entry.comparingByKey())
+                    .map(batchEntry -> {
+                        ImportBatch batch = batchByKey.get(batchLookupKey(equipmentId, batchEntry.getKey()));
+                        return AuditSessionBatchBreakdownResponse.builder()
+                                .batchId(batch != null ? batch.getId() : null)
+                                .batchCode(batchEntry.getKey())
+                                .scannedQuantity(batchEntry.getValue())
+                                .warrantyStartedAt(batch != null ? batch.getWarrantyStartedAt() : null)
+                                .warrantyExpiresAt(batch != null ? batch.getWarrantyExpiresAt() : null)
+                                .contractNumber(batch != null ? batch.getContractNumber() : null)
+                                .supplier(batch != null ? batch.getSupplier() : null)
+                                .note(batch != null ? batch.getNote() : null)
+                                .conclusionMode("REFERENCE_ONLY")
+                                .build();
+                    })
+                    .toList();
+            result.put(equipmentId, breakdowns);
+        }
+        return result;
+    }
+
+    private String batchLookupKey(UUID equipmentId, String batchCode) {
+        return equipmentId + "::" + normalizeScanCode(batchCode);
+    }
+
+    private int countEquipmentStatus(
+            List<AuditSessionEquipmentReportResponse> reports,
+            String status
+    ) {
+        return (int) reports.stream()
+                .filter(report -> Objects.equals(report.getStatus(), status))
+                .count();
+    }
+
+    private int countReportScanIssues(AuditSessionScanSummaryResponse summary) {
+        return summary.getUnknownCount()
+                + summary.getWrongBatchCount()
+                + summary.getOutOfRangeCount()
+                + summary.getInvalidFormatCount()
+                + summary.getInvalidTypeCount();
+    }
+
+    private int defaultInt(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    private String shortBorrowCode(UUID id) {
+        if (id == null) {
+            return null;
+        }
+        String hex = id.toString().replace("-", "");
+        return "#" + hex.substring(0, Math.min(8, hex.length())).toUpperCase(Locale.ROOT);
+    }
+
     private AuditSessionScanSummaryResponse buildScanSummary(
             UUID sessionId,
-            Map<UUID, BatchAuditContext> contextByItemId,
+            List<SerialAuditContext> serialContexts,
+            List<QuantityAuditContext> quantityContexts,
+            List<BatchAuditContext> legacyBatchContexts,
             List<AuditSessionScan> scans
     ) {
         Map<AuditScanResult, Long> counts = scans.stream()
@@ -1035,8 +1768,36 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         Map<UUID, List<AuditSessionScan>> scansByItemId = scans.stream()
                 .filter(scan -> scan.getAuditSessionItem() != null)
                 .collect(Collectors.groupingBy(scan -> scan.getAuditSessionItem().getId()));
+        Map<UUID, List<AuditSessionScan>> scansByEquipmentId = scans.stream()
+                .filter(scan -> scan.getEquipmentId() != null)
+                .collect(Collectors.groupingBy(AuditSessionScan::getEquipmentId));
 
-        List<AuditSessionBatchScanSummaryResponse> batches = contextByItemId.values().stream()
+        List<AuditSessionBatchScanSummaryResponse> quantitySummaries = quantityContexts.stream()
+                .sorted(Comparator.comparing(context -> context.equipment().getName()))
+                .map(context -> {
+                    List<AuditSessionScan> itemScans = scansByItemId.getOrDefault(
+                            context.item().getId(), List.of());
+                    int validCount = countResult(itemScans, AuditScanResult.VALID);
+                    Integer countedQuantity = context.item().getCountedQuantity();
+                    Integer missingCount = countedQuantity == null || context.item().getSystemQuantity() == null
+                            ? null
+                            : Math.max(0, context.item().getSystemQuantity() - countedQuantity);
+                    return AuditSessionBatchScanSummaryResponse.builder()
+                            .auditSessionItemId(context.item().getId())
+                            .equipmentId(context.equipment().getId())
+                            .equipmentName(context.equipment().getName())
+                            .batchId(null)
+                            .batchCode(null)
+                            .systemQuantity(context.item().getSystemQuantity())
+                            .batchQuantity(null)
+                            .validCount(validCount)
+                            .missingCount(missingCount)
+                            .countedQuantity(countedQuantity)
+                            .build();
+                })
+                .toList();
+
+        List<AuditSessionBatchScanSummaryResponse> legacyBatchSummaries = legacyBatchContexts.stream()
                 .sorted(Comparator
                         .comparing((BatchAuditContext context) -> context.equipment().getName())
                         .thenComparing(context -> context.batch().getBatchCode()))
@@ -1059,14 +1820,33 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                             .build();
                 })
                 .toList();
+        List<AuditSessionBatchScanSummaryResponse> batches = new ArrayList<>();
+        batches.addAll(quantitySummaries);
+        batches.addAll(legacyBatchSummaries);
 
         int totalScannedRows = scans.stream()
                 .filter(scan -> scan.getScanResult() != AuditScanResult.MISSING)
                 .mapToInt(scan -> 1)
                 .sum();
-        int updatedItemCount = (int) contextByItemId.values().stream()
-                .filter(context -> context.item().getCountedQuantity() != null)
-                .count();
+        Set<UUID> updatedItemIds = new HashSet<>();
+        quantityContexts.stream()
+                .map(QuantityAuditContext::item)
+                .filter(item -> item.getCountedQuantity() != null)
+                .map(AuditSessionItem::getId)
+                .forEach(updatedItemIds::add);
+        legacyBatchContexts.stream()
+                .map(BatchAuditContext::item)
+                .filter(item -> item.getCountedQuantity() != null)
+                .map(AuditSessionItem::getId)
+                .forEach(updatedItemIds::add);
+
+        List<AuditSessionEquipmentScanSummaryResponse> equipments = new ArrayList<>();
+        equipments.addAll(buildSerialEquipmentSummaries(serialContexts, scansByEquipmentId));
+        equipments.addAll(buildQuantityEquipmentSummaries(quantityContexts, scansByEquipmentId));
+        equipments.addAll(buildLegacyQuantityEquipmentSummaries(legacyBatchContexts, scansByEquipmentId));
+        equipments.sort(Comparator.comparing(
+                AuditSessionEquipmentScanSummaryResponse::getEquipmentName,
+                Comparator.nullsLast(String::compareTo)));
 
         return AuditSessionScanSummaryResponse.builder()
                 .sessionId(sessionId)
@@ -1079,9 +1859,245 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 .outOfRangeCount(getCount(counts, AuditScanResult.OUT_OF_RANGE))
                 .invalidFormatCount(getCount(counts, AuditScanResult.INVALID_FORMAT))
                 .invalidTypeCount(getCount(counts, AuditScanResult.INVALID_TYPE))
-                .updatedItemCount(updatedItemCount)
+                .updatedItemCount(updatedItemIds.size())
                 .batches(batches)
+                .equipments(equipments)
                 .build();
+    }
+
+    private List<AuditSessionEquipmentScanSummaryResponse> buildSerialEquipmentSummaries(
+            List<SerialAuditContext> serialContexts,
+            Map<UUID, List<AuditSessionScan>> scansByEquipmentId
+    ) {
+        Map<UUID, List<SerialAuditContext>> contextsByEquipment = serialContexts.stream()
+                .collect(Collectors.groupingBy(
+                        context -> context.equipment().getId(),
+                        LinkedHashMap::new,
+                        Collectors.toList()));
+
+        return contextsByEquipment.values().stream()
+                .map(contexts -> {
+                    Equipment equipment = contexts.getFirst().equipment();
+                    List<AuditSessionScan> equipmentScans = scansByEquipmentId.getOrDefault(
+                            equipment.getId(), List.of());
+                    int autoConfirmedCount = (int) contexts.stream()
+                            .filter(context -> !context.requiredToScan())
+                            .count();
+                    int expectedQuantity = contexts.size() - autoConfirmedCount;
+                    int foundItemCount = (int) contexts.stream()
+                            .filter(SerialAuditContext::requiredToScan)
+                            .map(SerialAuditContext::item)
+                            .filter(item -> Boolean.TRUE.equals(item.getIsFound()))
+                            .count();
+                    int validScanCount = countResult(equipmentScans, AuditScanResult.VALID);
+                    int validCount = Math.max(validScanCount, foundItemCount);
+                    int countedQuantity = validCount;
+                    Integer missingCount;
+                    if (expectedQuantity == 0) {
+                        missingCount = 0;
+                    } else if (equipmentScans.isEmpty() && foundItemCount == 0) {
+                        missingCount = null;
+                    } else {
+                        int importedMissingCount = countResult(equipmentScans, AuditScanResult.MISSING);
+                        missingCount = importedMissingCount > 0
+                                ? importedMissingCount
+                                : Math.max(0, expectedQuantity - countedQuantity);
+                    }
+                    int duplicateCount = countResult(equipmentScans, AuditScanResult.DUPLICATE);
+                    int wrongBatchCount = countResult(equipmentScans, AuditScanResult.WRONG_BATCH);
+                    int outOfRangeCount = countResult(equipmentScans, AuditScanResult.OUT_OF_RANGE);
+                    int invalidFormatCount = countResult(equipmentScans, AuditScanResult.INVALID_FORMAT);
+                    int invalidTypeCount = countResult(equipmentScans, AuditScanResult.INVALID_TYPE);
+
+                    return AuditSessionEquipmentScanSummaryResponse.builder()
+                            .equipmentId(equipment.getId())
+                            .equipmentName(equipment.getName())
+                            .managementType(ManagementType.BY_SERIAL)
+                            .auditSessionItemIds(contexts.stream()
+                                    .map(context -> context.item().getId())
+                                    .toList())
+                            .expectedQuantity(expectedQuantity)
+                            .countedQuantity(countedQuantity)
+                            .autoConfirmedCount(autoConfirmedCount)
+                            .validCount(validCount)
+                            .duplicateCount(duplicateCount)
+                            .missingCount(missingCount)
+                            .wrongBatchCount(wrongBatchCount)
+                            .outOfRangeCount(outOfRangeCount)
+                            .invalidFormatCount(invalidFormatCount)
+                            .invalidTypeCount(invalidTypeCount)
+                            .status(resolvePreviewStatus(
+                                    expectedQuantity,
+                                    countedQuantity,
+                                    missingCount,
+                                    duplicateCount,
+                                    wrongBatchCount,
+                                    outOfRangeCount,
+                                    invalidFormatCount,
+                                    invalidTypeCount,
+                                    expectedQuantity > 0 && equipmentScans.isEmpty() && foundItemCount == 0))
+                            .build();
+                })
+                .toList();
+    }
+
+    private List<AuditSessionEquipmentScanSummaryResponse> buildQuantityEquipmentSummaries(
+            List<QuantityAuditContext> quantityContexts,
+            Map<UUID, List<AuditSessionScan>> scansByEquipmentId
+    ) {
+        return quantityContexts.stream()
+                .map(context -> {
+                    AuditSessionItem item = context.item();
+                    Equipment equipment = context.equipment();
+                    List<AuditSessionScan> equipmentScans = scansByEquipmentId.getOrDefault(
+                            equipment.getId(), List.of());
+                    Integer expectedQuantity = item.getSystemQuantity();
+                    Integer countedQuantity = item.getCountedQuantity();
+                    Integer missingCount = countedQuantity == null || expectedQuantity == null
+                            ? null
+                            : Math.max(0, expectedQuantity - countedQuantity);
+                    int validCount = countResult(equipmentScans, AuditScanResult.VALID);
+                    int duplicateCount = countResult(equipmentScans, AuditScanResult.DUPLICATE);
+                    int wrongBatchCount = countResult(equipmentScans, AuditScanResult.WRONG_BATCH);
+                    int outOfRangeCount = countResult(equipmentScans, AuditScanResult.OUT_OF_RANGE);
+                    int invalidFormatCount = countResult(equipmentScans, AuditScanResult.INVALID_FORMAT);
+                    int invalidTypeCount = countResult(equipmentScans, AuditScanResult.INVALID_TYPE);
+
+                    return AuditSessionEquipmentScanSummaryResponse.builder()
+                            .equipmentId(equipment.getId())
+                            .equipmentName(equipment.getName())
+                            .managementType(ManagementType.BY_QUANTITY)
+                            .auditSessionItemIds(List.of(item.getId()))
+                            .expectedQuantity(expectedQuantity)
+                            .countedQuantity(countedQuantity)
+                            .autoConfirmedCount(0)
+                            .validCount(validCount)
+                            .duplicateCount(duplicateCount)
+                            .missingCount(missingCount)
+                            .wrongBatchCount(wrongBatchCount)
+                            .outOfRangeCount(outOfRangeCount)
+                            .invalidFormatCount(invalidFormatCount)
+                            .invalidTypeCount(invalidTypeCount)
+                            .status(resolvePreviewStatus(
+                                    expectedQuantity,
+                                    countedQuantity,
+                                    missingCount,
+                                    duplicateCount,
+                                    wrongBatchCount,
+                                    outOfRangeCount,
+                                    invalidFormatCount,
+                                    invalidTypeCount,
+                                    countedQuantity == null && equipmentScans.isEmpty()))
+                            .build();
+                })
+                .toList();
+    }
+
+    private List<AuditSessionEquipmentScanSummaryResponse> buildLegacyQuantityEquipmentSummaries(
+            List<BatchAuditContext> legacyBatchContexts,
+            Map<UUID, List<AuditSessionScan>> scansByEquipmentId
+    ) {
+        Map<UUID, List<BatchAuditContext>> contextsByEquipment = legacyBatchContexts.stream()
+                .collect(Collectors.groupingBy(
+                        context -> context.equipment().getId(),
+                        LinkedHashMap::new,
+                        Collectors.toList()));
+
+        return contextsByEquipment.values().stream()
+                .map(contexts -> {
+                    Equipment equipment = contexts.getFirst().equipment();
+                    List<AuditSessionScan> equipmentScans = scansByEquipmentId.getOrDefault(
+                            equipment.getId(), List.of());
+                    Integer expectedQuantity = contexts.stream()
+                            .map(BatchAuditContext::item)
+                            .map(AuditSessionItem::getSystemQuantity)
+                            .filter(Objects::nonNull)
+                            .reduce(0, Integer::sum);
+                    boolean anyCounted = contexts.stream()
+                            .map(BatchAuditContext::item)
+                            .anyMatch(item -> item.getCountedQuantity() != null);
+                    Integer countedQuantity = anyCounted
+                            ? contexts.stream()
+                                    .map(BatchAuditContext::item)
+                                    .map(AuditSessionItem::getCountedQuantity)
+                                    .filter(Objects::nonNull)
+                                    .reduce(0, Integer::sum)
+                            : null;
+                    Integer missingCount = anyCounted
+                            ? countResult(equipmentScans, AuditScanResult.MISSING)
+                            : null;
+                    int validCount = countResult(equipmentScans, AuditScanResult.VALID);
+                    int duplicateCount = countResult(equipmentScans, AuditScanResult.DUPLICATE);
+                    int wrongBatchCount = countResult(equipmentScans, AuditScanResult.WRONG_BATCH);
+                    int outOfRangeCount = countResult(equipmentScans, AuditScanResult.OUT_OF_RANGE);
+                    int invalidFormatCount = countResult(equipmentScans, AuditScanResult.INVALID_FORMAT);
+                    int invalidTypeCount = countResult(equipmentScans, AuditScanResult.INVALID_TYPE);
+
+                    return AuditSessionEquipmentScanSummaryResponse.builder()
+                            .equipmentId(equipment.getId())
+                            .equipmentName(equipment.getName())
+                            .managementType(ManagementType.BY_QUANTITY)
+                            .auditSessionItemIds(contexts.stream()
+                                    .map(context -> context.item().getId())
+                                    .toList())
+                            .expectedQuantity(expectedQuantity)
+                            .countedQuantity(countedQuantity)
+                            .autoConfirmedCount(0)
+                            .validCount(validCount)
+                            .duplicateCount(duplicateCount)
+                            .missingCount(missingCount)
+                            .wrongBatchCount(wrongBatchCount)
+                            .outOfRangeCount(outOfRangeCount)
+                            .invalidFormatCount(invalidFormatCount)
+                            .invalidTypeCount(invalidTypeCount)
+                            .status(resolvePreviewStatus(
+                                    expectedQuantity,
+                                    countedQuantity,
+                                    missingCount,
+                                    duplicateCount,
+                                    wrongBatchCount,
+                                    outOfRangeCount,
+                                    invalidFormatCount,
+                                    invalidTypeCount,
+                                    !anyCounted && equipmentScans.isEmpty()))
+                            .build();
+                })
+                .toList();
+    }
+
+    private String resolvePreviewStatus(
+            Integer expectedQuantity,
+            Integer countedQuantity,
+            Integer missingCount,
+            int duplicateCount,
+            int wrongBatchCount,
+            int outOfRangeCount,
+            int invalidFormatCount,
+            int invalidTypeCount,
+            boolean notImported
+    ) {
+        if (notImported) {
+            return "NOT_IMPORTED";
+        }
+        int reviewIssues = wrongBatchCount
+                + outOfRangeCount
+                + invalidFormatCount
+                + invalidTypeCount;
+        if (reviewIssues > 0) {
+            return "NEEDS_REVIEW";
+        }
+        if (countedQuantity == null) {
+            return "NOT_IMPORTED";
+        }
+
+        int expected = expectedQuantity == null ? 0 : expectedQuantity;
+        if ((missingCount != null && missingCount > 0) || countedQuantity < expected) {
+            return "SHORTAGE";
+        }
+        if (countedQuantity > expected) {
+            return "SURPLUS";
+        }
+        return "MATCHED";
     }
 
     private int countResult(List<AuditSessionScan> scans, AuditScanResult result) {
@@ -1139,6 +2155,12 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         }
     }
 
+    private record QuantityAuditContext(
+            AuditSessionItem item,
+            Equipment equipment
+    ) {
+    }
+
     private record BatchAuditContext(
             AuditSessionItem item,
             ImportBatch batch,
@@ -1166,9 +2188,8 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     /**
      * Hoàn tất các item BY_QUANTITY.
      *
-     * <p>Phase 1 chuyển BY_QUANTITY sang 1 item / batch. Vì vậy không được dùng
-     * countedQuantity của từng item để set thẳng totalQuantity của equipment.
-     * Thay vào đó cập nhật usable/lost ở batch rồi aggregate delta theo equipment.</p>
+     * <p>Phiếu mới từ Phase 2 dùng 1 item / equipment và cập nhật tổng thiết bị.
+     * Nhánh batch vẫn được giữ để các phiếu cũ đã tạo theo lô có thể complete bình thường.</p>
      */
     private void handleByQuantityComplete(
             AuditSession session,
@@ -1178,13 +2199,23 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         if (byQuantityItems.isEmpty()) return;
 
         Map<UUID, Integer> equipmentDeltas = new HashMap<>();
-        List<AuditSessionItem> legacyItems = new ArrayList<>();
 
         for (AuditSessionItem item : byQuantityItems) {
             if (item.getCountedQuantity() == null) continue;
 
             if (item.getBatchId() == null) {
-                legacyItems.add(item);
+                int systemQuantity = resolveQuantityItemSystemQuantity(item);
+                int delta = item.getCountedQuantity() - systemQuantity;
+                if (delta == 0) continue;
+                if (delta > 0) {
+                    throw new BadRequestException(
+                            "Số lượng kiểm kê BY_QUANTITY không được vượt quá số lượng cần có trong kho. "
+                                    + "Hệ thống không tự động cộng tồn từ phiếu kiểm kê.");
+                }
+
+                equipmentDeltas.merge(item.getEquipmentId(), delta, Integer::sum);
+                log.info("BY_QUANTITY equipment total audit: equipmentId={}, counted={}, system={}, delta={}",
+                        item.getEquipmentId(), item.getCountedQuantity(), systemQuantity, delta);
                 continue;
             }
 
@@ -1218,16 +2249,6 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                     batch.getBatchCode(), counted, systemQuantity, delta);
         }
 
-        for (AuditSessionItem legacyItem : legacyItems) {
-            CreateAuditRequest auditRequest = new CreateAuditRequest();
-            auditRequest.setEquipmentId(legacyItem.getEquipmentId());
-            auditRequest.setNewQty(legacyItem.getCountedQuantity());
-            auditRequest.setReason("Kiểm kê định kỳ — phiếu: " + session.getName());
-            equipmentAuditService.createAudit(auditRequest, session.getId());
-            log.info("BY_QUANTITY legacy audit: equipmentId={}, newQty={}",
-                    legacyItem.getEquipmentId(), legacyItem.getCountedQuantity());
-        }
-
         for (Map.Entry<UUID, Integer> entry : equipmentDeltas.entrySet()) {
             int totalDelta = entry.getValue();
             if (totalDelta == 0) continue;
@@ -1248,7 +2269,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                     .equipment(equipment)
                     .previousQty(previousQty)
                     .newQty(newQty)
-                    .reason("Kiểm kê định kỳ theo lô — phiếu: " + session.getName()
+                    .reason("Kiểm kê định kỳ theo số lượng trong kho — phiếu: " + session.getName()
                             + " (delta=" + totalDelta + ")")
                     .createdBy(adminId)
                     .sessionId(session.getId())
@@ -1291,17 +2312,15 @@ public class AuditSessionServiceImpl implements AuditSessionService {
             if (sku == null || sku.getStatus() == SkuStatus.LOST) continue;
 
             SkuStatus fromStatus = sku.getStatus();
-            if (fromStatus == SkuStatus.BORROWED || fromStatus == SkuStatus.RESERVED) {
+            if (fromStatus != SkuStatus.AVAILABLE) {
                 skippedStatusChangedCount++;
-                log.warn("Skip marking SKU {} as LOST because current status is {} (audit session {})",
+                log.warn("Skip marking SKU {} as LOST because it is no longer AVAILABLE. Current status is {} (audit session {})",
                         sku.getSkuCode(), fromStatus, sessionId);
                 continue;
             }
 
             actualLostCount++;
-            if (fromStatus == SkuStatus.AVAILABLE) {
-                availableDelta--;
-            }
+            availableDelta--;
 
             sku.setStatus(SkuStatus.LOST);
             skuRepository.save(sku);
@@ -1320,7 +2339,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
 
         if (actualLostCount == 0) {
             if (skippedStatusChangedCount > 0) {
-                log.warn("BY_SERIAL audit complete skipped {} confirmed SKU(s) due to current BORROWED/RESERVED status: equipmentId={}",
+                log.warn("BY_SERIAL audit complete skipped {} confirmed SKU(s) because current status is not AVAILABLE: equipmentId={}",
                         skippedStatusChangedCount, equipmentId);
             }
             return;
@@ -1348,69 +2367,132 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     }
 
     /**
-     * Query equipment theo AuditScope — Fix 1: dùng query thẳng trong repository,
+     * Guard các filter chưa hỗ trợ khi tạo phiếu.
+     */
+    private void validateCreateFilters(CreateAuditSessionRequest request) {
+        if (request.getBatchId() == null) {
+            return;
+        }
+        throw new BadRequestException(
+                "Phiếu kiểm kê BY_QUANTITY Phase 2 kiểm theo tổng thiết bị, không hỗ trợ batchId khi tạo phiếu.");
+    }
+
+    private List<UUID> normalizeRequestedEquipmentIds(CreateAuditSessionRequest request) {
+        List<UUID> equipmentIds = request.getEquipmentIds() == null
+                ? List.of()
+                : request.getEquipmentIds().stream()
+                        .filter(Objects::nonNull)
+                        .distinct()
+                        .toList();
+
+        if (request.getEquipmentId() != null && !equipmentIds.isEmpty()) {
+            throw new BadRequestException("Chỉ gửi equipmentId hoặc equipmentIds, không gửi đồng thời.");
+        }
+
+        if (request.getEquipmentId() != null) {
+            return List.of(request.getEquipmentId());
+        }
+        return equipmentIds;
+    }
+
+    /**
+     * Query equipment theo AuditScope — dùng query thẳng trong repository,
      * không load toàn bộ rồi filter trong Java.
      */
-    private List<Equipment> queryEquipmentByScope(CreateAuditSessionRequest request) {
+    private List<Equipment> queryEquipmentByScope(
+            CreateAuditSessionRequest request,
+            List<UUID> requestedEquipmentIds) {
         ManagementType managementType = switch (request.getScope()) {
             case ALL -> null;
             case BY_SERIAL -> ManagementType.BY_SERIAL;
             case BY_QUANTITY -> ManagementType.BY_QUANTITY;
         };
+        if (!requestedEquipmentIds.isEmpty()) {
+            List<Equipment> equipments = equipmentRepository.findAuditCandidatesByIds(
+                    managementType,
+                    request.getCategoryId(),
+                    requestedEquipmentIds);
+            validateAllRequestedEquipmentsMatched(requestedEquipmentIds, equipments);
+            return equipments;
+        }
         return equipmentRepository.findAuditCandidates(
                 managementType,
                 request.getCategoryId(),
-                request.getEquipmentId());
+                null);
+    }
+
+    private void validateAllRequestedEquipmentsMatched(List<UUID> requestedEquipmentIds, List<Equipment> equipments) {
+        Set<UUID> foundIds = equipments.stream()
+                .map(Equipment::getId)
+                .collect(Collectors.toSet());
+
+        List<UUID> invalidIds = requestedEquipmentIds.stream()
+                .filter(id -> !foundIds.contains(id))
+                .toList();
+        if (!invalidIds.isEmpty()) {
+            throw new BadRequestException(
+                    "Một số thiết bị không tồn tại, đã bị xóa hoặc không phù hợp scope/danh mục: "
+                            + previewIds(invalidIds));
+        }
+    }
+
+    private String previewIds(List<UUID> ids) {
+        int previewSize = Math.min(ids.size(), 10);
+        String preview = ids.subList(0, previewSize).stream()
+                .map(UUID::toString)
+                .collect(Collectors.joining(", "));
+        if (ids.size() > previewSize) {
+            return preview + ", ...";
+        }
+        return preview;
     }
 
     /**
      * Tạo AuditSessionItem cho thiết bị BY_QUANTITY.
-     * Phase 1: ưu tiên 1 row / lô nhập còn usableQuantity.
-     * Fallback legacy: nếu thiết bị có tồn nhưng chưa có batch, vẫn tạo 1 row / equipment.
+     * Phase 3: một row / equipment, batchId = null, systemQuantity = số lượng dự kiến trong kho.
      */
-    private List<AuditSessionItem> buildByQuantityItems(UUID sessionId, Equipment equipment, UUID requestedBatchId) {
-        List<ImportBatch> batches;
-        if (requestedBatchId != null) {
-            batches = importBatchRepository.findById(requestedBatchId)
-                    .filter(batch -> batch.getEquipment().getId().equals(equipment.getId()))
-                    .filter(batch -> batch.getUsableQuantity() > 0)
-                    .map(List::of)
-                    .orElse(List.of());
-        } else {
-            batches = importBatchRepository
-                    .findByEquipmentIdAndUsableQuantityGreaterThanOrderByCreatedAtDesc(equipment.getId(), 0);
+    private List<AuditSessionItem> buildByQuantityItems(UUID sessionId, Equipment equipment) {
+        if (equipment.getTotalQuantity() <= 0) {
+            return List.of();
         }
 
-        if (batches.isEmpty()) {
-            if (equipment.getTotalQuantity() <= 0) {
-                return List.of();
-            }
-            return List.of(AuditSessionItem.builder()
-                    .sessionId(sessionId)
-                    .equipmentId(equipment.getId())
-                    .systemQuantity(equipment.getTotalQuantity())
-                    .build());
-        }
+        int expectedWarehouseQuantity = resolveExpectedWarehouseQuantity(equipment);
+        return List.of(AuditSessionItem.builder()
+                .sessionId(sessionId)
+                .equipmentId(equipment.getId())
+                .systemQuantity(expectedWarehouseQuantity)
+                .build());
+    }
 
-        return batches.stream()
-                .map(batch -> AuditSessionItem.builder()
-                        .sessionId(sessionId)
-                        .equipmentId(equipment.getId())
-                        .batchId(batch.getId())
-                        .systemQuantity(batch.getUsableQuantity())
-                        .build())
-                .toList();
+    private int resolveExpectedWarehouseQuantity(Equipment equipment) {
+        int handedOverOutstanding = borrowRequestDetailRepository
+                .sumHandedOverOutstandingQuantity(equipment.getId());
+        int expectedWarehouseQuantity = Math.max(0, equipment.getTotalQuantity() - handedOverOutstanding);
+        if (handedOverOutstanding > 0) {
+            log.info("BY_QUANTITY expected warehouse snapshot: equipmentId={}, total={}, handedOverOutstanding={}, expected={}",
+                    equipment.getId(), equipment.getTotalQuantity(), handedOverOutstanding, expectedWarehouseQuantity);
+        }
+        return expectedWarehouseQuantity;
+    }
+
+    private int resolveQuantityItemSystemQuantity(AuditSessionItem item) {
+        if (item.getSystemQuantity() != null) {
+            return item.getSystemQuantity();
+        }
+        Equipment equipment = equipmentRepository.findById(item.getEquipmentId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy thiết bị: " + item.getEquipmentId()));
+        return equipment.getTotalQuantity();
     }
 
     /**
-     * Tạo AuditSessionItem cho từng SKU của thiết bị BY_SERIAL (status != LOST).
-     * BORROWED/RESERVED → is_found = true, isAutoConfirmed = true.
-     * AVAILABLE/MAINTENANCE/DAMAGED → is_found = null, isAutoConfirmed = false.
+     * Tạo AuditSessionItem cho từng SKU trong phạm vi kiểm kê kho.
+     * AVAILABLE cần scan; BORROWED/RESERVED được auto-confirm để giải thích hàng đang ngoài kho.
+     * DAMAGED/MAINTENANCE/LOST không thuộc phạm vi kiểm kê kho khả dụng.
      */
     private List<AuditSessionItem> buildBySerialItems(UUID sessionId, Equipment equipment) {
-        // Fix 1: query thẳng status != LOST, không load toàn bộ rồi filter trong Java
         List<EquipmentSku> skus = skuRepository
-                .findByEquipmentIdAndStatusNot(equipment.getId(), SkuStatus.LOST);
+                .findByEquipmentIdAndStatusIn(equipment.getId(), SERIAL_AUDIT_SCOPE_STATUSES);
 
         return skus.stream().map(sku -> {
             boolean autoConfirmed = sku.getStatus() == SkuStatus.BORROWED
@@ -1430,8 +2512,10 @@ public class AuditSessionServiceImpl implements AuditSessionService {
      * Guard: chỉ cho phép thao tác khi phiếu IN_PROGRESS.
      */
     private void assertInProgress(AuditSession session) {
-        if (session.getStatus() == AuditSessionStatus.COMPLETED) {
-            throw new ConflictException("Phiếu kiểm kê đã hoàn thành, không thể chỉnh sửa.");
+        if (session.getStatus() != AuditSessionStatus.IN_PROGRESS) {
+            throw new ConflictException(
+                    "Phiếu kiểm kê đang ở trạng thái " + session.getStatus()
+                            + ", không thể tiếp tục thao tác.");
         }
     }
 
@@ -1467,6 +2551,12 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                     .map(u -> u.getFullName() != null ? u.getFullName() : u.getEmail())
                     .orElse("Unknown");
         }
+        String cancelledByName = null;
+        if (session.getCancelledBy() != null) {
+            cancelledByName = userRepository.findById(session.getCancelledBy())
+                    .map(u -> u.getFullName() != null ? u.getFullName() : u.getEmail())
+                    .orElse("Unknown");
+        }
 
         // Fix 3: 1 query duy nhất thay vì 4 COUNT riêng lẻ
         var stats = itemRepository.countStatsBySessionId(session.getId());
@@ -1478,8 +2568,10 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 .scope(session.getScope())
                 .status(session.getStatus())
                 .createdByName(createdByName)
+                .cancelledByName(cancelledByName)
                 .createdAt(session.getCreatedAt())
                 .completedAt(session.getCompletedAt())
+                .cancelledAt(session.getCancelledAt())
                 .totalItems(stats.getTotalItems())
                 .foundItems(stats.getFoundItems())
                 .pendingItems(stats.getPendingItems())

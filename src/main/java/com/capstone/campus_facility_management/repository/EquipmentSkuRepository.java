@@ -14,6 +14,7 @@ import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -134,21 +135,20 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
     boolean existsByEquipmentId(UUID equipmentId);
 
     /**
-     * Lấy tất cả SKU của 1 thiết bị NGẨOAỊI trừ 1 status cụ thể.
-     * Dùng trong pre-populate AuditSession: lấy tất cả trừ LOST.
-     * Hiệu quả hơn load toàn bộ rồi filter trong Java.
+     * Dùng trong AuditSession mới: chỉ đưa vào phiên các SKU thuộc phạm vi kiểm kê kho.
+     * AVAILABLE cần scan; BORROWED/RESERVED được auto-confirm để giải thích vì sao không scan.
      */
     @Query("""
             SELECT s FROM EquipmentSku s
             JOIN s.equipment e
             WHERE e.id = :equipmentId
               AND e.deletedAt IS NULL
-              AND s.status != :excludedStatus
+              AND s.status IN :statuses
             ORDER BY s.createdAt ASC
             """)
-    List<EquipmentSku> findByEquipmentIdAndStatusNot(
+    List<EquipmentSku> findByEquipmentIdAndStatusIn(
             @Param("equipmentId") UUID equipmentId,
-            @Param("excludedStatus") SkuStatus excludedStatus
+            @Param("statuses") List<SkuStatus> statuses
     );
 
     /**
@@ -221,7 +221,7 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
             JOIN equipment e ON e.id = s.equipment_id
             WHERE s.equipment_id = :equipmentId
               AND e.deleted_at IS NULL
-              AND s.status NOT IN ('DAMAGED', 'LOST', 'MAINTENANCE')
+              AND s.status NOT IN ('DAMAGED', 'LOST', 'MAINTENANCE', 'DISPOSED')
               AND NOT EXISTS (
                 SELECT 1 FROM borrow_items bi
                 JOIN borrow_request_lines brl ON brl.id = bi.borrow_request_detail_id
@@ -387,5 +387,26 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
     long countSkuByEquipmentIdAndStatus(
             @Param("equipmentId") UUID equipmentId,
             @Param("status") SkuStatus status
+    );
+
+    /**
+     * Scheduler tự loại khỏi tài sản hoạt động các SKU hỏng quá hạn xử lý.
+     * Lock nhẹ để tránh 2 scheduler instance xử lý cùng một SKU.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @QueryHints({@QueryHint(name = "jakarta.persistence.lock.timeout", value = "3000")})
+    @Query("""
+            SELECT s FROM EquipmentSku s
+            JOIN FETCH s.equipment e
+            WHERE e.deletedAt IS NULL
+              AND s.status = :status
+              AND s.damagedAt IS NOT NULL
+              AND s.damagedAt <= :cutoff
+            ORDER BY s.damagedAt ASC, s.createdAt ASC
+            """)
+    List<EquipmentSku> findDamagedSkusReadyForDisposal(
+            @Param("status") SkuStatus status,
+            @Param("cutoff") OffsetDateTime cutoff,
+            Pageable pageable
     );
 }

@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.util.List;
 import java.util.UUID;
 
 @Getter
@@ -26,6 +27,9 @@ public class CreateAuditSessionRequest {
 
     /** Optional: giới hạn phiếu theo một thiết bị cụ thể. */
     private UUID equipmentId;
+
+    /** Optional: giới hạn phiếu theo nhiều thiết bị cụ thể. Không gửi đồng thời với equipmentId. */
+    private List<UUID> equipmentIds;
 
     /** Optional: giới hạn phiếu theo một lô nhập cụ thể (chỉ áp dụng BY_QUANTITY Phase 1). */
     private UUID batchId;

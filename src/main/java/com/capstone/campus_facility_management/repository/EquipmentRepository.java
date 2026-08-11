@@ -64,4 +64,17 @@ public interface EquipmentRepository extends JpaRepository<Equipment, UUID>,
             @Param("categoryId") UUID categoryId,
             @Param("equipmentId") UUID equipmentId
     );
+
+    @Query("""
+            SELECT e FROM Equipment e
+            WHERE e.deletedAt IS NULL
+              AND (:managementType IS NULL OR e.managementType = :managementType)
+              AND (:categoryId IS NULL OR e.category.id = :categoryId)
+              AND e.id IN :equipmentIds
+            """)
+    List<Equipment> findAuditCandidatesByIds(
+            @Param("managementType") ManagementType managementType,
+            @Param("categoryId") UUID categoryId,
+            @Param("equipmentIds") List<UUID> equipmentIds
+    );
 }

@@ -22,4 +22,5 @@ public class AuditSessionScanSummaryResponse {
     private int invalidTypeCount;
     private int updatedItemCount;
     private List<AuditSessionBatchScanSummaryResponse> batches;
+    private List<AuditSessionEquipmentScanSummaryResponse> equipments;
 }

@@ -13,6 +13,7 @@ package com.capstone.campus_facility_management.common.enums;
  *   AVAILABLE   → DAMAGED      (Admin xác nhận hỏng hẳn      → available_quantity - 1)
  *   AVAILABLE   → LOST         (Admin xác nhận mất            → available_quantity - 1)
  *   DAMAGED     → AVAILABLE    (Sửa được, đưa lại vào kho    → available_quantity + 1)
+ *   DAMAGED     → DISPOSED     (Hỏng quá hạn xử lý, loại khỏi tài sản hoạt động → total_quantity - 1)
  *   LOST        → AVAILABLE    (Tìm lại được                  → available_quantity + 1)
  * </pre>
  *
@@ -46,5 +47,8 @@ public enum SkuStatus {
     DAMAGED,
 
     /** Đã mất, không tìm thấy */
-    LOST
+    LOST,
+
+    /** Đã loại bỏ/thanh lý khỏi tài sản hoạt động nhưng vẫn giữ lịch sử */
+    DISPOSED
 }

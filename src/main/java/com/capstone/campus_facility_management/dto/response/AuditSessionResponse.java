@@ -21,8 +21,10 @@ public class AuditSessionResponse {
     private AuditSessionStatus status;
 
     private String createdByName;
+    private String cancelledByName;
     private OffsetDateTime createdAt;
     private OffsetDateTime completedAt;
+    private OffsetDateTime cancelledAt;
 
     // ── Progress counters ─────────────────────────────────────────────────────
 
