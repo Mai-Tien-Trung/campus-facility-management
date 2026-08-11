@@ -104,10 +104,14 @@ public class SerialInventoryStrategy implements InventoryReservationStrategy {
             ItemCondition cond = detailSku.getReturnCondition();
             if (cond == ItemCondition.DAMAGED) {
                 sku.setStatus(SkuStatus.DAMAGED);
+                sku.setDamagedAt(OffsetDateTime.now());
+                sku.setDisposedAt(null);
             } else if (cond == ItemCondition.LOST) {
                 sku.setStatus(SkuStatus.LOST);
             } else {
                 sku.setStatus(SkuStatus.AVAILABLE);
+                sku.setDamagedAt(null);
+                sku.setDisposedAt(null);
                 restored++;
             }
         }
@@ -130,8 +134,8 @@ public class SerialInventoryStrategy implements InventoryReservationStrategy {
                 newlyBorrowedFromAvailable++;
             } else {
                 // Safety net: validateWarehouseHandover should have blocked this before we get here.
-                // If we still reach this point it means the SKU is BORROWED by someone else,
-                // DAMAGED, or LOST — physically not in the warehouse.
+                // If we still reach this point it means the SKU is unavailable
+                // (BORROWED by someone else, DAMAGED, LOST, DISPOSED, etc.).
                 throw new BadRequestException(
                         "Không thể bàn giao SKU \"" + sku.getSkuCode()
                                 + "\" từ kho: thiết bị đang ở trạng thái " + sku.getStatus()

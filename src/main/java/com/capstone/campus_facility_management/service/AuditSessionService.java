@@ -2,6 +2,7 @@ package com.capstone.campus_facility_management.service;
 
 import com.capstone.campus_facility_management.dto.request.CreateAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.CompleteAuditSessionRequest;
+import com.capstone.campus_facility_management.dto.request.CancelAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.ScanSkuRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateItemQuantityRequest;
 import com.capstone.campus_facility_management.dto.response.AuditSessionDetailResponse;
@@ -87,4 +88,11 @@ public interface AuditSessionService {
      * Trả 409 nếu phiếu đã COMPLETED.
      */
     AuditSessionResponse completeSession(UUID sessionId, CompleteAuditSessionRequest request);
+
+    /**
+     * Hủy phiếu đang IN_PROGRESS.
+     * Không cập nhật kho, giữ lại items/scans để truy vết và tránh rác phiên đang chạy.
+     * Trả 409 nếu phiếu đã COMPLETED hoặc CANCELLED.
+     */
+    AuditSessionResponse cancelSession(UUID sessionId, CancelAuditSessionRequest request);
 }

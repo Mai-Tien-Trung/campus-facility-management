@@ -440,6 +440,8 @@ public class EquipmentServiceImpl implements EquipmentService {
                 .updatedAt(s.getUpdatedAt())
                 .warrantyExpiresAt(s.getWarrantyExpiresAt())
                 .warrantyStartedAt(s.getWarrantyStartedAt())
+                .damagedAt(s.getDamagedAt())
+                .disposedAt(s.getDisposedAt())
                 .batchId(s.getBatch() != null ? s.getBatch().getId() : null)
                 .batchCode(s.getBatch() != null ? s.getBatch().getBatchCode() : null)
                 .contractNumber(s.getBatch() != null ? s.getBatch().getContractNumber() : null)
@@ -666,6 +668,7 @@ public class EquipmentServiceImpl implements EquipmentService {
 
         // Cập nhật trạng thái SKU
         sku.setStatus(to);
+        applySkuLifecycleTimestamps(sku, from, to);
         if (request.getNotes() != null)
             sku.setNotes(request.getNotes());
         skuRepository.save(sku);
@@ -734,6 +737,26 @@ public class EquipmentServiceImpl implements EquipmentService {
         if (from == SkuStatus.AVAILABLE)
             return -1;
         return 0;
+    }
+
+    private void applySkuLifecycleTimestamps(EquipmentSku sku, SkuStatus from, SkuStatus to) {
+        OffsetDateTime now = OffsetDateTime.now();
+        if (to == SkuStatus.DAMAGED && from != SkuStatus.DAMAGED) {
+            sku.setDamagedAt(now);
+            sku.setDisposedAt(null);
+            return;
+        }
+        if (to == SkuStatus.AVAILABLE) {
+            sku.setDamagedAt(null);
+            sku.setDisposedAt(null);
+            return;
+        }
+        if (to == SkuStatus.DISPOSED) {
+            if (sku.getDamagedAt() == null) {
+                sku.setDamagedAt(now);
+            }
+            sku.setDisposedAt(now);
+        }
     }
 
     // ─────────────────────────────────────────────────────────

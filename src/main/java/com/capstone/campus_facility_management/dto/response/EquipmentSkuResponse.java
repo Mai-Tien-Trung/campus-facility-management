@@ -22,6 +22,12 @@ public class EquipmentSkuResponse {
     /** Ngày bắt đầu bảo hành (ngày mua) — null nếu chưa có thông tin */
     private OffsetDateTime warrantyStartedAt;
 
+    /** Thời điểm SKU được ghi nhận hỏng */
+    private OffsetDateTime damagedAt;
+
+    /** Thời điểm SKU được loại khỏi tài sản hoạt động */
+    private OffsetDateTime disposedAt;
+
     private UUID batchId;
     private String batchCode;
 

@@ -1,6 +1,7 @@
 package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.*;
+import com.capstone.campus_facility_management.dto.request.CancelAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.CompleteAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.CreateAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.ScanSkuRequest;
@@ -397,6 +398,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
 
         UUID scannedBy = getCurrentUserId();
         scanRepository.deleteByAuditSessionId(sessionId);
+        scanRepository.flush();
         resetSerialScanState(serialContexts);
 
         Map<String, SerialAuditContext> contextBySkuCode = serialContexts.stream()
@@ -624,13 +626,33 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     }
 
     // ────────────────────────────────────────────────────────────────────────
+    // A9 — Hủy phiếu IN_PROGRESS
+    // ────────────────────────────────────────────────────────────────────────
+    @Override
+    @Transactional
+    public AuditSessionResponse cancelSession(UUID sessionId, CancelAuditSessionRequest request) {
+        AuditSession session = getSessionOrThrow(sessionId);
+        assertInProgress(session);
+
+        UUID adminId = getCurrentUserId();
+        appendCancellationNotes(session, request);
+        session.setStatus(AuditSessionStatus.CANCELLED);
+        session.setCancelledAt(OffsetDateTime.now());
+        session.setCancelledBy(adminId);
+        sessionRepository.save(session);
+
+        log.info("Phiếu kiểm kê đã hủy: sessionId={}, cancelledBy={}", sessionId, adminId);
+        return toSessionResponse(session);
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
     // Private helpers
     // ────────────────────────────────────────────────────────────────────────
 
     private void assertNoOpenSession() {
         if (sessionRepository.existsByStatus(AuditSessionStatus.IN_PROGRESS)) {
             throw new ConflictException(
-                    "Đang có phiếu kiểm kê IN_PROGRESS. Vui lòng hoàn tất phiếu hiện tại trước khi tạo phiếu mới.");
+                    "Đang có phiếu kiểm kê IN_PROGRESS. Vui lòng hoàn tất hoặc hủy phiếu hiện tại trước khi tạo phiếu mới.");
         }
     }
 
@@ -1128,6 +1150,19 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         }
 
         String noteToAppend = "[Complete] " + request.getNotes().trim();
+        if (session.getNotes() == null || session.getNotes().isBlank()) {
+            session.setNotes(noteToAppend);
+        } else {
+            session.setNotes(session.getNotes() + "\n" + noteToAppend);
+        }
+    }
+
+    private void appendCancellationNotes(AuditSession session, CancelAuditSessionRequest request) {
+        if (request == null || request.getReason() == null || request.getReason().isBlank()) {
+            return;
+        }
+
+        String noteToAppend = "[Cancel] " + request.getReason().trim();
         if (session.getNotes() == null || session.getNotes().isBlank()) {
             session.setNotes(noteToAppend);
         } else {
@@ -2477,8 +2512,10 @@ public class AuditSessionServiceImpl implements AuditSessionService {
      * Guard: chỉ cho phép thao tác khi phiếu IN_PROGRESS.
      */
     private void assertInProgress(AuditSession session) {
-        if (session.getStatus() == AuditSessionStatus.COMPLETED) {
-            throw new ConflictException("Phiếu kiểm kê đã hoàn thành, không thể chỉnh sửa.");
+        if (session.getStatus() != AuditSessionStatus.IN_PROGRESS) {
+            throw new ConflictException(
+                    "Phiếu kiểm kê đang ở trạng thái " + session.getStatus()
+                            + ", không thể tiếp tục thao tác.");
         }
     }
 
@@ -2514,6 +2551,12 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                     .map(u -> u.getFullName() != null ? u.getFullName() : u.getEmail())
                     .orElse("Unknown");
         }
+        String cancelledByName = null;
+        if (session.getCancelledBy() != null) {
+            cancelledByName = userRepository.findById(session.getCancelledBy())
+                    .map(u -> u.getFullName() != null ? u.getFullName() : u.getEmail())
+                    .orElse("Unknown");
+        }
 
         // Fix 3: 1 query duy nhất thay vì 4 COUNT riêng lẻ
         var stats = itemRepository.countStatsBySessionId(session.getId());
@@ -2525,8 +2568,10 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 .scope(session.getScope())
                 .status(session.getStatus())
                 .createdByName(createdByName)
+                .cancelledByName(cancelledByName)
                 .createdAt(session.getCreatedAt())
                 .completedAt(session.getCompletedAt())
+                .cancelledAt(session.getCancelledAt())
                 .totalItems(stats.getTotalItems())
                 .foundItems(stats.getFoundItems())
                 .pendingItems(stats.getPendingItems())

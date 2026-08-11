@@ -2,6 +2,7 @@ package com.capstone.campus_facility_management.controller;
 
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.common.enums.AuditScanResult;
+import com.capstone.campus_facility_management.dto.request.CancelAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.CompleteAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.CreateAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.ScanSkuRequest;
@@ -154,5 +155,16 @@ public class AuditSessionController {
         return ResponseEntity.ok(
                 ApiResponse.ok(auditSessionService.completeSession(id, request),
                         "Phiếu kiểm kê hoàn thành, kho đã được cập nhật."));
+    }
+
+    // ── A9: POST /api/v1/audit-sessions/{id}/cancel ─────────────────────────
+    @PostMapping("/api/v1/audit-sessions/{id}/cancel")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<AuditSessionResponse>> cancelSession(
+            @PathVariable UUID id,
+            @RequestBody(required = false) CancelAuditSessionRequest request) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(auditSessionService.cancelSession(id, request),
+                        "Phiếu kiểm kê đã được hủy."));
     }
 }

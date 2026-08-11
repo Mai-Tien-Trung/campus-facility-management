@@ -13,7 +13,7 @@ import java.util.UUID;
 /**
  * Phiếu kiểm kê định kỳ — Admin tạo để kiểm nhiều thiết bị trong 1 lần.
  *
- * <p>Vòng đời: {@code IN_PROGRESS → COMPLETED} (bất biến sau khi COMPLETED).</p>
+ * <p>Vòng đời: {@code IN_PROGRESS → COMPLETED} hoặc {@code IN_PROGRESS → CANCELLED}.</p>
  *
  * <p>KHÔNG extend BaseEntity vì bảng {@code audit_sessions} không có cột
  * {@code updated_at} — phiếu chỉ tạo và đóng, không sửa.</p>
@@ -48,8 +48,8 @@ public class AuditSession {
     private AuditScope scope;
 
     /**
-     * Trạng thái phiếu: IN_PROGRESS | COMPLETED.
-     * Chỉ thay đổi 1 lần duy nhất khi Admin submit (POST /complete).
+     * Trạng thái phiếu: IN_PROGRESS | COMPLETED | CANCELLED.
+     * Chỉ thay đổi 1 lần khi Admin complete hoặc cancel.
      */
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
@@ -73,4 +73,17 @@ public class AuditSession {
      */
     @Column(name = "completed_at")
     private OffsetDateTime completedAt;
+
+    /**
+     * NULL nếu phiếu chưa bị hủy.
+     * Được set khi Admin gọi POST /audit-sessions/{id}/cancel.
+     */
+    @Column(name = "cancelled_at")
+    private OffsetDateTime cancelledAt;
+
+    /**
+     * Admin hủy phiếu. NULL nếu phiếu chưa bị hủy hoặc không resolve được user.
+     */
+    @Column(name = "cancelled_by")
+    private UUID cancelledBy;
 }

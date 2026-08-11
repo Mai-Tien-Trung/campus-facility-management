@@ -644,6 +644,7 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                     s.getStatus() == SkuStatus.DAMAGED
                             || s.getStatus() == SkuStatus.LOST
                             || s.getStatus() == SkuStatus.MAINTENANCE
+                            || s.getStatus() == SkuStatus.DISPOSED
                             || skuRepository.existsOverlappingReservationForSku(
                                     s.getId(), borrowDate, returnDate));
 
