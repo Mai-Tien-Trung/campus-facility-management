@@ -14,6 +14,7 @@ import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -110,27 +111,44 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
     );
 
     /**
+     * Đếm số SKU "có thể sử dụng được" của một thiết bị BY_SERIAL.
+     * Loại trừ DAMAGED, LOST, MAINTENANCE — những trạng thái này không thể bàn giao cho người mượn.
+     * Dùng để tính {@code remainingInWindow} chính xác hơn {@code totalQuantity} (vốn có thể
+     * chứa các SKU đã hỏng/mất từ trước khi có cơ chế trừ totalQuantity).
+     */
+    @Query("""
+            SELECT COUNT(s) FROM EquipmentSku s
+            WHERE s.equipment.id = :equipmentId
+              AND s.equipment.deletedAt IS NULL
+              AND s.status NOT IN (
+                  com.capstone.campus_facility_management.common.enums.SkuStatus.DAMAGED,
+                  com.capstone.campus_facility_management.common.enums.SkuStatus.LOST,
+                  com.capstone.campus_facility_management.common.enums.SkuStatus.MAINTENANCE
+              )
+            """)
+    long countUsableSkusByEquipmentId(@Param("equipmentId") UUID equipmentId);
+
+    /**
      * Guard cho PUT equipment (managementType guard):
      * Kiểm tra thiết bị đã có SKU nào chưa.
      */
     boolean existsByEquipmentId(UUID equipmentId);
 
     /**
-     * Lấy tất cả SKU của 1 thiết bị NGẨOAỊI trừ 1 status cụ thể.
-     * Dùng trong pre-populate AuditSession: lấy tất cả trừ LOST.
-     * Hiệu quả hơn load toàn bộ rồi filter trong Java.
+     * Dùng trong AuditSession mới: chỉ đưa vào phiên các SKU thuộc phạm vi kiểm kê kho.
+     * AVAILABLE cần scan; BORROWED/RESERVED được auto-confirm để giải thích vì sao không scan.
      */
     @Query("""
             SELECT s FROM EquipmentSku s
             JOIN s.equipment e
             WHERE e.id = :equipmentId
               AND e.deletedAt IS NULL
-              AND s.status != :excludedStatus
+              AND s.status IN :statuses
             ORDER BY s.createdAt ASC
             """)
-    List<EquipmentSku> findByEquipmentIdAndStatusNot(
+    List<EquipmentSku> findByEquipmentIdAndStatusIn(
             @Param("equipmentId") UUID equipmentId,
-            @Param("excludedStatus") SkuStatus excludedStatus
+            @Param("statuses") List<SkuStatus> statuses
     );
 
     /**
@@ -203,7 +221,7 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
             JOIN equipment e ON e.id = s.equipment_id
             WHERE s.equipment_id = :equipmentId
               AND e.deleted_at IS NULL
-              AND s.status NOT IN ('DAMAGED', 'LOST', 'MAINTENANCE')
+              AND s.status NOT IN ('DAMAGED', 'LOST', 'MAINTENANCE', 'DISPOSED')
               AND NOT EXISTS (
                 SELECT 1 FROM borrow_items bi
                 JOIN borrow_request_lines brl ON brl.id = bi.borrow_request_detail_id
@@ -215,6 +233,7 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
                   AND br.status IN ('PENDING', 'APPROVED', 'BORROWED', 'RETURNING')
                   AND brl.confirmed_by_admin = true
                   AND brl.disapproved_by_admin = false
+                  AND bi.return_confirmed_by_admin = false
                   AND date_trunc('minute', br.borrow_date)
                       < date_trunc('minute', CAST(:returnDate AS timestamptz))
                   AND date_trunc('minute', br.expected_return_date)
@@ -223,6 +242,47 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
             ORDER BY s.created_at ASC
             """, nativeQuery = true)
     List<UUID> findTopNSkuIdsWithNoOverlappingReservation(
+            @Param("equipmentId") UUID equipmentId,
+            @Param("borrowDate") java.time.OffsetDateTime borrowDate,
+            @Param("returnDate") java.time.OffsetDateTime returnDate,
+            Pageable pageable
+    );
+
+    /**
+     * Replacement-specific variant: only considers SKUs whose status is
+     * {@code AVAILABLE} or {@code RESERVED} (never {@code BORROWED}).
+     * Used exclusively for A→B handover shortage replacement so that
+     * already-borrowed serials no longer waste the shortage quota.
+     *
+     * <p>{@code AVAILABLE} rows are sorted first so we exhaust free stock before
+     * pulling from already-reserved (future-window) slots.
+     */
+    @Query(value = """
+            SELECT s.id FROM equipment_skus s
+            JOIN equipment e ON e.id = s.equipment_id
+            WHERE s.equipment_id = :equipmentId
+              AND e.deleted_at IS NULL
+              AND s.status IN ('AVAILABLE', 'RESERVED')
+              AND NOT EXISTS (
+                SELECT 1 FROM borrow_items bi
+                JOIN borrow_request_lines brl ON brl.id = bi.borrow_request_detail_id
+                JOIN borrow_requests br ON br.id = brl.request_id
+                WHERE bi.sku_id = s.id
+                  AND bi.deleted_at IS NULL
+                  AND brl.deleted_at IS NULL
+                  AND br.deleted_at IS NULL
+                  AND br.status IN ('PENDING', 'APPROVED', 'BORROWED', 'RETURNING')
+                  AND brl.confirmed_by_admin = true
+                  AND brl.disapproved_by_admin = false
+                  AND bi.return_confirmed_by_admin = false
+                  AND date_trunc('minute', br.borrow_date)
+                        < date_trunc('minute', CAST(:returnDate AS timestamptz))
+                  AND date_trunc('minute', br.expected_return_date)
+                        > date_trunc('minute', CAST(:borrowDate AS timestamptz))
+              )
+            ORDER BY s.status ASC, s.created_at ASC
+            """, nativeQuery = true)
+    List<UUID> findTopNAvailableSkuIdsForReplacement(
             @Param("equipmentId") UUID equipmentId,
             @Param("borrowDate") java.time.OffsetDateTime borrowDate,
             @Param("returnDate") java.time.OffsetDateTime returnDate,
@@ -245,6 +305,7 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
                   AND br.status IN ('PENDING', 'APPROVED', 'BORROWED', 'RETURNING')
                   AND brl.confirmed_by_admin = true
                   AND brl.disapproved_by_admin = false
+                  AND bi.return_confirmed_by_admin = false
                   AND date_trunc('minute', br.borrow_date)
                       < date_trunc('minute', CAST(:returnDate AS timestamptz))
                   AND date_trunc('minute', br.expected_return_date)
@@ -326,5 +387,26 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
     long countSkuByEquipmentIdAndStatus(
             @Param("equipmentId") UUID equipmentId,
             @Param("status") SkuStatus status
+    );
+
+    /**
+     * Scheduler tự loại khỏi tài sản hoạt động các SKU hỏng quá hạn xử lý.
+     * Lock nhẹ để tránh 2 scheduler instance xử lý cùng một SKU.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @QueryHints({@QueryHint(name = "jakarta.persistence.lock.timeout", value = "3000")})
+    @Query("""
+            SELECT s FROM EquipmentSku s
+            JOIN FETCH s.equipment e
+            WHERE e.deletedAt IS NULL
+              AND s.status = :status
+              AND s.damagedAt IS NOT NULL
+              AND s.damagedAt <= :cutoff
+            ORDER BY s.damagedAt ASC, s.createdAt ASC
+            """)
+    List<EquipmentSku> findDamagedSkusReadyForDisposal(
+            @Param("status") SkuStatus status,
+            @Param("cutoff") OffsetDateTime cutoff,
+            Pageable pageable
     );
 }

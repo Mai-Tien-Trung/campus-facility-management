@@ -18,6 +18,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -167,6 +168,8 @@ public class EquipmentInternalServiceImpl implements EquipmentInternalService {
 
         // BORROWED → DAMAGED, available_quantity KHÔNG tăng
         sku.setStatus(SkuStatus.DAMAGED);
+        sku.setDamagedAt(OffsetDateTime.now());
+        sku.setDisposedAt(null);
         skuRepository.save(sku);
 
         skuLogService.logStatusChange(

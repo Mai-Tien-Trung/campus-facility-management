@@ -54,6 +54,7 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
     private final BorrowAdminService borrowAdminService;
     private final BorrowScheduleConflictRepository scheduleConflictRepository;
     private final BorrowExtensionService borrowExtensionService;
+    private final BorrowInventoryHelper inventoryHelper;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Public API
@@ -155,7 +156,7 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
                     .equipmentName(equipment.getName())
                     .managementType(equipment.getManagementType())
                     .effectiveSupply(conflict.getEffectiveSupply())
-                    .totalQuantity(equipment.getTotalQuantity())
+                    .totalQuantity(inventoryHelper.usableCapacity(equipment))
                     .availableQuantity(Math.max(0, conflict.getEffectiveSupply()))
                     .totalDemand(conflict.getTotalDemand())
                     .shortage(conflict.getShortage())
@@ -315,8 +316,9 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
                     equipment.getId(),
                     BorrowTimeWindowUtil.truncateToMinute(windowStart),
                     BorrowTimeWindowUtil.truncateToMinute(windowEnd));
-            // Slot-only supply: totalQuantity − committed overlapping reservations
-            int effectiveSupply = Math.max(0, equipment.getTotalQuantity() - committed);
+            // Slot supply: usable capacity (excludes DAMAGED/LOST) − committed overlapping
+            int capacity = inventoryHelper.usableCapacity(equipment);
+            int effectiveSupply = Math.max(0, capacity - committed);
 
             if (totalDemand <= effectiveSupply) continue; // enough slot capacity — not a conflict
 
@@ -334,7 +336,7 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
                     .equipmentName(equipment.getName())
                     .managementType(equipment.getManagementType())
                     .effectiveSupply(effectiveSupply)
-                    .totalQuantity(equipment.getTotalQuantity())
+                    .totalQuantity(capacity)
                     .availableQuantity(effectiveSupply)
                     .totalDemand(totalDemand)
                     .shortage(shortage)
@@ -452,7 +454,7 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
                     key.equipmentId(), key.borrowDate(), key.returnDate(), null);
             int outsideDemand = Math.max(0, overlapping - groupQty);
             Equipment equipment = equipmentRepository.findById(key.equipmentId()).orElseThrow();
-            int remaining = Math.max(0, equipment.getTotalQuantity() - outsideDemand);
+            int remaining = Math.max(0, inventoryHelper.usableCapacity(equipment) - outsideDemand);
 
             if (groupQty > remaining) {
                 throw new ConflictException(

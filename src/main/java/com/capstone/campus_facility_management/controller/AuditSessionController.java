@@ -2,12 +2,14 @@ package com.capstone.campus_facility_management.controller;
 
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.common.enums.AuditScanResult;
+import com.capstone.campus_facility_management.dto.request.CancelAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.CompleteAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.CreateAuditSessionRequest;
 import com.capstone.campus_facility_management.dto.request.ScanSkuRequest;
 import com.capstone.campus_facility_management.dto.request.UpdateItemQuantityRequest;
 import com.capstone.campus_facility_management.dto.response.AuditSessionDetailResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionItemResponse;
+import com.capstone.campus_facility_management.dto.response.AuditSessionReportResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionScanResultResponse;
 import com.capstone.campus_facility_management.dto.response.AuditSessionScanSummaryResponse;
@@ -134,6 +136,16 @@ public class AuditSessionController {
                         "Chi tiết kết quả scan mã tem."));
     }
 
+    // ── A7.3: GET /api/v1/audit-sessions/{id}/report ───────────────────────
+    @GetMapping("/api/v1/audit-sessions/{id}/report")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<AuditSessionReportResponse>> getAuditReport(
+            @PathVariable UUID id) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(auditSessionService.getAuditReport(id),
+                        "Báo cáo tổng hợp phiên kiểm kê."));
+    }
+
     // ── A8: POST /api/v1/audit-sessions/{id}/complete ────────────────────────
     @PostMapping("/api/v1/audit-sessions/{id}/complete")
     @PreAuthorize("hasRole('ADMIN')")
@@ -143,5 +155,16 @@ public class AuditSessionController {
         return ResponseEntity.ok(
                 ApiResponse.ok(auditSessionService.completeSession(id, request),
                         "Phiếu kiểm kê hoàn thành, kho đã được cập nhật."));
+    }
+
+    // ── A9: POST /api/v1/audit-sessions/{id}/cancel ─────────────────────────
+    @PostMapping("/api/v1/audit-sessions/{id}/cancel")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<AuditSessionResponse>> cancelSession(
+            @PathVariable UUID id,
+            @RequestBody(required = false) CancelAuditSessionRequest request) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(auditSessionService.cancelSession(id, request),
+                        "Phiếu kiểm kê đã được hủy."));
     }
 }

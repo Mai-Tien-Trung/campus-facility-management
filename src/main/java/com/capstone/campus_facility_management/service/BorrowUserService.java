@@ -90,15 +90,11 @@ public interface BorrowUserService {
     Page<BorrowResponse> getBorrowHistory(UUID requesterId, Pageable pageable);
 
     /**
-     * User nộp đơn trả thiết bị.
-     * Điều kiện: đơn đang ở trạng thái APPROVED hoặc BORROWED.
-     * Kết quả: trạng thái chuyển sang RETURNING; ảnh + tình trạng được lưu vào từng dòng.
-     * Số lượng / SKU chưa được hoàn trả — chờ admin confirm.
-     *
-     * @param requestId   UUID của đơn mượn
-     * @param requesterId UUID người dùng đang đăng nhập (trích từ JWT)
-     * @param request     payload JSON chứa thông tin từng dòng thiết bị
-     * @param imageFiles  Map các file ảnh, key = "image_<detailId>"
+     * User nộp đơn trả thiết bị (hỗ trợ early/partial return).
+     * Điều kiện: đơn đang ở trạng thái BORROWED hoặc OVERDUE.
+     * Có thể trả subset serial SKUs và/hoặc một phần số lượng BY_QUANTITY.
+     * Kết quả: trạng thái → RETURNING; chờ admin confirm từng dòng.
+     * Sau khi admin xác nhận batch: nếu còn thiết bị → BORROWED/OVERDUE; hết → RETURNED.
      */
     BorrowResponse returnEquipment(UUID requestId, UUID requesterId,
                                    ReturnEquipmentRequest request,

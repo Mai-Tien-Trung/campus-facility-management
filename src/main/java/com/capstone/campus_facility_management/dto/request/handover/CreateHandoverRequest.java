@@ -1,6 +1,8 @@
 package com.capstone.campus_facility_management.dto.request.handover;
 
+import com.capstone.campus_facility_management.common.enums.ItemCondition;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -12,8 +14,8 @@ import java.util.UUID;
  *
  * <p>Chỉ đúng một trong hai field được điền:
  * <ul>
- *   <li>BY_QUANTITY: {@code transferQuantity} > 0</li>
- *   <li>BY_SERIAL: {@code skuIds} không rỗng</li>
+ *   <li>BY_QUANTITY: {@code transferQuantity} > 0, {@code quantityBreakdown} khai báo tình trạng</li>
+ *   <li>BY_SERIAL: {@code skuIds} không rỗng, {@code skuConditions} khai báo tình trạng từng SKU</li>
  * </ul>
  */
 @Data
@@ -38,4 +40,33 @@ public class CreateHandoverRequest {
 
     /** Ghi chú từ borrower A */
     private String borrowerNote;
+
+    /**
+     * BY_SERIAL — tình trạng từng SKU được bàn giao.
+     * Mỗi phần tử tương ứng với một SKU trong {@code skuIds}.
+     */
+    private List<SkuConditionRequest> skuConditions;
+
+    /**
+     * BY_QUANTITY — phân bổ số lượng theo tình trạng (tổng phải bằng {@code transferQuantity}).
+     */
+    private List<QuantityBreakdownRequest> quantityBreakdown;
+
+    // ─── Inner DTOs ───────────────────────────────────────────────────────────
+
+    @Data
+    public static class SkuConditionRequest {
+        @NotNull(message = "skuId không được null")
+        private UUID skuId;
+        @NotNull(message = "condition không được null")
+        private ItemCondition condition;
+    }
+
+    @Data
+    public static class QuantityBreakdownRequest {
+        @NotNull(message = "condition không được null")
+        private ItemCondition condition;
+        @Min(value = 1, message = "Số lượng phải ≥ 1")
+        private int quantity;
+    }
 }

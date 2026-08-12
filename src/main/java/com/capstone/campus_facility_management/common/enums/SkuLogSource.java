@@ -31,5 +31,8 @@ public enum SkuLogSource {
     BORROW_CANCEL,
 
     /** Bàn giao tài sản giữa hai người mượn — BORROWED → BORROWED (re-link) */
-    ASSET_HANDOVER
+    ASSET_HANDOVER,
+
+    /** Scheduler tự loại bỏ SKU hỏng quá hạn xử lý — DAMAGED → DISPOSED */
+    AUTO_DISPOSED
 }

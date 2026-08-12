@@ -28,7 +28,7 @@ public class ConfirmReturnDetailRequest {
     /**
      * Ghi đè phân bổ số lượng theo tình trạng (BY_QUANTITY).
      * Nếu null hoặc rỗng, giữ nguyên breakdown user đã báo cáo.
-     * Tổng quantity phải bằng requestedQuantity của dòng thiết bị.
+     * Early return: tổng phải bằng số lượng đang pending (không phải full requestedQuantity).
      */
     @Valid
     private List<QuantityBreakdownRequest> quantityBreakdown;
@@ -36,6 +36,7 @@ public class ConfirmReturnDetailRequest {
     /**
      * Ghi đè tình trạng từng SKU (BY_SERIAL).
      * Nếu null hoặc rỗng, giữ nguyên tình trạng user đã báo cáo.
+     * Early return: chỉ áp dụng cho SKU đang pending return.
      */
     @Valid
     private List<SkuConditionRequest> skuConditions;

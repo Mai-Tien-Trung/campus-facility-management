@@ -29,4 +29,12 @@ public class BorrowReturnQuantityBreakdown extends BaseEntity {
 
     @Column(name = "quantity", nullable = false)
     private int quantity;
+
+    /**
+     * TRUE = current early-return batch awaiting admin confirm;
+     * FALSE = confirmed history from a previous batch.
+     */
+    @Builder.Default
+    @Column(name = "is_pending", nullable = false)
+    private boolean pending = false;
 }

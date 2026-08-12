@@ -47,6 +47,20 @@ public class EquipmentSku extends BaseEntity {
     private OffsetDateTime warrantyStartedAt;
 
     /**
+     * Thời điểm SKU bắt đầu được ghi nhận là DAMAGED.
+     * Dùng để scheduler tự loại khỏi tài sản hoạt động sau ngưỡng cấu hình.
+     */
+    @Column(name = "damaged_at")
+    private OffsetDateTime damagedAt;
+
+    /**
+     * Thời điểm SKU được loại khỏi tài sản hoạt động.
+     * Không xóa dữ liệu để vẫn giữ lịch sử nhập kho, mượn, kiểm kê, bảo hành.
+     */
+    @Column(name = "disposed_at")
+    private OffsetDateTime disposedAt;
+
+    /**
      * Admin thực hiện thay đổi gần nhất (FK → users.id).
      * Dùng UUID thô thay vì @ManyToOne User để tránh circular dependency
      * và giảm overhead join không cần thiết.

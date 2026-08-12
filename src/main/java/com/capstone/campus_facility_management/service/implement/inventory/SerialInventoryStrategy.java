@@ -7,6 +7,7 @@ import com.capstone.campus_facility_management.entity.BorrowDetailSku;
 import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
 import com.capstone.campus_facility_management.entity.Equipment;
 import com.capstone.campus_facility_management.entity.EquipmentSku;
+import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.repository.BorrowDetailSkuRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
@@ -60,9 +61,7 @@ public class SerialInventoryStrategy implements InventoryReservationStrategy {
                             .equipmentSku(sku)
                             .build());
         }
-        if (newlyReserved > 0) {
-            equipment.setAvailableQuantity(equipment.getAvailableQuantity() - newlyReserved);
-        }
+        // availableQuantity decreases when admin hands over (markBorrowed), not on approve.
         log.info("BY_SERIAL confirmed (time-slot): equipment={}, assigned={}, newlyReserved={}",
                 equipment.getId(), candidates.size(), newlyReserved);
     }
@@ -82,9 +81,7 @@ public class SerialInventoryStrategy implements InventoryReservationStrategy {
                 released++;
             }
         }
-        if (released > 0) {
-            equipment.setAvailableQuantity(equipment.getAvailableQuantity() + released);
-        }
+        // availableQuantity restored on return (GOOD), not on disapprove — approve never reduced it.
     }
 
     @Override
@@ -93,37 +90,60 @@ public class SerialInventoryStrategy implements InventoryReservationStrategy {
         for (BorrowDetailSku detailSku : detail.getAssignedSkus()) {
             EquipmentSku sku = detailSku.getEquipmentSku();
             if (sku == null) continue;
+            // Early return: only release SKUs in the current confirmed batch
+            if (detailSku.getReturnSubmittedAt() == null && !detailSku.isReturnConfirmedByAdmin()) {
+                continue;
+            }
+            if (detailSku.isReturnConfirmedByAdmin()) {
+                continue; // already released in a previous batch
+            }
             ItemCondition cond = detailSku.getReturnCondition();
             if (cond == ItemCondition.DAMAGED) {
                 sku.setStatus(SkuStatus.DAMAGED);
+                sku.setDamagedAt(OffsetDateTime.now());
+                sku.setDisposedAt(null);
             } else if (cond == ItemCondition.LOST) {
                 sku.setStatus(SkuStatus.LOST);
             } else {
                 sku.setStatus(SkuStatus.AVAILABLE);
+                sku.setDamagedAt(null);
+                sku.setDisposedAt(null);
                 restored++;
             }
         }
         if (restored > 0) {
-            equipment.setAvailableQuantity(equipment.getAvailableQuantity() + restored);
+            equipment.setAvailableQuantity(
+                    Math.min(equipment.getTotalQuantity(), equipment.getAvailableQuantity() + restored));
         }
     }
 
     @Override
     public void markBorrowed(BorrowRequestDetail detail, Equipment equipment) {
-        int newlyBorrowedFromAvailable = 0;
+        int leavingWarehouse = 0;
         for (BorrowDetailSku detailSku : detail.getAssignedSkus()) {
             EquipmentSku sku = detailSku.getEquipmentSku();
             if (sku == null) continue;
             if (sku.getStatus() == SkuStatus.RESERVED) {
                 sku.setStatus(SkuStatus.BORROWED);
+                leavingWarehouse++;
             } else if (sku.getStatus() == SkuStatus.AVAILABLE) {
                 sku.setStatus(SkuStatus.BORROWED);
-                newlyBorrowedFromAvailable++;
+                leavingWarehouse++;
+            } else {
+                // Safety net: validateWarehouseHandover should have blocked this before we get here.
+                // If we still reach this point it means the SKU is unavailable
+                // (BORROWED by someone else, DAMAGED, LOST, DISPOSED, etc.).
+                throw new BadRequestException(
+                        "Không thể bàn giao SKU \"" + sku.getSkuCode()
+                                + "\" từ kho: thiết bị đang ở trạng thái " + sku.getStatus()
+                                + " (không có trong kho). Vui lòng kiểm tra lại.");
             }
         }
-        if (newlyBorrowedFromAvailable > 0) {
-            equipment.setAvailableQuantity(
-                    equipment.getAvailableQuantity() - newlyBorrowedFromAvailable);
+        if (leavingWarehouse > 0) {
+            int prev = equipment.getAvailableQuantity();
+            equipment.setAvailableQuantity(Math.max(0, prev - leavingWarehouse));
+            log.info("BY_SERIAL markBorrowed: equipment={}, units={}, availableQty {} → {}",
+                    equipment.getId(), leavingWarehouse, prev, equipment.getAvailableQuantity());
         }
     }
 

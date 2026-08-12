@@ -1,5 +1,6 @@
 package com.capstone.campus_facility_management.service.implement;
 
+import com.capstone.campus_facility_management.common.enums.BorrowRequestHistoryAction;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
@@ -7,12 +8,14 @@ import com.capstone.campus_facility_management.config.BorrowTimingProperties;
 import com.capstone.campus_facility_management.utils.DurationDisplayUtil;
 import com.capstone.campus_facility_management.common.enums.ItemCondition;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowDisapproveDetailRequest;
+import com.capstone.campus_facility_management.dto.request.borrow.ResolveShortageDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.ConfirmHandoverRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.UrgentBorrowRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowRequestLine;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.ConfirmReturnDetailRequest;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowDetailResponse;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
+import com.capstone.campus_facility_management.dto.response.borrow.ResolveShortageResponse;
 import com.capstone.campus_facility_management.entity.BorrowDetailSku;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
@@ -29,8 +32,10 @@ import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.BorrowAdminService;
+import com.capstone.campus_facility_management.service.BorrowerIncidentService;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import com.capstone.campus_facility_management.service.BorrowOverdueService;
+import com.capstone.campus_facility_management.service.BorrowRequestHistoryService;
 import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -71,6 +76,8 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
     private final BorrowNotificationService borrowNotificationService;
     private final BorrowTimingProperties borrowTiming;
     private final BorrowOverdueService borrowOverdueService;
+    private final BorrowerIncidentService borrowerIncidentService;
+    private final BorrowRequestHistoryService borrowRequestHistoryService;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Admin — lấy tất cả đơn mượn
@@ -157,6 +164,8 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
         BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
         log.info("Urgent borrow request created as BORROWED: id={}, requester={}, createdByAdmin={}, items={}",
                 saved.getId(), requester.getId(), adminId, saved.getDetails().size());
+        borrowRequestHistoryService.record(saved, BorrowRequestHistoryAction.URGENT_CREATED,
+                null, BorrowStatus.BORROWED, adminId, "Admin tạo đơn mượn khẩn cấp.");
 
         BorrowResponse response = borrowRequestMapper.toResponse(saved);
         response.setRequesterName(requester.getFullName());
@@ -256,9 +265,19 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
         log.info("Handover finalized: id={}, collected={}, status={}",
                 requestId, request.getCollected(), saved.getStatus());
         borrowNotificationService.onHandoverFinalized(saved, collected);
+
+        // Ghi nhận sự cố NOT_COLLECTED khi người mượn không đến nhận
+        if (!collected) {
+            try {
+                borrowerIncidentService.recordNotCollected(saved, null);
+            } catch (Exception e) {
+                log.error("Failed to record NOT_COLLECTED incident for request {}: {}",
+                        requestId, e.getMessage());
+            }
+        }
+
         return borrowRequestMapper.toResponse(saved);
     }
-
     @Override
     @Transactional
     public int expireApprovedNotCollected() {
@@ -290,6 +309,12 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
             log.info("Auto NOT_COLLECTED: {} borrow request(s) past pickup deadline", updated.size());
             for (BorrowRequest borrowRequest : updated) {
                 borrowNotificationService.onPickupAutoExpired(borrowRequest);
+                try {
+                    borrowerIncidentService.recordNotCollected(borrowRequest, null);
+                } catch (Exception e) {
+                    log.error("Failed to record NOT_COLLECTED incident for request {}: {}",
+                            borrowRequest.getId(), e.getMessage());
+                }
             }
         }
         return updated.size();
@@ -320,29 +345,133 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                     "Dòng thiết bị này không được duyệt trong đơn mượn, không thể xác nhận trả.");
         }
 
-        if (detail.isReturnConfirmedByAdmin()) {
+        if (detail.isReturnConfirmedByAdmin() && !inventoryHelper.hasPendingReturnBatch(detail)) {
             throw new BadRequestException("Dòng thiết bị này đã được xác nhận trả trước đó.");
         }
 
+        detail.ensureOutstandingInitialized();
+
+        if (!inventoryHelper.hasPendingReturnBatch(detail)) {
+            throw new BadRequestException(
+                    "Dòng này không có batch trả đang chờ xác nhận: "
+                            + detail.getEquipment().getName());
+        }
+
         Equipment equipment = detail.getEquipment();
+        int returnedUnits;
+        int outstanding = detail.effectiveOutstandingQuantity();
+
         if (equipment.getManagementType() == ManagementType.BY_QUANTITY) {
+            int pendingQty = inventoryHelper.pendingReturnQuantity(detail);
             if (request.getQuantityBreakdown() != null && !request.getQuantityBreakdown().isEmpty()) {
                 int total = request.getQuantityBreakdown().stream()
                         .mapToInt(b -> b.getQuantity()).sum();
-                if (total != detail.getRequestedQuantity()) {
+                if (total < 1 || total > outstanding) {
                     throw new BadRequestException(
-                            "Tổng quantity breakdown admin (" + total + ") phải bằng số lượng mượn ("
-                                    + detail.getRequestedQuantity() + ") cho thiết bị: "
+                            "Tổng quantity breakdown admin (" + total
+                                    + ") phải từ 1 đến số còn đang mượn ("
+                                    + outstanding + ") cho thiết bị: "
                                     + equipment.getName());
                 }
-                inventoryHelper.replaceQuantityBreakdown(detail, request.getQuantityBreakdown());
+                if (pendingQty > 0 && total != pendingQty) {
+                    throw new BadRequestException(
+                            "Tổng quantity breakdown admin (" + total
+                                    + ") phải bằng số user nộp trả (" + pendingQty + ").");
+                }
+                inventoryHelper.replacePendingQuantityBreakdown(detail, request.getQuantityBreakdown());
+                pendingQty = inventoryHelper.pendingReturnQuantity(detail);
+            }
+            if (pendingQty < 1) {
+                throw new BadRequestException(
+                        "Không có số lượng pending để xác nhận trả: " + equipment.getName());
+            }
+            if (pendingQty > outstanding) {
+                throw new BadRequestException(
+                        "Số lượng pending (" + pendingQty + ") vượt quá số còn mượn ("
+                                + outstanding + ").");
+            }
+
+            inventoryHelper.releaseReturnedDetailInventory(detail);
+
+            // Capture pending breakdown rows BEFORE confirming — used for incident recording
+            List<com.capstone.campus_facility_management.entity.BorrowReturnQuantityBreakdown> pendingBreakdowns =
+                    detail.getQuantityBreakdown().stream()
+                            .filter(com.capstone.campus_facility_management.entity.BorrowReturnQuantityBreakdown::isPending)
+                            .toList();
+
+            // Confirm pending breakdown rows
+            pendingBreakdowns.forEach(b -> b.setPending(false));
+
+            returnedUnits = pendingQty;
+            detail.setOutstandingQuantity(outstanding - returnedUnits);
+            detail.setReturnSubmittedAt(null);
+            if (detail.getOutstandingQuantity() <= 0) {
+                detail.setOutstandingQuantity(0);
+                detail.setReturnConfirmedByAdmin(true);
+            }
+
+            // Ghi nhận sự cố DAMAGED / LOST cho thiết bị BY_QUANTITY
+            for (var breakdown : pendingBreakdowns) {
+                try {
+                    if (breakdown.getCondition() == ItemCondition.DAMAGED && breakdown.getQuantity() > 0) {
+                        borrowerIncidentService.recordDamagedFromQuantity(
+                                borrowRequest, detail, breakdown.getQuantity(), null);
+                    } else if (breakdown.getCondition() == ItemCondition.LOST && breakdown.getQuantity() > 0) {
+                        borrowerIncidentService.recordLostFromQuantity(
+                                borrowRequest, detail, breakdown.getQuantity(), null);
+                    }
+                } catch (Exception e) {
+                    log.error("Failed to record DAMAGED/LOST incident for detail {}: {}",
+                            detail.getId(), e.getMessage());
+                }
             }
         } else {
-            // BY_SERIAL — ghi đè tình trạng từng SKU nếu admin cung cấp
+            // BY_SERIAL — only SKUs with returnSubmittedAt and not yet confirmed
             if (request.getSkuConditions() != null && !request.getSkuConditions().isEmpty()) {
                 Map<UUID, ItemCondition> overrideMap =
                         inventoryHelper.toSkuConditionMap(request.getSkuConditions());
                 inventoryHelper.applySkuConditionsToDetail(detail, overrideMap);
+            }
+
+            List<com.capstone.campus_facility_management.entity.BorrowDetailSku> pendingSkus =
+                    detail.getAssignedSkus().stream()
+                            .filter(s -> s.getReturnSubmittedAt() != null && !s.isReturnConfirmedByAdmin())
+                            .toList();
+            if (pendingSkus.isEmpty()) {
+                throw new BadRequestException(
+                        "Không có serial đang chờ xác nhận trả: " + equipment.getName());
+            }
+
+            inventoryHelper.releaseReturnedDetailInventory(detail);
+
+            for (var sku : pendingSkus) {
+                sku.setReturnConfirmedByAdmin(true);
+                sku.setReturnSubmittedAt(null);
+            }
+            returnedUnits = pendingSkus.size();
+            detail.setOutstandingQuantity(Math.max(0, outstanding - returnedUnits));
+            detail.setReturnSubmittedAt(null);
+            boolean allSkusReturned = detail.getAssignedSkus().stream()
+                    .allMatch(com.capstone.campus_facility_management.entity.BorrowDetailSku::isReturnConfirmedByAdmin);
+            if (allSkusReturned || detail.getOutstandingQuantity() <= 0) {
+                detail.setOutstandingQuantity(0);
+                detail.setReturnConfirmedByAdmin(true);
+            }
+
+            // Ghi nhận sự cố DAMAGED / LOST cho từng SKU BY_SERIAL
+            for (var ds : pendingSkus) {
+                try {
+                    if (ds.getReturnCondition() == ItemCondition.DAMAGED) {
+                        borrowerIncidentService.recordDamagedFromSerial(borrowRequest, detail, ds, null);
+                    } else if (ds.getReturnCondition() == ItemCondition.LOST) {
+                        borrowerIncidentService.recordLostFromSerial(borrowRequest, detail, ds, null);
+                    }
+                } catch (Exception e) {
+                    log.error("Failed to record DAMAGED/LOST incident for detail {}, sku {}: {}",
+                            detail.getId(),
+                            ds.getEquipmentSku() != null ? ds.getEquipmentSku().getId() : "?",
+                            e.getMessage());
+                }
             }
         }
 
@@ -350,24 +479,88 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
             detail.setReturnNote(request.getAdminNote());
         }
 
-        inventoryHelper.releaseReturnedDetailInventory(detail);
-        detail.setReturnConfirmedByAdmin(true);
-
-        boolean allReturnConfirmed = borrowRequest.getDetails().stream()
-                .filter(BorrowRequestDetail::isConfirmedByAdmin)
-                .allMatch(d -> d.equals(detail) || d.isReturnConfirmedByAdmin());
-
-        if (allReturnConfirmed) {
-            borrowRequest.setStatus(BorrowStatus.RETURNED);
-            log.info("All items return-confirmed — borrow request RETURNED: id={}", requestId);
-        }
+        boolean fullyReturned = inventoryHelper.resolveStatusAfterReturnConfirm(borrowRequest);
 
         BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
-        log.info("Return confirmed: requestId={}, detailId={}", requestId, detailId);
-        if (saved.getStatus() == BorrowStatus.RETURNED) {
+        log.info("Return confirmed (early/partial ok): requestId={}, detailId={}, returnedUnits={}, status={}",
+                requestId, detailId, returnedUnits, saved.getStatus());
+        if (fullyReturned) {
             borrowNotificationService.onReturnCompleted(saved);
         }
         return borrowRequestMapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public ResolveShortageResponse resolveShortage(UUID requestId, UUID detailId, ResolveShortageDetailRequest request) {
+        BorrowRequest borrowRequest = borrowRequestRepository.findById(requestId)
+                .orElseThrow(() -> new ResourceNotFoundException("Borrow request not found: " + requestId));
+
+        if (borrowRequest.getStatus() != BorrowStatus.APPROVED) {
+            throw new BadRequestException(
+                    "Chỉ có thể cắt giảm thiếu hàng khi đơn ở trạng thái APPROVED. Trạng thái hiện tại: "
+                            + borrowRequest.getStatus());
+        }
+
+        BorrowRequestDetail detail = findDetail(borrowRequest, detailId);
+        if (!detail.isConfirmedByAdmin() || detail.isDisapprovedByAdmin()) {
+            throw new BadRequestException("Dòng thiết bị này không hợp lệ để cắt giảm thiếu hàng.");
+        }
+        if (detail.isHandoverConfirmedByAdmin()) {
+            throw new BadRequestException("Dòng thiết bị này đã hoàn tất bàn giao, không cần cắt giảm.");
+        }
+
+        int originalQty = detail.getRequestedQuantity();
+        int held;
+        Equipment equipment = detail.getEquipment();
+
+        if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
+            held = detail.getAssignedSkus() == null ? 0 : detail.getAssignedSkus().size();
+        } else {
+            detail.ensureOutstandingInitialized();
+            held = detail.getOutstandingQuantity();
+            if (held <= 0 && detail.getAssignedSkus() != null && !detail.getAssignedSkus().isEmpty()) {
+                held = detail.getAssignedSkus().size();
+            }
+        }
+
+        if (held >= originalQty) {
+            throw new BadRequestException(
+                    "Dòng này không còn thiếu hàng (đang giữ " + held + "/" + originalQty + ").");
+        }
+        if (held < 1) {
+            throw new BadRequestException(
+                    "Không thể cắt giảm — người mượn chưa nhận thiết bị nào cho dòng: "
+                            + equipment.getName());
+        }
+
+        int reducedBy = originalQty - held;
+        detail.setRequestedQuantity(held);
+        detail.setOutstandingQuantity(held);
+        detail.setHandoverConfirmedByAdmin(true);
+
+        String note = request.getAdminNote().trim();
+        String prefix = "[Cắt thiếu hàng A→B] ";
+        detail.setReturnNote(detail.getReturnNote() != null && !detail.getReturnNote().isBlank()
+                ? detail.getReturnNote() + "\n" + prefix + note
+                : prefix + note);
+
+        borrowRequestDetailRepository.save(detail);
+
+        if (!inventoryHelper.promoteToBorrowedIfFullyHandedOver(borrowRequest)) {
+            borrowRequestRepository.save(borrowRequest);
+        }
+
+        BorrowRequest saved = borrowRequestRepository.save(borrowRequest);
+        log.info("Shortage resolved: requestId={}, detailId={}, reducedBy={}, held={}",
+                requestId, detailId, reducedBy, held);
+
+        BorrowResponse response = borrowRequestMapper.toResponse(saved);
+        return ResolveShortageResponse.builder()
+                .borrow(response)
+                .reducedBy(reducedBy)
+                .held(held)
+                .build();
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -422,7 +615,35 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
 
     private void finalizeHandover(BorrowRequest borrowRequest, boolean collected, String adminNote) {
         if (collected) {
-            inventoryHelper.markSkusBorrowed(borrowRequest);
+            // Use replace → auto-cut logic (mirrors A→B Phase 2/3) so short inventory
+            // never blocks the handover — shortage is auto-cut and a note is written.
+            List<BorrowRequestDetail> toHandOver = borrowRequest.getDetails().stream()
+                    .filter(d -> d.isConfirmedByAdmin() && !d.isDisapprovedByAdmin()
+                            && !d.isHandoverConfirmedByAdmin())
+                    .toList();
+
+            for (BorrowRequestDetail detail : toHandOver) {
+                BorrowInventoryHelper.HandoverFulfillResult result =
+                        inventoryHelper.fulfillWarehouseHandoverDetail(borrowRequest, detail);
+                String equipmentName = detail.getEquipment().getName();
+                if (result.unmet() > 0) {
+                    // Admin alert (in-app) — quantity was auto-cut
+                    borrowNotificationService.onHandoverShortage(
+                            borrowRequest, detail, result.unmet(), equipmentName);
+                    // User Gmail — số lượng bị giảm vì kho không đủ hàng
+                    borrowNotificationService.onQuantityAutoReduced(
+                            borrowRequest, detail, result.unmet(),
+                            detail.getOriginalRequestedQuantity() != null
+                                    ? detail.getOriginalRequestedQuantity()
+                                    : (detail.getRequestedQuantity() + result.unmet()),
+                            detail.getRequestedQuantity(), equipmentName);
+                } else if (result.replaced() > 0) {
+                    // User Gmail — thiết bị được thay thế từ kho (không bị cắt giảm)
+                    borrowNotificationService.onEquipmentReplaced(
+                            borrowRequest, detail, result.replaced(), equipmentName);
+                }
+            }
+
             if (!inventoryHelper.promoteToBorrowedIfFullyHandedOver(borrowRequest)) {
                 log.info("Warehouse handover applied; request {} remains APPROVED — pending lines",
                         borrowRequest.getId());
@@ -436,10 +657,17 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                                 + "Không thể ghi nhận không nhận toàn bộ đơn.");
             }
             inventoryHelper.releaseConfirmedLinesInventory(borrowRequest);
+            BorrowStatus previous = borrowRequest.getStatus();
             borrowRequest.setStatus(BorrowStatus.NOT_COLLECTED);
             if (adminNote != null && !adminNote.isBlank()) {
                 borrowRequest.setAdminNote(adminNote.trim());
             }
+            // Lifecycle history (incident NOT_COLLECTED is recorded separately)
+            borrowRequestHistoryService.record(borrowRequest, BorrowRequestHistoryAction.MARKED_NOT_COLLECTED,
+                    previous, BorrowStatus.NOT_COLLECTED, null,
+                    adminNote != null && !adminNote.isBlank()
+                            ? adminNote.trim()
+                            : "Đơn được đánh dấu không nhận thiết bị.");
         }
     }
 
@@ -467,6 +695,7 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                     .borrowRequest(borrowRequest)
                     .equipment(equipment)
                     .requestedQuantity(item.getQuantity())
+                    .outstandingQuantity(item.getQuantity())
                     .confirmedByAdmin(true)
                     .handoverConfirmedByAdmin(true)
                     .build();
@@ -541,6 +770,7 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                     s.getStatus() == SkuStatus.DAMAGED
                             || s.getStatus() == SkuStatus.LOST
                             || s.getStatus() == SkuStatus.MAINTENANCE
+                            || s.getStatus() == SkuStatus.DISPOSED
                             || skuRepository.existsOverlappingReservationForSku(
                                     s.getId(), borrowDate, returnDate));
 
@@ -550,14 +780,14 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
             }
         }
 
-        int deducted = 0;
+        int leavingWarehouse = 0;
         for (EquipmentSku sku : lockedSkus) {
             if (sku.getStatus() == SkuStatus.AVAILABLE) {
                 sku.setStatus(SkuStatus.BORROWED);
-                deducted++;
+                leavingWarehouse++;
             } else if (sku.getStatus() == SkuStatus.RESERVED) {
                 sku.setStatus(SkuStatus.BORROWED);
-                // availableQuantity already decremented when that SKU was reserved
+                leavingWarehouse++;
             }
             // already BORROWED for non-overlapping window: leave status, just link
             BorrowDetailSku detailSku = BorrowDetailSku.builder()
@@ -566,14 +796,15 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                     .build();
             detail.getAssignedSkus().add(detailSku);
         }
-        if (deducted > 0) {
-            equipment.setAvailableQuantity(equipment.getAvailableQuantity() - deducted);
+        if (leavingWarehouse > 0) {
+            equipment.setAvailableQuantity(
+                    Math.max(0, equipment.getAvailableQuantity() - leavingWarehouse));
         }
     }
 
     /**
      * Xử lý thiết bị BY_QUANTITY cho đơn mượn khẩn cấp.
-     * Validate theo time-slot; không trừ available_quantity.
+     * Validate theo time-slot; trừ {@code availableQuantity} khi đơn vào trạng thái BORROWED ngay.
      */
     private void processUrgentQuantityItem(BorrowRequestLine item,
                                            Equipment equipment,
@@ -591,6 +822,8 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                             + equipment.getName() + " khả dụng"
                             + " (cần: " + item.getQuantity() + ").");
         }
+        int prev = equipment.getAvailableQuantity();
+        equipment.setAvailableQuantity(Math.max(0, prev - item.getQuantity()));
     }
 
     /**

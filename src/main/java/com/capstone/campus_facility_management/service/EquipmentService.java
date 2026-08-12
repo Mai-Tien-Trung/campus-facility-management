@@ -38,7 +38,8 @@ public interface EquipmentService {
     /**
      * Lấy danh sách thiết bị kèm {@code remainingInWindow} — số lượng còn khả dụng
      * trong khung thời gian mượn được chọn.
-     * Tính bằng: {@code totalQuantity - sumOverlappingDemand(DRAFT|PENDING|APPROVED|BORROWED)}.
+     * Tính bằng: {@code usableCapacity - sumOverlappingDemand(DRAFT|PENDING|APPROVED|BORROWED)}.
+     * usableCapacity loại trừ DAMAGED/LOST (và MAINTENANCE với BY_SERIAL).
      *
      * @param borrowDate ngày/giờ bắt đầu mượn
      * @param returnDate ngày/giờ kết thúc mượn (exclusive)

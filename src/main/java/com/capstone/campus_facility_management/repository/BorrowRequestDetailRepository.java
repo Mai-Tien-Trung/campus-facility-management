@@ -35,7 +35,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
      * OVERDUE/RETURNING: vẫn chiếm slot đến thời điểm hiện tại.
      */
     @Query(value = """
-            SELECT COALESCE(SUM(d.quantity), 0)
+            SELECT COALESCE(SUM(d.outstanding_quantity), 0)
             FROM borrow_request_lines d
             JOIN borrow_requests r ON r.id = d.request_id
             WHERE d.equipment_id = :equipmentId
@@ -43,6 +43,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
               AND d.confirmed_by_admin = true
               AND d.deleted_at IS NULL
               AND r.deleted_at IS NULL
+              AND d.outstanding_quantity > 0
               AND date_trunc('minute', r.borrow_date) < date_trunc('minute', CAST(:windowEnd AS timestamptz))
               AND date_trunc('minute',
                     CASE WHEN r.status IN ('OVERDUE', 'RETURNING')
@@ -61,7 +62,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
      * Bao gồm OVERDUE/RETURNING — thiết bị vẫn do người mượn giữ.
      */
     @Query(value = """
-            SELECT COALESCE(SUM(d.quantity), 0)
+            SELECT COALESCE(SUM(d.outstanding_quantity), 0)
             FROM borrow_request_lines d
             JOIN borrow_requests r ON r.id = d.request_id
             WHERE d.equipment_id = :equipmentId
@@ -69,22 +70,68 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
               AND d.disapproved_by_admin = false
               AND d.deleted_at IS NULL
               AND r.deleted_at IS NULL
+              AND d.outstanding_quantity > 0
               AND r.status IN ('PENDING', 'APPROVED', 'BORROWED', 'OVERDUE', 'RETURNING')
             """, nativeQuery = true)
     int sumActiveConfirmedQuantity(@Param("equipmentId") UUID equipmentId);
+
+    /**
+     * Tổng quantity đã bàn giao thực tế ra khỏi kho và người mượn còn đang giữ.
+     * Dùng cho kiểm kê kho vật lý: expectedInWarehouse = totalQuantity - value này.
+     */
+    @Query(value = """
+            SELECT COALESCE(SUM(d.outstanding_quantity), 0)
+            FROM borrow_request_lines d
+            JOIN borrow_requests r ON r.id = d.request_id
+            WHERE d.equipment_id = :equipmentId
+              AND d.confirmed_by_admin = true
+              AND d.disapproved_by_admin = false
+              AND d.handover_confirmed_by_admin = true
+              AND d.return_confirmed_by_admin = false
+              AND d.deleted_at IS NULL
+              AND r.deleted_at IS NULL
+              AND d.outstanding_quantity > 0
+              AND r.status IN ('APPROVED', 'BORROWED', 'OVERDUE', 'RETURNING')
+            """, nativeQuery = true)
+    int sumHandedOverOutstandingQuantity(@Param("equipmentId") UUID equipmentId);
+
+    /**
+     * Các dòng đã bàn giao thực tế ra khỏi kho và người mượn còn đang giữ.
+     * Dùng cho report kiểm kê để giải thích vì sao expectedInWarehouse nhỏ hơn tổng tài sản.
+     */
+    @Query("""
+            SELECT d FROM BorrowRequestDetail d
+            JOIN FETCH d.borrowRequest r
+            JOIN FETCH d.equipment e
+            WHERE e.id IN :equipmentIds
+              AND d.confirmedByAdmin = true
+              AND d.disapprovedByAdmin = false
+              AND d.handoverConfirmedByAdmin = true
+              AND d.returnConfirmedByAdmin = false
+              AND d.outstandingQuantity > 0
+              AND d.deletedAt IS NULL
+              AND r.deletedAt IS NULL
+              AND r.status IN :statuses
+            ORDER BY e.name ASC, r.expectedReturnDate ASC
+            """)
+    List<BorrowRequestDetail> findHandedOverOutstandingDetailsByEquipmentIds(
+            @Param("equipmentIds") List<UUID> equipmentIds,
+            @Param("statuses") List<BorrowStatus> statuses
+    );
 
     /**
      * Tổng SUM(quantity) chiếm slot overlap theo <strong>phút</strong>.
      * OVERDUE/RETURNING: effective return = GREATEST(expected_return, NOW()).
      */
     @Query(value = """
-            SELECT COALESCE(SUM(d.quantity), 0)
+            SELECT COALESCE(SUM(d.outstanding_quantity), 0)
             FROM borrow_request_lines d
             JOIN borrow_requests r ON r.id = d.request_id
             WHERE d.equipment_id = :equipmentId
               AND r.status IN ('DRAFT', 'PENDING', 'APPROVED', 'BORROWED', 'OVERDUE', 'RETURNING')
               AND d.deleted_at IS NULL
               AND r.deleted_at IS NULL
+              AND d.outstanding_quantity > 0
               AND date_trunc('minute', r.borrow_date) < date_trunc('minute', CAST(:returnDate AS timestamptz))
               AND date_trunc('minute',
                     CASE WHEN r.status IN ('OVERDUE', 'RETURNING')
@@ -158,7 +205,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
                   AND date_trunc('minute', r2.expected_return_date) > date_trunc('minute', r1.borrow_date)
               ) > (
                 e.total_quantity - COALESCE((
-                  SELECT SUM(d3.quantity)
+                  SELECT SUM(d3.outstanding_quantity)
                   FROM borrow_request_lines d3
                   JOIN borrow_requests r3 ON r3.id = d3.request_id
                   WHERE d3.equipment_id = d1.equipment_id
@@ -166,6 +213,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
                     AND d3.confirmed_by_admin = true
                     AND d3.deleted_at IS NULL
                     AND r3.deleted_at IS NULL
+                    AND d3.outstanding_quantity > 0
                     AND date_trunc('minute', r3.borrow_date) < date_trunc('minute', r1.expected_return_date)
                     AND date_trunc('minute', r3.expected_return_date) > date_trunc('minute', r1.borrow_date)
                 ), 0)
@@ -259,4 +307,23 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
               AND d.disapprovedByAdmin = false
             """)
     List<BorrowRequestDetail> findOverdueConfirmedDetailsByEquipment(@Param("equipmentId") UUID equipmentId);
+
+    /**
+     * Tổng outstanding đang nằm ngoài kho (đã bàn giao / quá hạn / đang trả).
+     * Dùng với {@code availableQuantity} để suy ra usable capacity cho BY_QUANTITY
+     * (loại trừ đơn vị đã DAMAGED/LOST không còn quay lại kho).
+     */
+    @Query("""
+            SELECT COALESCE(SUM(d.outstandingQuantity), 0)
+            FROM BorrowRequestDetail d
+            JOIN d.borrowRequest r
+            WHERE d.equipment.id = :equipmentId
+              AND r.status IN (
+                  com.capstone.campus_facility_management.common.enums.BorrowStatus.BORROWED,
+                  com.capstone.campus_facility_management.common.enums.BorrowStatus.OVERDUE,
+                  com.capstone.campus_facility_management.common.enums.BorrowStatus.RETURNING
+              )
+              AND d.outstandingQuantity > 0
+            """)
+    int sumPhysicallyOutstandingQuantity(@Param("equipmentId") UUID equipmentId);
 }

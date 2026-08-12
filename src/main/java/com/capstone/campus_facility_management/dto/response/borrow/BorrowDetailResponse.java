@@ -2,6 +2,7 @@ package com.capstone.campus_facility_management.dto.response.borrow;
 
 import com.capstone.campus_facility_management.common.enums.ItemCondition;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -27,12 +28,17 @@ public class BorrowDetailResponse {
     private String equipmentName;
     private ManagementType managementType;
     private int requestedQuantity;
+    /** Units still held; decreases on early/full return confirm. */
+    private int outstandingQuantity;
     private boolean confirmedByAdmin;
     private boolean disapprovedByAdmin;
     private String disapproveNote;
     /** True khi dòng đã bàn giao (kho hoặc A→B); đơn → BORROWED khi mọi dòng confirmed đều true. */
     private boolean handoverConfirmedByAdmin;
     private boolean returnConfirmedByAdmin;
+    /** User đã nộp một batch trả (có thể partial) cho dòng này, chờ admin. */
+    @JsonProperty("returnSubmitted")
+    private boolean returnSubmitted;
     private String returnImageUrl;
     private String returnNote;
     private ItemCondition returnCondition;
@@ -47,4 +53,16 @@ public class BorrowDetailResponse {
      * Được set bởi service sau khi mapping, không phải từ entity trực tiếp.
      */
     private boolean isConflict;
+
+    /**
+     * Số lượng gốc trước khi bị cắt giảm tự động trong quá trình bàn giao kho.
+     * NULL nếu không xảy ra cắt giảm.
+     */
+    private Integer originalRequestedQuantity;
+
+    /**
+     * Ghi chú giải thích lý do cắt giảm số lượng tự động.
+     * NULL nếu không xảy ra cắt giảm. Hiển thị cho cả user và admin.
+     */
+    private String quantityReductionNote;
 }

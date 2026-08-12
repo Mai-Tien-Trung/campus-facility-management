@@ -38,12 +38,4 @@ public final class BorrowTimeWindowUtil {
         OffsetDateTime bEnd = truncateToMinute(endB);
         return aStart.isBefore(bEnd) && bStart.isBefore(aEnd);
     }
-
-    /** Hai thời điểm có cùng bucket phút (dùng cho race {@code createdAt}). */
-    public static boolean sameCreationMinute(OffsetDateTime a, OffsetDateTime b) {
-        if (a == null || b == null) {
-            return false;
-        }
-        return truncateToMinute(a).equals(truncateToMinute(b));
-    }
 }

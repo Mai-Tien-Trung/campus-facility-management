@@ -8,6 +8,7 @@ import com.capstone.campus_facility_management.utils.DurationDisplayUtil;
 import com.capstone.campus_facility_management.entity.AssetHandoverRequest;
 import com.capstone.campus_facility_management.entity.BorrowExtensionRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
+import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.BorrowInAppNotificationService;
@@ -51,7 +52,10 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
             BorrowEmailType.ADMIN_BORROW_OVERDUE,
             BorrowEmailType.USER_HANDOVER_REQUESTED,
             BorrowEmailType.USER_HANDOVER_ACCEPTED,
-            BorrowEmailType.USER_HANDOVER_REJECTED);
+            BorrowEmailType.USER_HANDOVER_REJECTED,
+            BorrowEmailType.ADMIN_HANDOVER_SHORTAGE,
+            BorrowEmailType.USER_EQUIPMENT_REPLACED,
+            BorrowEmailType.USER_QUANTITY_REDUCED);
 
     /** In-app: không gửi A4 (huỷ DRAFT), U3 (bàn giao tại chỗ), U7 (chỉ Gmail). */
     private static final Set<BorrowEmailType> IN_APP_ENABLED = EnumSet.of(
@@ -68,7 +72,8 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
             BorrowEmailType.USER_HANDOVER_REQUESTED,
             BorrowEmailType.USER_HANDOVER_ACCEPTED,
             BorrowEmailType.USER_HANDOVER_REJECTED,
-            BorrowEmailType.USER_EXTENSION_REJECTED);
+            BorrowEmailType.USER_EXTENSION_REJECTED,
+            BorrowEmailType.ADMIN_HANDOVER_SHORTAGE);
 
     private static final DateTimeFormatter DATE_TIME_FORMATTER =
             DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy", Locale.forLanguageTag("vi-VN"));
@@ -268,6 +273,49 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
             sendOneShot(type, fromBorrow, email, model);
         }
         deferInApp(type, () -> inAppNotificationService.notifyRequester(type, fromBorrow));
+    }
+
+    @Override
+    public void onHandoverShortage(BorrowRequest toBorrow, BorrowRequestDetail toDetail,
+                                   int unmetQuantity, String equipmentName) {
+        BorrowEmailType type = BorrowEmailType.ADMIN_HANDOVER_SHORTAGE;
+        Map<String, Object> model = baseAdminModel(toBorrow);
+        model.put("equipmentName", equipmentName);
+        model.put("unmetQuantity", unmetQuantity);
+        model.put("heldQuantity", toDetail.getOutstandingQuantity());
+        model.put("requestedQuantity", toDetail.getRequestedQuantity());
+        model.put("actionUrl", frontendUrl + "/admin/borrow-requests?status=APPROVED");
+        broadcastAdminEmail(type, toBorrow, model);
+        deferInApp(type, () -> inAppNotificationService.notifyAdmins(type, toBorrow));
+        log.info("Handover shortage notified: borrow={}, equipment={}, unmet={}", 
+                toBorrow.getId(), equipmentName, unmetQuantity);
+    }
+
+    @Override
+    public void onEquipmentReplaced(BorrowRequest request, BorrowRequestDetail detail,
+                                    int replacedCount, String equipmentName) {
+        BorrowEmailType type = BorrowEmailType.USER_EQUIPMENT_REPLACED;
+        Map<String, Object> model = baseUserModel(request);
+        model.put("equipmentName", equipmentName);
+        model.put("replacedCount", replacedCount);
+        model.put("requestedQuantity", detail.getRequestedQuantity());
+        sendUserEmail(type, request, model);
+        log.info("Equipment replaced notification sent: borrow={}, equipment={}, replaced={}",
+                request.getId(), equipmentName, replacedCount);
+    }
+
+    @Override
+    public void onQuantityAutoReduced(BorrowRequest request, BorrowRequestDetail detail,
+                                      int unmet, int originalQty, int reducedTo, String equipmentName) {
+        BorrowEmailType type = BorrowEmailType.USER_QUANTITY_REDUCED;
+        Map<String, Object> model = baseUserModel(request);
+        model.put("equipmentName", equipmentName);
+        model.put("unmetQuantity", unmet);
+        model.put("originalQuantity", originalQty);
+        model.put("reducedQuantity", reducedTo);
+        sendUserEmail(type, request, model);
+        log.info("Quantity auto-reduced notification sent: borrow={}, equipment={}, {}→{}",
+                request.getId(), equipmentName, originalQty, reducedTo);
     }
 
     private Map<String, Object> buildHandoverModel(AssetHandoverRequest handover) {

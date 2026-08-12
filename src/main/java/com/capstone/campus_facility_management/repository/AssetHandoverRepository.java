@@ -20,20 +20,6 @@ public interface AssetHandoverRepository extends JpaRepository<AssetHandoverRequ
             UUID fromBorrowId, UUID equipmentId, HandoverStatus status);
 
     /**
-     * Tất cả yêu cầu bàn giao gửi tới toBorrowId (borrower B cần quyết định).
-     */
-    @Query("""
-            SELECT h FROM AssetHandoverRequest h
-            JOIN FETCH h.fromBorrow fb
-            JOIN FETCH h.equipment eq
-            WHERE h.toBorrow.id = :toBorrowId
-              AND h.status = :status
-            """)
-    List<AssetHandoverRequest> findByToBorrowIdAndStatus(
-            @Param("toBorrowId") UUID toBorrowId,
-            @Param("status") HandoverStatus status);
-
-    /**
      * Tất cả yêu cầu bàn giao của một đơn OVERDUE (fromBorrow).
      */
     @Query("""

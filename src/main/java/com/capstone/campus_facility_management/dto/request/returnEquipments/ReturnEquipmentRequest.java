@@ -41,7 +41,7 @@ public class ReturnEquipmentRequest {
 
         /**
          * Phân bổ số lượng theo tình trạng — bắt buộc với thiết bị BY_QUANTITY.
-         * Tổng quantity phải bằng requestedQuantity của dòng thiết bị.
+         * Early return: tổng quantity phải trong khoảng [1, outstandingQuantity].
          * Với BY_SERIAL: bỏ qua field này, dùng skuConditions.
          */
         @Valid
@@ -52,7 +52,7 @@ public class ReturnEquipmentRequest {
 
         /**
          * Tình trạng từng SKU khi trả — chỉ dùng cho thiết bị BY_SERIAL.
-         * Sử dụng {@link SkuConditionRequest} dùng chung với admin confirm flow.
+         * Early return: chỉ cần gửi các SKU muốn trả trong batch này (subset).
          */
         @Valid
         private List<SkuConditionRequest> skuConditions;

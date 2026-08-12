@@ -68,6 +68,11 @@ public interface BorrowOverdueService {
     void validateWarehouseHandover(UUID approvedBorrowId);
 
     /**
+     * Ném {@link BadRequestException} nếu một dòng thiết bị cụ thể không được bàn giao từ kho.
+     */
+    void validateWarehouseHandoverDetail(UUID approvedBorrowId, UUID detailId);
+
+    /**
      * Ném {@link BadRequestException} nếu không được tạo yêu cầu bàn giao A→B (kho còn đủ, v.v.).
      */
     void validateAssetHandoverCreate(UUID overdueBorrowId, UUID fromDetailId);
