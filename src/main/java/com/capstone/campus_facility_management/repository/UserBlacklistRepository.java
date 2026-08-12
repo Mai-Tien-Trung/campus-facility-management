@@ -19,7 +19,11 @@ public interface UserBlacklistRepository extends JpaRepository<UserBlacklist, UU
     @Query("""
             SELECT b FROM UserBlacklist b
             WHERE b.user.id = :userId
-              AND (b.isPermanent = true OR b.expiresAt > :now)
+              AND (
+                b.isPermanent = true
+                OR b.expiresAt > :now
+                OR b.blacklistedBy IS NULL
+              )
             """)
     Optional<UserBlacklist> findActiveBlacklistByUserId(@Param("userId") UUID userId, @Param("now") Instant now);
 
