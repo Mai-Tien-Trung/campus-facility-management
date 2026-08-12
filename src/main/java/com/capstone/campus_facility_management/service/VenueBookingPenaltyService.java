@@ -1,5 +1,6 @@
 package com.capstone.campus_facility_management.service;
 
+import com.capstone.campus_facility_management.dto.request.penalty.PenaltyType;
 import com.capstone.campus_facility_management.dto.response.penalty.PenaltyResponse;
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.entity.VenueBooking;
@@ -66,4 +67,27 @@ public interface VenueBookingPenaltyService {
      * Throws if the penalty is already restored.
      */
     PenaltyResponse restorePenaltyById(UUID penaltyId);
+
+    /**
+     * Admin manually deducts a set amount of credibility tokens from a user.
+     *
+     * <p>Used when admin needs to apply a penalty that doesn't correspond to a
+     * specific automated event (no-show / not-collected). The created row has no
+     * association with a specific booking or borrow request — only the user is
+     * linked. The penalty is created with the given expiration time and follows
+     * the same restore rules as auto-generated penalties.</p>
+     *
+     * <p>Behavior:
+     * <ul>
+     *   <li>Loads the user — throws {@code ResourceNotFoundException} if not found.</li>
+     *   <li>Validates amount > 0 and expiresAt in the future — throws
+     *       {@code IllegalArgumentException} otherwise.</li>
+     *   <li>For {@code VENUE}: creates a VenueBookingPenalty.</li>
+     *   <li>For {@code BORROW}: creates an EquipmentBorrowPenalty via the
+     *       borrow penalty service.</li>
+     *   <li>Subtracts tokens from the user's credibility (clamped to 0) and
+     *       triggers blacklist sync.</li>
+     * </ul>
+     */
+    PenaltyResponse adminDeductPenalty(UUID userId, int tokens, String reason, PenaltyType type, Instant expiresAt);
 }

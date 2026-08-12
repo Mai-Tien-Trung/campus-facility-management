@@ -1,9 +1,13 @@
 package com.capstone.campus_facility_management.service;
 
+import com.capstone.campus_facility_management.dto.request.penalty.PenaltyType;
 import com.capstone.campus_facility_management.dto.response.penalty.PenaltyResponse;
+import com.capstone.campus_facility_management.entity.EquipmentBorrowPenalty;
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.entity.VenueBooking;
 import com.capstone.campus_facility_management.entity.VenueBookingPenalty;
+import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
+import com.capstone.campus_facility_management.repository.EquipmentBorrowPenaltyRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingPenaltyRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
@@ -48,6 +52,7 @@ import static org.mockito.Mockito.when;
 class VenueBookingPenaltyServiceImplTest {
 
     @Mock private VenueBookingPenaltyRepository penaltyRepository;
+    @Mock private EquipmentBorrowPenaltyRepository equipmentBorrowPenaltyRepository;
     @Mock private UserRepository userRepository;
     @Mock private VenueBookingRepository venueBookingRepository;
     @Mock private UserBlacklistService blacklistService;
@@ -61,7 +66,8 @@ class VenueBookingPenaltyServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new VenueBookingPenaltyServiceImpl(
-                penaltyRepository, userRepository, venueBookingRepository, blacklistService);
+                penaltyRepository, equipmentBorrowPenaltyRepository, userRepository,
+                venueBookingRepository, blacklistService);
         ReflectionTestUtils.setField(service, "penaltyTokens", 10);
         ReflectionTestUtils.setField(service, "penaltyValidityDays", 30);
     }
@@ -376,5 +382,128 @@ class VenueBookingPenaltyServiceImplTest {
         assertEquals(true, p1.getIsRestored());
         assertEquals(true, p2.getIsRestored());
         verify(blacklistService, times(2)).syncBlacklistOnCredibilityChange(any());
+    }
+
+    // ─── adminDeductPenalty ───────────────────────────────────────────────────
+
+    @Test
+    void adminDeductPenalty_venue_createsPenaltyAndDeductsTokens() {
+        User user = userWithCredits(80);
+        when(userRepository.findById(USER_ID)).thenReturn(Optional.of(user));
+        Instant expiresAt = Instant.now().plus(30, ChronoUnit.DAYS);
+
+        PenaltyResponse r = service.adminDeductPenalty(USER_ID, 15, "Spam complaints", PenaltyType.VENUE, expiresAt);
+
+        ArgumentCaptor<VenueBookingPenalty> captor = ArgumentCaptor.forClass(VenueBookingPenalty.class);
+        verify(penaltyRepository, times(1)).save(captor.capture());
+        VenueBookingPenalty saved = captor.getValue();
+        assertEquals(15, saved.getTokensDeducted());
+        assertEquals("ADMIN_DEDUCT: Spam complaints", saved.getReason());
+        assertEquals(expiresAt, saved.getExpiresAt());
+        assertNull(saved.getVenueBooking()); // manual deduction — no booking
+        assertEquals(false, saved.getIsRestored());
+
+        verify(userRepository, times(1)).save(user);
+        assertEquals(65, user.getCredibilityTokens()); // 80 - 15
+        verify(blacklistService, times(1)).syncBlacklistOnCredibilityChange(USER_ID);
+        verify(equipmentBorrowPenaltyRepository, never()).save(any());
+
+        assertEquals(15, r.getTokensDeducted());
+        assertEquals(USER_ID, r.getUserId());
+    }
+
+    @Test
+    void adminDeductPenalty_borrow_createsEquipmentPenaltyAndDeductsTokens() {
+        User user = userWithCredits(80);
+        when(userRepository.findById(USER_ID)).thenReturn(Optional.of(user));
+        Instant expiresAt = Instant.now().plus(7, ChronoUnit.DAYS);
+
+        PenaltyResponse r = service.adminDeductPenalty(USER_ID, 10, "Late return", PenaltyType.BORROW, expiresAt);
+
+        ArgumentCaptor<EquipmentBorrowPenalty> captor = ArgumentCaptor.forClass(EquipmentBorrowPenalty.class);
+        verify(equipmentBorrowPenaltyRepository, times(1)).save(captor.capture());
+        EquipmentBorrowPenalty saved = captor.getValue();
+        assertEquals(10, saved.getTokensDeducted());
+        assertEquals("ADMIN_DEDUCT: Late return", saved.getReason());
+        assertNull(saved.getBorrowRequest()); // manual deduction — no borrow request
+        assertEquals(false, saved.getIsRestored());
+
+        verify(userRepository, times(1)).save(user);
+        assertEquals(70, user.getCredibilityTokens());
+        verify(blacklistService, times(1)).syncBlacklistOnCredibilityChange(USER_ID);
+        verify(penaltyRepository, never()).save(any());
+
+        assertEquals(10, r.getTokensDeducted());
+        assertNull(r.getBookingId()); // borrow penalty has no bookingId
+    }
+
+    @Test
+    void adminDeductPenalty_zeroTokens_throws() {
+        Instant expiresAt = Instant.now().plus(1, ChronoUnit.DAYS);
+        assertThrows(IllegalArgumentException.class,
+                () -> service.adminDeductPenalty(USER_ID, 0, "x", PenaltyType.VENUE, expiresAt));
+        verify(penaltyRepository, never()).save(any());
+        verify(equipmentBorrowPenaltyRepository, never()).save(any());
+        verify(blacklistService, never()).syncBlacklistOnCredibilityChange(any());
+    }
+
+    @Test
+    void adminDeductPenalty_negativeTokens_throws() {
+        Instant expiresAt = Instant.now().plus(1, ChronoUnit.DAYS);
+        assertThrows(IllegalArgumentException.class,
+                () -> service.adminDeductPenalty(USER_ID, -5, "x", PenaltyType.VENUE, expiresAt));
+        verify(penaltyRepository, never()).save(any());
+    }
+
+    @Test
+    void adminDeductPenalty_pastExpiry_throws() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.adminDeductPenalty(USER_ID, 5, "x", PenaltyType.VENUE,
+                        Instant.now().minusSeconds(60)));
+        verify(penaltyRepository, never()).save(any());
+    }
+
+    @Test
+    void adminDeductPenalty_nullExpiry_throws() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.adminDeductPenalty(USER_ID, 5, "x", PenaltyType.VENUE, null));
+        verify(penaltyRepository, never()).save(any());
+    }
+
+    @Test
+    void adminDeductPenalty_blankReason_throws() {
+        Instant expiresAt = Instant.now().plus(1, ChronoUnit.DAYS);
+        assertThrows(IllegalArgumentException.class,
+                () -> service.adminDeductPenalty(USER_ID, 5, "  ", PenaltyType.VENUE, expiresAt));
+        verify(penaltyRepository, never()).save(any());
+    }
+
+    @Test
+    void adminDeductPenalty_nullType_throws() {
+        Instant expiresAt = Instant.now().plus(1, ChronoUnit.DAYS);
+        assertThrows(IllegalArgumentException.class,
+                () -> service.adminDeductPenalty(USER_ID, 5, "hi", null, expiresAt));
+        verify(penaltyRepository, never()).save(any());
+    }
+
+    @Test
+    void adminDeductPenalty_userNotFound_throwsResourceNotFound() {
+        Instant expiresAt = Instant.now().plus(1, ChronoUnit.DAYS);
+        when(userRepository.findById(USER_ID)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class,
+                () -> service.adminDeductPenalty(USER_ID, 5, "x", PenaltyType.VENUE, expiresAt));
+        verify(penaltyRepository, never()).save(any());
+    }
+
+    @Test
+    void adminDeductPenalty_clampsTokensToZero() {
+        User user = userWithCredits(5); // user chỉ có 5 token
+        when(userRepository.findById(USER_ID)).thenReturn(Optional.of(user));
+        Instant expiresAt = Instant.now().plus(1, ChronoUnit.DAYS);
+
+        service.adminDeductPenalty(USER_ID, 20, "over-deduct", PenaltyType.VENUE, expiresAt);
+
+        assertEquals(0, user.getCredibilityTokens()); // clamped to 0
+        verify(penaltyRepository, times(1)).save(any());
     }
 }

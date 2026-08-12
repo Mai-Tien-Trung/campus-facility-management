@@ -1,10 +1,13 @@
 package com.capstone.campus_facility_management.service.impl;
 
+import com.capstone.campus_facility_management.dto.request.penalty.PenaltyType;
 import com.capstone.campus_facility_management.dto.response.penalty.PenaltyResponse;
+import com.capstone.campus_facility_management.entity.EquipmentBorrowPenalty;
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.entity.VenueBooking;
 import com.capstone.campus_facility_management.entity.VenueBookingPenalty;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
+import com.capstone.campus_facility_management.repository.EquipmentBorrowPenaltyRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingPenaltyRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
@@ -27,6 +30,7 @@ import java.util.UUID;
 public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyService {
 
     private final VenueBookingPenaltyRepository penaltyRepository;
+    private final EquipmentBorrowPenaltyRepository equipmentBorrowPenaltyRepository;
     private final UserRepository userRepository;
     private final VenueBookingRepository venueBookingRepository;
     private final UserBlacklistService blacklistService;
@@ -159,6 +163,91 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
         restoreInternal(penalty);
         log.info("Manually restored penalty {}", penaltyId);
         return toResponse(penalty);
+    }
+
+    @Override
+    @Transactional
+    public PenaltyResponse adminDeductPenalty(UUID userId, int tokens, String reason, PenaltyType type, Instant expiresAt) {
+        if (tokens <= 0) {
+            throw new IllegalArgumentException("Tokens to deduct must be positive");
+        }
+        if (expiresAt == null || expiresAt.isBefore(Instant.now())) {
+            throw new IllegalArgumentException("Expiry time must be in the future");
+        }
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("Reason must not be blank");
+        }
+        if (type == null) {
+            throw new IllegalArgumentException("Penalty type must not be null");
+        }
+
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
+
+        // Tag reason so DB row has a hint of who applied it (FE tự tiền tố nhưng BE
+        // bảo vệ thêm — đề phòng script test hoặc admin tool gọi thẳng vào BE).
+        String taggedReason = "ADMIN_DEDUCT: " + reason.trim();
+
+        if (type == PenaltyType.VENUE) {
+            VenueBookingPenalty penalty = VenueBookingPenalty.builder()
+                    .user(user)
+                    .venueBooking(null) // Manual deduction — không gắn với booking cụ thể
+                    .tokensDeducted(tokens)
+                    .reason(taggedReason)
+                    .expiresAt(expiresAt)
+                    .isRestored(false)
+                    .build();
+            penaltyRepository.save(penalty);
+
+            user.setCredibilityTokens(Math.max(0, user.getCredibilityTokens() - tokens));
+            userRepository.save(user);
+
+            blacklistService.syncBlacklistOnCredibilityChange(user.getId());
+            log.info("Admin manual deduction (VENUE) applied to user {}: {} tokens, reason: {}",
+                    userId, tokens, reason);
+            return toResponse(penalty);
+        } else {
+            // BORROW: insert vào equipment_borrow_penalties, không kèm borrowRequest.
+            // amount = tokens, reason = taggedReason, expiresAt = expiresAt.
+            // Internal helper dùng các field private của borrow service — nhưng borrow
+            // service chỉ có applyPenalty(user, borrowRequest, ...). Vì borrowRequest là
+            // ManyToOne nullable mà create row trực tiếp qua repo cũng OK, và tránh null
+            // borrowRequest qua helper bị throw, ta build row trực tiếp ở đây.
+            EquipmentBorrowPenalty penalty = EquipmentBorrowPenalty.builder()
+                    .user(user)
+                    .borrowRequest(null)
+                    .tokensDeducted(tokens)
+                    .reason(taggedReason)
+                    .expiresAt(expiresAt)
+                    .isRestored(false)
+                    .build();
+            equipmentBorrowPenaltyRepository.save(penalty);
+
+            user.setCredibilityTokens(Math.max(0, user.getCredibilityTokens() - tokens));
+            userRepository.save(user);
+
+            // Có thể gọi qua borrow service nhưng sẽ trigger một lần deduct thứ hai
+            // (double-deduct). Gọi trực tiếp syncBlacklist ở đây cho đúng.
+            blacklistService.syncBlacklistOnCredibilityChange(user.getId());
+            log.info("Admin manual deduction (BORROW) applied to user {}: {} tokens, reason: {}",
+                    userId, tokens, reason);
+            return toBorrowPenaltyResponse(penalty, user);
+        }
+    }
+
+    private PenaltyResponse toBorrowPenaltyResponse(EquipmentBorrowPenalty p, User user) {
+        return PenaltyResponse.builder()
+                .id(p.getId())
+                .userId(user != null ? user.getId() : null)
+                .userEmail(user != null ? user.getEmail() : null)
+                .bookingId(null) // borrow penalty không có bookingId — field dùng cho venue
+                .tokensDeducted(p.getTokensDeducted())
+                .reason(p.getReason())
+                .expiresAt(p.getExpiresAt())
+                .isRestored(p.getIsRestored())
+                .restoredAt(p.getRestoredAt())
+                .createdAt(p.getCreatedAt())
+                .build();
     }
 
     private void restoreInternal(VenueBookingPenalty penalty) {
