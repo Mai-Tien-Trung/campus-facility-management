@@ -15,6 +15,8 @@ public interface BorrowInAppNotificationService {
 
     void notifyRequester(BorrowEmailType emailType, BorrowRequest request);
 
+    void notifyRequester(BorrowEmailType emailType, BorrowRequest request, String extraContext);
+
     void notifyRequesterReminder(BorrowEmailType emailType, BorrowRequest request, String extraContext);
 
     void notifyRequesterExtension(BorrowEmailType emailType, BorrowExtensionRequest extension, String body);

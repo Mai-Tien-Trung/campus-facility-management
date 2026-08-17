@@ -58,68 +58,6 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
     );
 
     /**
-     * Tổng quantity đang giữ kho vật lý (confirmed, chưa disapproved) trên toàn hệ thống.
-     * Bao gồm OVERDUE/RETURNING — thiết bị vẫn do người mượn giữ.
-     */
-    @Query(value = """
-            SELECT COALESCE(SUM(d.outstanding_quantity), 0)
-            FROM borrow_request_lines d
-            JOIN borrow_requests r ON r.id = d.request_id
-            WHERE d.equipment_id = :equipmentId
-              AND d.confirmed_by_admin = true
-              AND d.disapproved_by_admin = false
-              AND d.deleted_at IS NULL
-              AND r.deleted_at IS NULL
-              AND d.outstanding_quantity > 0
-              AND r.status IN ('PENDING', 'APPROVED', 'BORROWED', 'OVERDUE', 'RETURNING')
-            """, nativeQuery = true)
-    int sumActiveConfirmedQuantity(@Param("equipmentId") UUID equipmentId);
-
-    /**
-     * Tổng quantity đã bàn giao thực tế ra khỏi kho và người mượn còn đang giữ.
-     * Dùng cho kiểm kê kho vật lý: expectedInWarehouse = totalQuantity - value này.
-     */
-    @Query(value = """
-            SELECT COALESCE(SUM(d.outstanding_quantity), 0)
-            FROM borrow_request_lines d
-            JOIN borrow_requests r ON r.id = d.request_id
-            WHERE d.equipment_id = :equipmentId
-              AND d.confirmed_by_admin = true
-              AND d.disapproved_by_admin = false
-              AND d.handover_confirmed_by_admin = true
-              AND d.return_confirmed_by_admin = false
-              AND d.deleted_at IS NULL
-              AND r.deleted_at IS NULL
-              AND d.outstanding_quantity > 0
-              AND r.status IN ('APPROVED', 'BORROWED', 'OVERDUE', 'RETURNING')
-            """, nativeQuery = true)
-    int sumHandedOverOutstandingQuantity(@Param("equipmentId") UUID equipmentId);
-
-    /**
-     * Các dòng đã bàn giao thực tế ra khỏi kho và người mượn còn đang giữ.
-     * Dùng cho report kiểm kê để giải thích vì sao expectedInWarehouse nhỏ hơn tổng tài sản.
-     */
-    @Query("""
-            SELECT d FROM BorrowRequestDetail d
-            JOIN FETCH d.borrowRequest r
-            JOIN FETCH d.equipment e
-            WHERE e.id IN :equipmentIds
-              AND d.confirmedByAdmin = true
-              AND d.disapprovedByAdmin = false
-              AND d.handoverConfirmedByAdmin = true
-              AND d.returnConfirmedByAdmin = false
-              AND d.outstandingQuantity > 0
-              AND d.deletedAt IS NULL
-              AND r.deletedAt IS NULL
-              AND r.status IN :statuses
-            ORDER BY e.name ASC, r.expectedReturnDate ASC
-            """)
-    List<BorrowRequestDetail> findHandedOverOutstandingDetailsByEquipmentIds(
-            @Param("equipmentIds") List<UUID> equipmentIds,
-            @Param("statuses") List<BorrowStatus> statuses
-    );
-
-    /**
      * Tổng SUM(quantity) chiếm slot overlap theo <strong>phút</strong>.
      * OVERDUE/RETURNING: effective return = GREATEST(expected_return, NOW()).
      */
@@ -129,6 +67,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
             JOIN borrow_requests r ON r.id = d.request_id
             WHERE d.equipment_id = :equipmentId
               AND r.status IN ('DRAFT', 'PENDING', 'APPROVED', 'BORROWED', 'OVERDUE', 'RETURNING')
+              AND d.disapproved_by_admin = false
               AND d.deleted_at IS NULL
               AND r.deleted_at IS NULL
               AND d.outstanding_quantity > 0

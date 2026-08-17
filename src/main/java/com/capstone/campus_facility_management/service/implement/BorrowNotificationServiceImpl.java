@@ -127,7 +127,8 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
         } else if (current == BorrowStatus.REJECTED) {
             BorrowEmailType type = BorrowEmailType.USER_REJECTED;
             sendUserEmail(type, request, userRejectedModel(request));
-            deferInApp(type, () -> inAppNotificationService.notifyRequester(type, request));
+            String reason = resolveRejectReason(request).replace('\n', ' ').trim();
+            deferInApp(type, () -> inAppNotificationService.notifyRequester(type, request, reason));
         }
     }
 

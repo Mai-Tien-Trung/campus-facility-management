@@ -10,6 +10,9 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -65,16 +68,43 @@ public interface EquipmentRepository extends JpaRepository<Equipment, UUID>,
             @Param("equipmentId") UUID equipmentId
     );
 
-    @Query("""
+    /**
+     * BY_QUANTITY đủ điều kiện gắn phiếu sửa:
+     * có đơn vị hỏng/mất (total - available > 0), chưa nằm trên phiếu OPEN.
+     */
+    @Query(
+            value = """
             SELECT e FROM Equipment e
             WHERE e.deletedAt IS NULL
-              AND (:managementType IS NULL OR e.managementType = :managementType)
-              AND (:categoryId IS NULL OR e.category.id = :categoryId)
-              AND e.id IN :equipmentIds
-            """)
-    List<Equipment> findAuditCandidatesByIds(
-            @Param("managementType") ManagementType managementType,
-            @Param("categoryId") UUID categoryId,
-            @Param("equipmentIds") List<UUID> equipmentIds
+              AND e.managementType = com.capstone.campus_facility_management.common.enums.ManagementType.BY_QUANTITY
+              AND (e.totalQuantity - e.availableQuantity) > 0
+              AND e.id NOT IN (
+                  SELECT i.equipmentId FROM RepairTicketItem i
+                  JOIN RepairTicket t ON t.id = i.ticketId
+                  WHERE t.status = com.capstone.campus_facility_management.common.enums.RepairTicketStatus.OPEN
+                    AND i.managementType = com.capstone.campus_facility_management.common.enums.ManagementType.BY_QUANTITY
+              )
+              AND (:keyword IS NULL OR :keyword = ''
+                   OR LOWER(e.name) LIKE LOWER(CONCAT('%', :keyword, '%')))
+            ORDER BY e.name ASC
+            """,
+            countQuery = """
+            SELECT COUNT(e) FROM Equipment e
+            WHERE e.deletedAt IS NULL
+              AND e.managementType = com.capstone.campus_facility_management.common.enums.ManagementType.BY_QUANTITY
+              AND (e.totalQuantity - e.availableQuantity) > 0
+              AND e.id NOT IN (
+                  SELECT i.equipmentId FROM RepairTicketItem i
+                  JOIN RepairTicket t ON t.id = i.ticketId
+                  WHERE t.status = com.capstone.campus_facility_management.common.enums.RepairTicketStatus.OPEN
+                    AND i.managementType = com.capstone.campus_facility_management.common.enums.ManagementType.BY_QUANTITY
+              )
+              AND (:keyword IS NULL OR :keyword = ''
+                   OR LOWER(e.name) LIKE LOWER(CONCAT('%', :keyword, '%')))
+            """
+    )
+    Page<Equipment> findEligibleQuantityForRepair(
+            @Param("keyword") String keyword,
+            Pageable pageable
     );
 }

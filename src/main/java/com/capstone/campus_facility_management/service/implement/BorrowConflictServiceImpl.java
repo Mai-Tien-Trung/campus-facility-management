@@ -147,6 +147,10 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
                 }
             }
 
+            int capacity = inventoryHelper.usableCapacity(equipment);
+            int effectiveSupply = Math.max(0, conflict.getEffectiveSupply());
+            int committed = Math.max(0, capacity - effectiveSupply);
+
             result.add(ConflictGroupResponse.builder()
                     .conflictGroupKey("EXT::" + conflict.getId())
                     .conflictType("EXTENSION_VS_BORROW")
@@ -155,9 +159,10 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
                     .equipmentId(equipment.getId())
                     .equipmentName(equipment.getName())
                     .managementType(equipment.getManagementType())
-                    .effectiveSupply(conflict.getEffectiveSupply())
-                    .totalQuantity(inventoryHelper.usableCapacity(equipment))
-                    .availableQuantity(Math.max(0, conflict.getEffectiveSupply()))
+                    .effectiveSupply(effectiveSupply)
+                    .totalQuantity(capacity)
+                    .availableQuantity(effectiveSupply)
+                    .committedQuantity(committed)
                     .totalDemand(conflict.getTotalDemand())
                     .shortage(conflict.getShortage())
                     .overlapWindow(ConflictGroupResponse.OverlapWindow.builder()
@@ -213,23 +218,27 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
         disapprovePayload.setNote(request.getRejectNote().trim());
 
         if (!approveIds.isEmpty()) {
-            validateApproveQuantities(approveIds);
+            validateApproveQuantities(approveIds, disapproveIds);
         }
 
         int approved = 0;
         int disapproved = 0;
 
-        for (UUID detailId : approveIds) {
-            BorrowRequestDetail detail = findUndecidedDetail(detailId);
-            borrowAdminService.confirmBorrowDetail(detail.getBorrowRequest().getId(), detailId);
-            approved++;
-        }
-
+        // Từ chối đơn thua trước để chúng không còn chiếm slot khi confirm đơn thắng.
         for (UUID detailId : disapproveIds) {
             BorrowRequestDetail detail = findUndecidedDetail(detailId);
             borrowAdminService.disapproveBorrowDetail(
                     detail.getBorrowRequest().getId(), detailId, disapprovePayload);
             disapproved++;
+        }
+        if (!disapproveIds.isEmpty()) {
+            detailRepository.flush();
+        }
+
+        for (UUID detailId : approveIds) {
+            BorrowRequestDetail detail = findUndecidedDetail(detailId);
+            borrowAdminService.confirmBorrowDetail(detail.getBorrowRequest().getId(), detailId);
+            approved++;
         }
 
         log.info("Conflict resolved: approved={}, disapproved={}", approved, disapproved);
@@ -338,6 +347,7 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
                     .effectiveSupply(effectiveSupply)
                     .totalQuantity(capacity)
                     .availableQuantity(effectiveSupply)
+                    .committedQuantity(committed)
                     .totalDemand(totalDemand)
                     .shortage(shortage)
                     .overlapWindow(ConflictGroupResponse.OverlapWindow.builder()
@@ -424,12 +434,14 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
     /**
      * Tổng SL các dòng duyệt không được vượt remaining-in-window (time-slot).
      * Gom theo (equipmentId, borrowDate, returnDate).
+     * Các dòng sắp bị từ chối trong cùng thao tác không chiếm slot.
      */
-    private void validateApproveQuantities(List<UUID> approveDetailIds) {
+    private void validateApproveQuantities(List<UUID> approveDetailIds, List<UUID> disapproveDetailIds) {
         record WindowKey(UUID equipmentId, OffsetDateTime borrowDate, OffsetDateTime returnDate) {}
 
         Map<WindowKey, List<BorrowRequestDetail>> groups = new HashMap<>();
         Map<UUID, String> equipmentNames = new HashMap<>();
+        List<UUID> loserIds = disapproveDetailIds != null ? disapproveDetailIds : List.of();
 
         for (UUID detailId : approveDetailIds) {
             BorrowRequestDetail detail = findUndecidedDetail(detailId);
@@ -452,7 +464,20 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
             // overlapping includes this group's PENDING demand; subtract it to get outside demand
             int overlapping = detailRepository.sumOverlappingDemand(
                     key.equipmentId(), key.borrowDate(), key.returnDate(), null);
-            int outsideDemand = Math.max(0, overlapping - groupQty);
+            int loserQty = 0;
+            for (UUID disapproveId : loserIds) {
+                BorrowRequestDetail loser = findUndecidedDetail(disapproveId);
+                if (!loser.getEquipment().getId().equals(key.equipmentId())) {
+                    continue;
+                }
+                BorrowRequest loserReq = loser.getBorrowRequest();
+                if (BorrowTimeWindowUtil.overlapsByMinute(
+                        key.borrowDate(), key.returnDate(),
+                        loserReq.getExpectedBorrowDate(), loserReq.getExpectedReturnDate())) {
+                    loserQty += loser.getRequestedQuantity();
+                }
+            }
+            int outsideDemand = Math.max(0, overlapping - groupQty - loserQty);
             Equipment equipment = equipmentRepository.findById(key.equipmentId()).orElseThrow();
             int remaining = Math.max(0, inventoryHelper.usableCapacity(equipment) - outsideDemand);
 
