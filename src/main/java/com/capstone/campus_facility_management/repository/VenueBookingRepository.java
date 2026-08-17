@@ -43,17 +43,18 @@ public interface VenueBookingRepository extends JpaRepository<VenueBooking, Inte
      * Tìm các booking có thể bị đánh dấu NO_SHOW.
      * Điều kiện:
      * - Status = CONFIRMED
-     * - endTime đã qua (booking đã kết thúc)
-     * - checkInStatus = NOT_CHECKED_IN
+     * - startTime đã quá ngưỡng check-in trễ
+     * - checkInStatus chưa có hoặc bằng NOT_CHECKED_IN
      */
     @Query("""
                 select vb
                 from VenueBooking vb
                 where vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CONFIRMED
-                  and vb.endTime < :now
-                  and vb.checkInStatus = com.capstone.campus_facility_management.common.enums.VenueCheckInStatus.NOT_CHECKED_IN
+                  and vb.startTime <= :noShowCutoff
+                  and (vb.checkInStatus is null
+                       or vb.checkInStatus = com.capstone.campus_facility_management.common.enums.VenueCheckInStatus.NOT_CHECKED_IN)
             """)
-    List<VenueBooking> findPotentialNoShows(@Param("now") Instant now);
+    List<VenueBooking> findPotentialNoShows(@Param("noShowCutoff") Instant noShowCutoff);
 
 
 
@@ -203,6 +204,74 @@ public interface VenueBookingRepository extends JpaRepository<VenueBooking, Inte
 
     Page<VenueBooking> findByStatus(
             VenueBookingStatus status,
+            Pageable pageable
+    );
+
+    /**
+     * Danh sách phiên booking cho admin, ưu tiên theo nhu cầu vận hành trước khi phân trang.
+     *
+     * <p>Thứ tự nhóm:</p>
+     * <ol>
+     *     <li>Đã quá hạn check-in nhưng vẫn CONFIRMED.</li>
+     *     <li>Đã check-in nhưng quá giờ checkout.</li>
+     *     <li>Đang trong cửa sổ check-in.</li>
+     *     <li>Đã check-in, đang/sắp sử dụng.</li>
+     *     <li>Booking CONFIRMED còn xa.</li>
+     *     <li>NO_SHOW, COMPLETED, CANCELLED.</li>
+     * </ol>
+     *
+     * <p>{@code createdAt DESC, id DESC} là khóa cuối để thứ tự phân trang ổn định.</p>
+     */
+    @Query(value = """
+            select vb
+            from VenueBooking vb
+            where (:status is null or vb.status = :status)
+            order by
+                case
+                    when vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CONFIRMED
+                         and (vb.checkInStatus is null
+                              or vb.checkInStatus = com.capstone.campus_facility_management.common.enums.VenueCheckInStatus.NOT_CHECKED_IN)
+                         and vb.startTime <= :noShowCutoff then 0
+                    when vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CONFIRMED
+                         and vb.checkInStatus = com.capstone.campus_facility_management.common.enums.VenueCheckInStatus.CHECKED_IN
+                         and vb.endTime <= :now then 1
+                    when vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CONFIRMED
+                         and (vb.checkInStatus is null
+                              or vb.checkInStatus = com.capstone.campus_facility_management.common.enums.VenueCheckInStatus.NOT_CHECKED_IN)
+                         and vb.startTime <= :checkInOpenCutoff then 2
+                    when vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CONFIRMED
+                         and vb.checkInStatus = com.capstone.campus_facility_management.common.enums.VenueCheckInStatus.CHECKED_IN then 3
+                    when vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CONFIRMED then 4
+                    when vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.NO_SHOW then 5
+                    when vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.COMPLETED then 6
+                    when vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CANCELLED then 7
+                    else 8
+                end asc,
+                case
+                    when vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CONFIRMED
+                         and vb.checkInStatus = com.capstone.campus_facility_management.common.enums.VenueCheckInStatus.CHECKED_IN then vb.endTime
+                    when vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CONFIRMED then vb.startTime
+                    else null
+                end asc,
+                case when vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.NO_SHOW
+                     then vb.startTime else null end desc,
+                case when vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.COMPLETED
+                     then vb.endTime else null end desc,
+                case when vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CANCELLED
+                     then vb.startTime else null end desc,
+                vb.createdAt desc,
+                vb.id desc
+            """,
+            countQuery = """
+            select count(vb)
+            from VenueBooking vb
+            where (:status is null or vb.status = :status)
+            """)
+    Page<VenueBooking> findAdminSessionsByOperationalPriority(
+            @Param("status") VenueBookingStatus status,
+            @Param("now") Instant now,
+            @Param("checkInOpenCutoff") Instant checkInOpenCutoff,
+            @Param("noShowCutoff") Instant noShowCutoff,
             Pageable pageable
     );
 

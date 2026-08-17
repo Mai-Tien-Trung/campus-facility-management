@@ -431,18 +431,22 @@ class VenueBookingServiceImplTest {
         @DisplayName("should return paginated bookings with status filter")
         void getAllBookingSessions_withStatus() {
             Page<VenueBooking> page = new PageImpl<>(List.of(testBooking));
-            when(venueBookingRepository.findByStatus(any(), any())).thenReturn(page);
+            when(venueBookingRepository.findAdminSessionsByOperationalPriority(
+                    any(), any(), any(), any(), any())).thenReturn(page);
 
             Page<VenueBookingResponse> result = service.getAllBookingSessions(VenueBookingStatus.CONFIRMED, 0, 10);
 
             assertEquals(1, result.getTotalElements());
+            verify(venueBookingRepository).findAdminSessionsByOperationalPriority(
+                    eq(VenueBookingStatus.CONFIRMED), any(), any(), any(), any());
         }
 
         @Test
         @DisplayName("should return paginated bookings without status filter")
         void getAllBookingSessions_noStatus() {
             Page<VenueBooking> page = new PageImpl<>(List.of(testBooking));
-            when(venueBookingRepository.findAll(any(Pageable.class))).thenReturn(page);
+            when(venueBookingRepository.findAdminSessionsByOperationalPriority(
+                    isNull(), any(), any(), any(), any())).thenReturn(page);
 
             Page<VenueBookingResponse> result = service.getAllBookingSessions(null, 0, 10);
 
@@ -453,13 +457,31 @@ class VenueBookingServiceImplTest {
         @DisplayName("should cap size at 100")
         void getAllBookingSessions_capsSize() {
             Page<VenueBooking> page = new PageImpl<>(List.of());
-            when(venueBookingRepository.findAll(any(Pageable.class))).thenReturn(page);
+            when(venueBookingRepository.findAdminSessionsByOperationalPriority(
+                    isNull(), any(), any(), any(), any())).thenReturn(page);
 
             service.getAllBookingSessions(null, 0, 500);
 
             ArgumentCaptor<Pageable> captor = ArgumentCaptor.forClass(Pageable.class);
-            verify(venueBookingRepository).findAll(captor.capture());
+            verify(venueBookingRepository).findAdminSessionsByOperationalPriority(
+                    isNull(), any(), any(), any(), captor.capture());
             assertEquals(100, captor.getValue().getPageSize());
+        }
+
+        @Test
+        @DisplayName("should reject negative page")
+        void getAllBookingSessions_negativePage() {
+            assertThrows(BadRequestException.class,
+                    () -> service.getAllBookingSessions(null, -1, 20));
+        }
+
+        @Test
+        @DisplayName("should reject non-positive size")
+        void getAllBookingSessions_nonPositiveSize() {
+            assertThrows(BadRequestException.class,
+                    () -> service.getAllBookingSessions(null, 0, 0));
+            assertThrows(BadRequestException.class,
+                    () -> service.getAllBookingSessions(null, 0, -1));
         }
     }
 

@@ -208,23 +208,26 @@ public class VenueBookingServiceImpl implements VenueBookingService {
             int page,
             int size
     ) {
+        if (page < 0) {
+            throw new BadRequestException("Page must be >= 0");
+        }
+        if (size <= 0) {
+            throw new BadRequestException("Size must be greater than 0");
+        }
         size = Math.min(size, 100);
 
-        Pageable pageable = PageRequest.of(
-                page,
-                size,
-                Sort.by(Sort.Direction.DESC, "createdAt")
-        );
+        Instant now = clock.instant();
+        Instant checkInOpenCutoff = now.plus(checkInAdvanceMinutes, ChronoUnit.MINUTES);
+        Instant noShowCutoff = now.minus(lateCheckInThresholdMinutes, ChronoUnit.MINUTES);
+        Pageable pageable = PageRequest.of(page, size);
 
-        Page<VenueBooking> bookings;
-
-        if (status != null) {
-            bookings = venueBookingRepository.findByStatus(status, pageable);
-        } else {
-            bookings = venueBookingRepository.findAll(pageable);
-        }
-
-        return bookings.map(this::toResponse);
+        return venueBookingRepository.findAdminSessionsByOperationalPriority(
+                status,
+                now,
+                checkInOpenCutoff,
+                noShowCutoff,
+                pageable
+        ).map(this::toResponse);
     }
 
     // ─── Mới bổ sung (2026-06-08) ─────────────────────────────────────────────
@@ -246,7 +249,11 @@ public class VenueBookingServiceImpl implements VenueBookingService {
             throw new BadRequestException("Page must be >= 0");
         }
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        Pageable pageable = PageRequest.of(
+                page,
+                size,
+                Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))
+        );
         Page<VenueBooking> result = venueBookingRepository.findMyBookings(email, status, pageable);
         // Map từng phần tử trong page — Hibernate vẫn giữ session vì @Transactional(readOnly=true)
         return result.map(this::toResponse);
