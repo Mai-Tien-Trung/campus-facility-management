@@ -81,9 +81,9 @@ public class CloudinaryServiceImpl implements CloudinaryService {
         if (contentType == null || !contentType.startsWith("image/")) {
             throw new IllegalArgumentException("Chỉ chấp nhận file ảnh (image/*).");
         }
-        // Giới hạn 5 MB
-        if (file.getSize() > 5 * 1024 * 1024) {
-            throw new IllegalArgumentException("Kích thước ảnh không được vượt quá 5 MB.");
+        // Giới hạn 20 MB
+        if (file.getSize() > 20 * 1024 * 1024) {
+            throw new IllegalArgumentException("Kích thước ảnh không được vượt quá 20 MB.");
         }
     }
 }
