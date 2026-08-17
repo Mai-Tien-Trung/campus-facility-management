@@ -235,14 +235,14 @@
 									<element>CLASS</element>
 									<includes>
 										<!-- Extension system -->
-										<include>com.capstone.campus_facility_management.service.impl.BookingExtensionServiceImpl</include>
+										<include>com.capstone.campus_facility_management.service.implement.BookingExtensionServiceImpl</include>
 										<include>com.capstone.campus_facility_management.service.impl.BorrowExtensionServiceImpl</include>
 										<include>com.capstone.campus_facility_management.service.impl.BorrowConflictServiceImpl</include>
 										<include>com.capstone.campus_facility_management.controller.AdminExtensionController</include>
 										<!-- Penalty system -->
-										<include>com.capstone.campus_facility_management.service.impl.VenueBookingPenaltyServiceImpl</include>
-										<include>com.capstone.campus_facility_management.service.impl.EquipmentBorrowPenaltyServiceImpl</include>
-										<include>com.capstone.campus_facility_management.service.impl.UserBlacklistServiceImpl</include>
+										<include>com.capstone.campus_facility_management.service.implement.VenueBookingPenaltyServiceImpl</include>
+										<include>com.capstone.campus_facility_management.service.implement.EquipmentBorrowPenaltyServiceImpl</include>
+										<include>com.capstone.campus_facility_management.service.implement.UserBlacklistServiceImpl</include>
 										<include>com.capstone.campus_facility_management.controller.CredibilityController</include>
 										<include>com.capstone.campus_facility_management.controller.BlacklistController</include>
 										<include>com.capstone.campus_facility_management.controller.AdminPenaltyController</include>

@@ -6,7 +6,7 @@ import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.UserBlacklistRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
-import com.capstone.campus_facility_management.service.impl.UserBlacklistServiceImpl;
+import com.capstone.campus_facility_management.service.implement.UserBlacklistServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;

@@ -1,11 +1,10 @@
 package com.capstone.campus_facility_management.service;
 
-import com.capstone.campus_facility_management.dto.response.blacklist.BlacklistResponse;
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.entity.UserBlacklist;
 import com.capstone.campus_facility_management.repository.UserBlacklistRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
-import com.capstone.campus_facility_management.service.impl.UserBlacklistServiceImpl;
+import com.capstone.campus_facility_management.service.implement.UserBlacklistServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;

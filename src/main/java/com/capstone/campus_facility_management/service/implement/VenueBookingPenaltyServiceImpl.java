@@ -1,4 +1,4 @@
-package com.capstone.campus_facility_management.service.impl;
+package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.dto.request.penalty.PenaltyType;
 import com.capstone.campus_facility_management.dto.response.penalty.PenaltyResponse;

@@ -11,7 +11,7 @@ import com.capstone.campus_facility_management.repository.EquipmentBorrowPenalty
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingPenaltyRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
-import com.capstone.campus_facility_management.service.impl.VenueBookingPenaltyServiceImpl;
+import com.capstone.campus_facility_management.service.implement.VenueBookingPenaltyServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;

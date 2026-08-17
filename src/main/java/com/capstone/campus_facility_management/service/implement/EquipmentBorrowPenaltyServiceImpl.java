@@ -1,4 +1,4 @@
-package com.capstone.campus_facility_management.service.impl;
+package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.entity.EquipmentBorrowPenalty;
@@ -17,7 +17,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import java.util.UUID;
 
 @Service

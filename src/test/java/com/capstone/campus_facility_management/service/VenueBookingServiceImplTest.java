@@ -10,13 +10,15 @@ import com.capstone.campus_facility_management.dto.response.venueBooking.VenueBo
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.entity.Venue;
 import com.capstone.campus_facility_management.entity.VenueBooking;
-import org.springframework.security.access.AccessDeniedException;
 import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
 import com.capstone.campus_facility_management.repository.VenueRepository;
 import com.capstone.campus_facility_management.service.implement.VenueBookingServiceImpl;
+import com.capstone.campus_facility_management.utils.Validators.VenueBookingValidator;
+import org.springframework.security.access.AccessDeniedException;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -77,6 +79,9 @@ class VenueBookingServiceImplTest {
         ReflectionTestUtils.setField(service, "editWindowHours", 24);
         ReflectionTestUtils.setField(service, "lateCheckInThresholdMinutes", 30);
 
+        // Sync the static validator clock with the service's fixed clock
+        VenueBookingValidator.setClock(clock);
+
         testUser = User.builder()
                 .email("user@test.com")
                 .credibilityTokens(100)
@@ -102,6 +107,11 @@ class VenueBookingServiceImplTest {
                 .checkInStatus(VenueCheckInStatus.NOT_CHECKED_IN)
                 .createdAt(Instant.parse("2026-07-28T08:00:00Z"))
                 .build();
+    }
+
+    @AfterEach
+    void tearDown() {
+        VenueBookingValidator.clearClock();
     }
 
     private VenueBookingCreateRequest createRequest() {
@@ -192,10 +202,23 @@ class VenueBookingServiceImplTest {
         @Test
         @DisplayName("should check in successfully")
         void checkIn_success() {
-            when(venueBookingRepository.findById(100)).thenReturn(Optional.of(testBooking));
-            when(venueBookingRepository.save(any())).thenReturn(testBooking);
+            // Booking start time must be within 30 minutes from now (at 10:00 UTC)
+            VenueBooking checkinBooking = VenueBooking.builder()
+                    .id(101)
+                    .venue(testVenue)
+                    .user(testUser)
+                    .startTime(Instant.parse("2026-07-28T10:30:00Z"))
+                    .endTime(Instant.parse("2026-07-28T12:00:00Z"))
+                    .eventName("Test Event")
+                    .status(VenueBookingStatus.CONFIRMED)
+                    .checkInStatus(VenueCheckInStatus.NOT_CHECKED_IN)
+                    .createdAt(Instant.parse("2026-07-28T08:00:00Z"))
+                    .build();
 
-            VenueBookingResponse response = service.checkInBooking("user@test.com", 100);
+            when(venueBookingRepository.findById(101)).thenReturn(Optional.of(checkinBooking));
+            when(venueBookingRepository.save(any())).thenReturn(checkinBooking);
+
+            VenueBookingResponse response = service.checkInBooking("user@test.com", 101);
 
             assertNotNull(response);
             assertEquals(VenueCheckInStatus.CHECKED_IN, response.getCheckInStatus());

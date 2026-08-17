@@ -1,4 +1,4 @@
-package com.capstone.campus_facility_management.service.impl;
+package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
 import com.capstone.campus_facility_management.common.enums.VenueStatus;

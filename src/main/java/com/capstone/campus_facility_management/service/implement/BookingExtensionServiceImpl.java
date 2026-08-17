@@ -1,4 +1,4 @@
-package com.capstone.campus_facility_management.service.impl;
+package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
 import com.capstone.campus_facility_management.common.enums.VenueCheckInStatus;
@@ -14,7 +14,6 @@ import com.capstone.campus_facility_management.repository.BookingExtensionReques
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
 import com.capstone.campus_facility_management.service.BookingExtensionService;
 import com.capstone.campus_facility_management.utils.Validators.VenueBookingValidator;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;

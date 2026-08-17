@@ -14,7 +14,7 @@ import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.BookingExtensionRequestRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
-import com.capstone.campus_facility_management.service.impl.BookingExtensionServiceImpl;
+import com.capstone.campus_facility_management.service.implement.BookingExtensionServiceImpl;
 import com.capstone.campus_facility_management.utils.Validators.VenueBookingValidator;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;

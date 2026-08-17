@@ -1,7 +1,6 @@
-package com.capstone.campus_facility_management.service.impl;
+package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.BorrowEmailType;
-import com.capstone.campus_facility_management.dto.request.blacklist.BlacklistUserRequest;
 import com.capstone.campus_facility_management.dto.response.blacklist.BlacklistResponse;
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.entity.UserBlacklist;
