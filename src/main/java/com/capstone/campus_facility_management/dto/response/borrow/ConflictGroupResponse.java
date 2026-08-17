@@ -42,12 +42,26 @@ public class ConflictGroupResponse {
     private String equipmentName;
     private ManagementType managementType;
 
-    /** Tổng cung có thể duyệt = min(slot trong khung giờ, tồn kho vật lý hiện tại). */
+    /**
+     * Số admin còn được duyệt trong khung giờ trùng
+     * (= {@code usableCapacity - committedQuantity}).
+     */
     private int effectiveSupply;
 
+    /** Kho dùng được (usable capacity) — không gồm DAMAGED/LOST/MAINTENANCE. */
     private int totalQuantity;
 
+    /**
+     * Alias của {@link #effectiveSupply} (giữ tương thích FE cũ).
+     * Không phải tồn kho vật lý {@code equipment.availableQuantity}.
+     */
     private int availableQuantity;
+
+    /**
+     * Số lượng đã giữ bởi đơn APPROVED / BORROWED / OVERDUE / RETURNING
+     * trùng khung giờ — chưa trừ các đơn PENDING đang tranh.
+     */
+    private int committedQuantity;
 
     /** Tổng cầu PENDING trong nhóm (= sum of requestedQuantity). */
     private int totalDemand;

@@ -68,13 +68,19 @@ public class BorrowInAppNotificationServiceImpl implements BorrowInAppNotificati
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void notifyRequester(BorrowEmailType emailType, BorrowRequest request) {
+        notifyRequester(emailType, request, null);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void notifyRequester(BorrowEmailType emailType, BorrowRequest request, String extraContext) {
         UUID requesterId = request.getRequesterId();
         if (!userRepository.existsById(requesterId)) {
             log.warn("[InApp] requester not found: {}", requesterId);
             return;
         }
         InAppNotificationType type = InAppNotificationType.fromBorrowEmail(emailType);
-        String body = buildBody(emailType, request, null);
+        String body = buildBody(emailType, request, extraContext);
         deliverOnce(request, type, requesterId, type.getDefaultTitle(), body);
     }
 
@@ -230,7 +236,9 @@ public class BorrowInAppNotificationServiceImpl implements BorrowInAppNotificati
             case USER_APPROVED -> "Đơn \"" + purpose + "\" đã được duyệt. Nhận: "
                     + formatDate(request.getExpectedBorrowDate()) + ", trả: "
                     + formatDate(request.getExpectedReturnDate());
-            case USER_REJECTED -> "Đơn \"" + purpose + "\" đã bị từ chối.";
+            case USER_REJECTED -> extra != null && !extra.isBlank()
+                    ? "Đơn \"" + purpose + "\" đã bị từ chối. Lý do: " + extra
+                    : "Đơn \"" + purpose + "\" đã bị từ chối vì không đủ thiết bị trong khung giờ đã chọn.";
             case USER_HANDOVER_BORROWED -> "Thiết bị cho \"" + purpose + "\" đã được bàn giao. Hạn trả: "
                     + formatDate(request.getExpectedReturnDate());
             case USER_NOT_COLLECTED -> "Đơn \"" + purpose + "\" được ghi nhận không đến nhận.";

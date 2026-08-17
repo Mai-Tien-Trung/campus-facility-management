@@ -5,6 +5,7 @@ import com.capstone.campus_facility_management.entity.EquipmentSku;
 import com.capstone.campus_facility_management.repository.projection.WarrantySummaryProjection;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.QueryHint;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
@@ -221,7 +222,7 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
             JOIN equipment e ON e.id = s.equipment_id
             WHERE s.equipment_id = :equipmentId
               AND e.deleted_at IS NULL
-              AND s.status NOT IN ('DAMAGED', 'LOST', 'MAINTENANCE', 'DISPOSED')
+              AND s.status NOT IN ('DAMAGED', 'LOST', 'MAINTENANCE')
               AND NOT EXISTS (
                 SELECT 1 FROM borrow_items bi
                 JOIN borrow_request_lines brl ON brl.id = bi.borrow_request_detail_id
@@ -390,23 +391,42 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
     );
 
     /**
-     * Scheduler tự loại khỏi tài sản hoạt động các SKU hỏng quá hạn xử lý.
-     * Lock nhẹ để tránh 2 scheduler instance xử lý cùng một SKU.
+     * SKU DAMAGED đủ điều kiện gắn vào phiếu sửa chữa:
+     * thiết bị chưa soft-delete, chưa nằm trên bất kỳ phiếu OPEN nào.
      */
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @QueryHints({@QueryHint(name = "jakarta.persistence.lock.timeout", value = "3000")})
-    @Query("""
+    @Query(
+            value = """
             SELECT s FROM EquipmentSku s
-            JOIN FETCH s.equipment e
+            JOIN s.equipment e
             WHERE e.deletedAt IS NULL
-              AND s.status = :status
-              AND s.damagedAt IS NOT NULL
-              AND s.damagedAt <= :cutoff
-            ORDER BY s.damagedAt ASC, s.createdAt ASC
-            """)
-    List<EquipmentSku> findDamagedSkusReadyForDisposal(
-            @Param("status") SkuStatus status,
-            @Param("cutoff") OffsetDateTime cutoff,
+              AND s.status = com.capstone.campus_facility_management.common.enums.SkuStatus.DAMAGED
+              AND s.id NOT IN (
+                  SELECT i.skuId FROM RepairTicketItem i
+                  JOIN RepairTicket t ON t.id = i.ticketId
+                  WHERE t.status = com.capstone.campus_facility_management.common.enums.RepairTicketStatus.OPEN
+              )
+              AND (:keyword IS NULL OR :keyword = ''
+                   OR LOWER(s.skuCode) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                   OR LOWER(e.name) LIKE LOWER(CONCAT('%', :keyword, '%')))
+            ORDER BY s.skuCode ASC
+            """,
+            countQuery = """
+            SELECT COUNT(s) FROM EquipmentSku s
+            JOIN s.equipment e
+            WHERE e.deletedAt IS NULL
+              AND s.status = com.capstone.campus_facility_management.common.enums.SkuStatus.DAMAGED
+              AND s.id NOT IN (
+                  SELECT i.skuId FROM RepairTicketItem i
+                  JOIN RepairTicket t ON t.id = i.ticketId
+                  WHERE t.status = com.capstone.campus_facility_management.common.enums.RepairTicketStatus.OPEN
+              )
+              AND (:keyword IS NULL OR :keyword = ''
+                   OR LOWER(s.skuCode) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                   OR LOWER(e.name) LIKE LOWER(CONCAT('%', :keyword, '%')))
+            """
+    )
+    Page<EquipmentSku> findEligibleDamagedForRepair(
+            @Param("keyword") String keyword,
             Pageable pageable
     );
 }
