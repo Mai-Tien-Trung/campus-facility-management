@@ -153,6 +153,26 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
     );
 
     /**
+     * Auto-dispose DAMAGED SKU đã quá ngưỡng xử lý.
+     * Chỉ áp dụng cho SKU thuộc equipment còn hoạt động và chưa được DISPOSED.
+     */
+    @Query("""
+            SELECT s FROM EquipmentSku s
+            JOIN FETCH s.equipment e
+            WHERE e.deletedAt IS NULL
+              AND s.status = :status
+              AND s.damagedAt IS NOT NULL
+              AND s.damagedAt <= :cutoff
+              AND s.disposedAt IS NULL
+            ORDER BY s.damagedAt ASC, s.createdAt ASC
+            """)
+    List<EquipmentSku> findDamagedSkusReadyForDisposal(
+            @Param("status") SkuStatus status,
+            @Param("cutoff") OffsetDateTime cutoff,
+            Pageable pageable
+    );
+
+    /**
      * Guard cho DELETE equipment (soft delete):
      * Kiểm tra còn SKU đang borrowed hoặc reserved không.
      * Không cho xóa thiết bị đang có người mượn/đặt chỗ.

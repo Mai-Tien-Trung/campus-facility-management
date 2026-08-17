@@ -248,6 +248,50 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
     List<BorrowRequestDetail> findOverdueConfirmedDetailsByEquipment(@Param("equipmentId") UUID equipmentId);
 
     /**
+     * Các dòng đã bàn giao thực tế, người mượn vẫn còn giữ thiết bị.
+     * Dùng để giải thích số lượng ngoài kho trong báo cáo kiểm kê.
+     */
+    @Query("""
+            SELECT d FROM BorrowRequestDetail d
+            JOIN FETCH d.borrowRequest r
+            JOIN FETCH d.equipment e
+            WHERE e.id IN :equipmentIds
+              AND r.status IN :statuses
+              AND d.confirmedByAdmin = true
+              AND d.disapprovedByAdmin = false
+              AND d.handoverConfirmedByAdmin = true
+              AND d.returnConfirmedByAdmin = false
+              AND d.outstandingQuantity > 0
+            ORDER BY e.name ASC, r.expectedBorrowDate ASC
+            """)
+    List<BorrowRequestDetail> findHandedOverOutstandingDetailsByEquipmentIds(
+            @Param("equipmentIds") List<UUID> equipmentIds,
+            @Param("statuses") List<BorrowStatus> statuses
+    );
+
+    /**
+     * Tổng số lượng BY_QUANTITY đã bàn giao thực tế và chưa trả về kho.
+     * Dùng để snapshot số lượng dự kiến còn trong kho khi tạo phiên kiểm kê.
+     */
+    @Query("""
+            SELECT COALESCE(SUM(d.outstandingQuantity), 0)
+            FROM BorrowRequestDetail d
+            JOIN d.borrowRequest r
+            WHERE d.equipment.id = :equipmentId
+              AND r.status IN (
+                  com.capstone.campus_facility_management.common.enums.BorrowStatus.BORROWED,
+                  com.capstone.campus_facility_management.common.enums.BorrowStatus.OVERDUE,
+                  com.capstone.campus_facility_management.common.enums.BorrowStatus.RETURNING
+              )
+              AND d.confirmedByAdmin = true
+              AND d.disapprovedByAdmin = false
+              AND d.handoverConfirmedByAdmin = true
+              AND d.returnConfirmedByAdmin = false
+              AND d.outstandingQuantity > 0
+            """)
+    int sumHandedOverOutstandingQuantity(@Param("equipmentId") UUID equipmentId);
+
+    /**
      * Tổng outstanding đang nằm ngoài kho (đã bàn giao / quá hạn / đang trả).
      * Dùng với {@code availableQuantity} để suy ra usable capacity cho BY_QUANTITY
      * (loại trừ đơn vị đã DAMAGED/LOST không còn quay lại kho).
