@@ -7,7 +7,7 @@ import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
 import com.capstone.campus_facility_management.repository.EquipmentBorrowPenaltyRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
-import com.capstone.campus_facility_management.service.impl.EquipmentBorrowPenaltyServiceImpl;
+import com.capstone.campus_facility_management.service.implement.EquipmentBorrowPenaltyServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;

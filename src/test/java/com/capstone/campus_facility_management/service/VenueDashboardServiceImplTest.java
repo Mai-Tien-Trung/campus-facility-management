@@ -7,7 +7,7 @@ import com.capstone.campus_facility_management.entity.Venue;
 import com.capstone.campus_facility_management.entity.VenueBooking;
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
 import com.capstone.campus_facility_management.repository.VenueRepository;
-import com.capstone.campus_facility_management.service.impl.VenueDashboardServiceImpl;
+import com.capstone.campus_facility_management.service.implement.VenueDashboardServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;

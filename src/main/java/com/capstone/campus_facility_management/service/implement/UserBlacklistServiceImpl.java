@@ -1,7 +1,6 @@
-package com.capstone.campus_facility_management.service.impl;
+package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.BorrowEmailType;
-import com.capstone.campus_facility_management.dto.request.blacklist.BlacklistUserRequest;
 import com.capstone.campus_facility_management.dto.response.blacklist.BlacklistResponse;
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.entity.UserBlacklist;
@@ -213,8 +212,15 @@ public class UserBlacklistServiceImpl implements UserBlacklistService {
     private BlacklistResponse toResponse(UserBlacklist blacklist) {
         User user = blacklist.getUser();
         Instant now = Instant.now();
-        boolean isActive = blacklist.getIsPermanent() ||
-                (blacklist.getExpiresAt() != null && blacklist.getExpiresAt().isAfter(now));
+        // System-owned rows (blacklistedBy == null) are auto-managed by
+        // syncBlacklistOnCredibilityChange: they exist for as long as the user's
+        // credibility stays below the threshold. They intentionally have
+        // isPermanent=false AND expiresAt=null, so the standard "isPermanent ||
+        // expiresAt > now" check would misclassify them as inactive — both in the
+        // API response and in the booking-eligibility check. Treat them as active.
+        boolean isActive = blacklist.getIsPermanent()
+                || blacklist.getBlacklistedBy() == null
+                || (blacklist.getExpiresAt() != null && blacklist.getExpiresAt().isAfter(now));
 
         return BlacklistResponse.builder()
                 .id(blacklist.getId())

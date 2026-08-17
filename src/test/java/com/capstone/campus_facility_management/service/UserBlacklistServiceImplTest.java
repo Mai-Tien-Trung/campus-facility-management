@@ -7,7 +7,7 @@ import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.UserBlacklistRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
-import com.capstone.campus_facility_management.service.impl.UserBlacklistServiceImpl;
+import com.capstone.campus_facility_management.service.implement.UserBlacklistServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -31,7 +31,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -90,6 +89,17 @@ class UserBlacklistServiceImplTest {
     void checkNotBlacklisted_activePermanentRow_throws() {
         when(blacklistRepository.findActiveBlacklistByUserId(eq(USER_ID), any()))
                 .thenReturn(Optional.of(row(true, null, ADMIN_ID)));
+        assertThrows(BadRequestException.class, () -> service.checkNotBlacklisted(USER_ID));
+    }
+
+    @Test
+    void checkNotBlacklisted_systemOwnedRow_throws() {
+        // System-owned rows have blacklistedBy=null and isPermanent=false and
+        // expiresAt=null. The updated findActiveBlacklistByUserId query matches
+        // these via the OR blacklistedBy IS NULL clause, so checkNotBlacklisted
+        // must still throw. Regression test for the auto-blacklist bypass bug.
+        when(blacklistRepository.findActiveBlacklistByUserId(eq(USER_ID), any()))
+                .thenReturn(Optional.of(row(false, null, null)));
         assertThrows(BadRequestException.class, () -> service.checkNotBlacklisted(USER_ID));
     }
 
@@ -350,6 +360,36 @@ class UserBlacklistServiceImplTest {
 
         assertFalse(resp.getIsBlacklisted());
         assertFalse(resp.getIsPermanent());
+    }
+
+    @Test
+    void toResponse_systemOwnedRow_isActiveEvenWithNullExpiry() {
+        // System-created rows from syncBlacklistOnCredibilityChange have
+        // blacklistedBy=null, isPermanent=false, expiresAt=null. They MUST still
+        // appear as active so that the FE renders the "Đang hiệu lực" badge and
+        // checkNotBlacklisted() blocks the user from booking. This regression test
+        // catches the bug where these rows used to render as "Đã gỡ".
+        UserBlacklist bl = row(false, null, null);
+        when(blacklistRepository.findAll()).thenReturn(List.of(bl));
+
+        BlacklistResponse resp = service.getAllBlacklistedUsers().get(0);
+
+        assertTrue(resp.getIsBlacklisted(),
+                "System-owned row must be treated as active even with null expiresAt");
+        assertFalse(resp.getIsPermanent());
+        assertNull(resp.getBlacklistedBy());
+    }
+
+    @Test
+    void toResponse_systemOwnedRow_isActiveEvenWithPastExpiry() {
+        // Belt-and-braces: even if a system row somehow has a past expiry, it's
+        // still system-owned and should remain active (managed by the sync logic).
+        UserBlacklist bl = row(false, Instant.now().minusSeconds(3600), null);
+        when(blacklistRepository.findAll()).thenReturn(List.of(bl));
+
+        BlacklistResponse resp = service.getAllBlacklistedUsers().get(0);
+
+        assertTrue(resp.getIsBlacklisted());
     }
 
     @Test
