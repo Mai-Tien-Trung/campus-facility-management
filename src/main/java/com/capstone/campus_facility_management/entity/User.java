@@ -28,6 +28,9 @@ public class User extends BaseEntity {
     @Column
     private String avatarUrl;
 
+    @Column(length = 30)
+    private String phoneNumber;
+
     @Builder.Default
     @Column(nullable = false)
     private boolean isActive = true;

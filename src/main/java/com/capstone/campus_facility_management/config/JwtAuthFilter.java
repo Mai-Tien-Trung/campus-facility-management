@@ -92,11 +92,14 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         }
 
         if (email != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-            String grantedRole = "ROLE_" + role.toUpperCase();
+            String normalizedRole = role.toUpperCase();
+            String grantedRole = "ROLE_" + normalizedRole;
             UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
                     email,
                     null,
-                    List.of(new SimpleGrantedAuthority(grantedRole)));
+                    List.of(
+                            new SimpleGrantedAuthority(grantedRole),
+                            new SimpleGrantedAuthority(normalizedRole)));
             // Store both request details and scope so controllers can read it
             auth.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
             // Lưu scope vào request attribute thay thế

@@ -194,6 +194,23 @@ public class AuthServiceImpl implements AuthService {
         return toUserResponse(user);
     }
 
+    @Override
+    @Transactional
+    public UserResponse updateMe(String currentUserEmail, UpdateProfileRequest request) {
+        User user = userRepository.findByEmail(currentUserEmail)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+
+        if (request.getFullName() != null) {
+            user.setFullName(normalizeNullable(request.getFullName()));
+        }
+        if (request.getPhoneNumber() != null) {
+            user.setPhoneNumber(normalizeNullable(request.getPhoneNumber()));
+        }
+
+        userRepository.save(user);
+        return toUserResponse(user);
+    }
+
     // -------------------------------------------------------
     // CHANGE PASSWORD (self-service)
     // -------------------------------------------------------
@@ -250,6 +267,7 @@ public class AuthServiceImpl implements AuthService {
                 .email(user.getEmail())
                 .fullName(user.getFullName())
                 .avatarUrl(user.getAvatarUrl())
+                .phoneNumber(user.getPhoneNumber())
                 .role(user.getRole())
                 .isActive(user.isActive())
                 .mustChangePassword(user.isMustChangePassword())
@@ -279,5 +297,10 @@ public class AuthServiceImpl implements AuthService {
                 .fullName(user.getFullName())
                 .role(user.getRole())
                 .build();
+    }
+
+    private String normalizeNullable(String value) {
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 }

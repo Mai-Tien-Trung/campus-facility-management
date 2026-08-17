@@ -14,6 +14,7 @@ public interface AuthService {
 
     // Profile self-service
     UserResponse getMe(String currentUserEmail);
+    UserResponse updateMe(String currentUserEmail, UpdateProfileRequest request);
     void changePassword(String currentUserEmail, ChangePasswordRequest request);
     void selectAvatar(String currentUserEmail, SelectAvatarRequest request);
 }

@@ -240,6 +240,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                 .email(user.getEmail())
                 .fullName(user.getFullName())
                 .avatarUrl(user.getAvatarUrl())
+                .phoneNumber(user.getPhoneNumber())
                 .role(user.getRole())
                 .isActive(user.isActive())
                 .mustChangePassword(user.isMustChangePassword())

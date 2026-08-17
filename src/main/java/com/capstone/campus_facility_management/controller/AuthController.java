@@ -119,6 +119,13 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.ok(authService.getMe(email), "Profile retrieved."));
     }
 
+    @PatchMapping("/me")
+    public ResponseEntity<ApiResponse<UserResponse>> updateMe(
+            @AuthenticationPrincipal String email,
+            @Valid @RequestBody UpdateProfileRequest request) {
+        return ResponseEntity.ok(ApiResponse.ok(authService.updateMe(email, request), "Profile updated."));
+    }
+
     @PatchMapping("/me/password")
     public ResponseEntity<ApiResponse<?>> changePassword(
             @AuthenticationPrincipal String email,

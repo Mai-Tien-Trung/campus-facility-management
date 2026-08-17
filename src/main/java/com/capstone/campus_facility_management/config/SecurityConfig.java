@@ -20,7 +20,7 @@ import org.springframework.web.cors.CorsConfigurationSource;
 
 @Configuration
 @EnableWebSecurity
-//@EnableMethodSecurity
+@EnableMethodSecurity
 @RequiredArgsConstructor
 public class SecurityConfig {
 
@@ -44,8 +44,8 @@ public class SecurityConfig {
             "/v3/api-docs/**"
     };
 
-    // GET /api/v1/equipments/** là public:
-    // FE cần gọi để hiển thị dropdown Category/Brand khi chưa đăng nhập
+    // GET /api/v1/equipments/** đi qua URL layer để FE đọc catalog public.
+    // Các endpoint GET nhạy cảm vẫn được chặn tiếp ở method layer bằng @PreAuthorize.
     private static final String[] PUBLIC_GET_PATHS = {
             "/api/v1/equipments/**"
     };
