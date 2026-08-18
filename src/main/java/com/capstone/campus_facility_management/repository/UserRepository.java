@@ -48,6 +48,7 @@ public interface UserRepository extends JpaRepository<User, UUID> {
             SELECT u FROM User u
             WHERE LOWER(u.role) = 'user'
               AND (:active IS NULL OR u.isActive = :active)
+              AND (:mustChangePassword IS NULL OR u.mustChangePassword = :mustChangePassword)
               AND (
                     :keyword IS NULL OR :keyword = ''
                     OR (:field = 'all' AND (
@@ -67,5 +68,6 @@ public interface UserRepository extends JpaRepository<User, UUID> {
             @Param("keyword") String keyword,
             @Param("field") String field,
             @Param("active") Boolean active,
+            @Param("mustChangePassword") Boolean mustChangePassword,
             Pageable pageable);
 }

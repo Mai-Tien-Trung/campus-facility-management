@@ -113,14 +113,14 @@ public class AdminUserServiceImpl implements AdminUserService {
                     continue;
                 }
 
-                // Bỏ qua header row (nếu có)
-                if (rowNumber == 1 && email.equalsIgnoreCase("email")) continue;
+                // Bỏ qua header row (nếu có). Template có thể ghi "Email (...)".
+                if (rowNumber == 1 && email.toLowerCase().startsWith("email")) continue;
 
                 // Validate domain
                 if (!EMAIL_PATTERN.matcher(email).matches()) {
                     failed.add(ImportRowResult.builder()
                             .row(rowNumber).email(email)
-                            .reason("Invalid domain. Must be @fe.edu.vn").build());
+                            .reason("Invalid domain. Must be @fe.edu.vn or @fpt.edu.vn").build());
                     continue;
                 }
 
@@ -178,6 +178,7 @@ public class AdminUserServiceImpl implements AdminUserService {
             String keyword,
             String field,
             Boolean active,
+            Boolean mustChangePassword,
             int page,
             int size,
             String sort) {
@@ -191,6 +192,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                         normalizedKeyword,
                         normalizedField,
                         active,
+                        mustChangePassword,
                         pageable)
                 .map(this::toResponse);
     }

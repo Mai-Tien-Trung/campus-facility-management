@@ -45,11 +45,12 @@ public class AdminUserController {
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "all") String field,
             @RequestParam(required = false) Boolean active,
+            @RequestParam(required = false) Boolean mustChangePassword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(defaultValue = "fullName,asc") String sort) {
         Page<UserResponse> users = adminUserService.searchUsersPage(
-                keyword, field, active, page, size, sort);
+                keyword, field, active, mustChangePassword, page, size, sort);
         return ResponseEntity.ok(ApiResponse.ok(users, "Users retrieved successfully."));
     }
 
@@ -129,15 +130,33 @@ public class AdminUserController {
             // Header row
             Row header = sheet.createRow(0);
             Cell headerCell = header.createCell(0);
-            headerCell.setCellValue("Email (@fe.edu.vn)");
+            headerCell.setCellValue("Email (@fe.edu.vn or @fpt.edu.vn)");
             headerCell.setCellStyle(headerStyle);
 
             // Dòng mẫu
             sheet.createRow(1).createCell(0).setCellValue("gv.example1@fe.edu.vn");
-            sheet.createRow(2).createCell(0).setCellValue("gv.example2@fe.edu.vn");
+            sheet.createRow(2).createCell(0).setCellValue("gv.example2@fpt.edu.vn");
 
             // Auto-size cột A
             sheet.autoSizeColumn(0);
+
+            Sheet guideSheet = workbook.createSheet("Huong dan");
+            Row guideTitle = guideSheet.createRow(0);
+            Cell guideTitleCell = guideTitle.createCell(0);
+            guideTitleCell.setCellValue("Huong dan import tai khoan giang vien");
+            guideTitleCell.setCellStyle(headerStyle);
+
+            String[] guideLines = {
+                    "1. Nhap email giang vien vao cot A cua sheet Users.",
+                    "2. Moi dong la mot tai khoan.",
+                    "3. Domain hop le: @fe.edu.vn hoac @fpt.edu.vn.",
+                    "4. Khong doi ten sheet Users va khong xoa dong header.",
+                    "5. Tai khoan moi tao se can giang vien thiet lap lan dau sau khi dang nhap."
+            };
+            for (int i = 0; i < guideLines.length; i++) {
+                guideSheet.createRow(i + 2).createCell(0).setCellValue(guideLines[i]);
+            }
+            guideSheet.autoSizeColumn(0);
 
             workbook.write(response.getOutputStream());
         }

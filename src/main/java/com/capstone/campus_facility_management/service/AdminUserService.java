@@ -23,6 +23,7 @@ public interface AdminUserService {
      * @param keyword từ khoá tìm kiếm
      * @param field all | fullName | email | phoneNumber
      * @param active null = tất cả, true = đang hoạt động, false = đã khoá
+     * @param mustChangePassword null = tất cả, true = chưa thiết lập, false = đã thiết lập
      * @param page trang bắt đầu từ 0
      * @param size số dòng mỗi trang
      * @param sort dạng field,direction. Ví dụ: fullName,asc
@@ -31,6 +32,7 @@ public interface AdminUserService {
             String keyword,
             String field,
             Boolean active,
+            Boolean mustChangePassword,
             int page,
             int size,
             String sort);
