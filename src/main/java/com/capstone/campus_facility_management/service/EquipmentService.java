@@ -81,7 +81,7 @@ public interface EquipmentService {
      * Ảnh cũ sẽ bị xoá khỏi Cloudinary nếu tồn tại.
      *
      * @param id   UUID của thiết bị
-     * @param file file ảnh cần upload (image/*, tối đa 5 MB)
+     * @param file file ảnh cần upload (image/*, tối đa 20 MB)
      * @return EquipmentResponse với imageUrl mới
      */
     EquipmentResponse uploadEquipmentImage(UUID id, MultipartFile file);

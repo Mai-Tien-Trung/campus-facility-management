@@ -125,7 +125,7 @@ public class VenueController {
     // and receives the secure URL to use in VenueRequest.imageUrls
     // -------------------------------------------------------
     /**
-     * Upload a venue image (jpg/png/webp, max 5MB).
+     * Upload a venue image (any image/*, max 20MB).
      * Returns the Cloudinary URL which the FE can then attach to the venue form.
      *
      * <p>Content-Type: multipart/form-data

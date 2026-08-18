@@ -174,7 +174,7 @@ public class EquipmentController {
     /**
      * Upload / thay thế ảnh của thiết bị.
      * - Content-Type: multipart/form-data
-     * - Form field: "file" (image/*, tối đa 5 MB)
+     * - Form field: "file" (image/*, tối đa 20 MB)
      * - Ảnh cũ sẽ bị xoá khỏi Cloudinary tự động.
      * Yêu cầu role ADMIN.
      */

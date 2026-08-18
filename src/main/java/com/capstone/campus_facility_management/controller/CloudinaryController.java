@@ -26,7 +26,7 @@ public class CloudinaryController {
     /**
      * POST /api/v1/equipments/upload-image
      * - Content-Type : multipart/form-data
-     * - Form field   : "file" (image/*, tối đa 5 MB)
+     * - Form field   : "file" (image/*, tối đa 20 MB)
      * - Response     : { "imageUrl": "https://res.cloudinary.com/..." }
      */
     @PostMapping(value = "/upload-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
