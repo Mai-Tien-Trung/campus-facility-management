@@ -35,6 +35,13 @@ public interface EquipmentBorrowPenaltyRepository extends JpaRepository<Equipmen
     List<EquipmentBorrowPenalty> findExpiredUnrestoredPenalties(@Param("now") Instant now);
 
     /**
+     * Find all penalties (active + restored) ordered by most recent first.
+     * Used for the admin overview, which must show venue AND borrow penalties.
+     */
+    @Query("SELECT p FROM EquipmentBorrowPenalty p ORDER BY p.createdAt DESC")
+    List<EquipmentBorrowPenalty> findAllOrderByCreatedAtDesc();
+
+    /**
      * Calculate total active penalty tokens for a user.
      */
     @Query("""

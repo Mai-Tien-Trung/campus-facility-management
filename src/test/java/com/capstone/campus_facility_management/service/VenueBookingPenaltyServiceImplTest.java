@@ -506,4 +506,128 @@ class VenueBookingPenaltyServiceImplTest {
         assertEquals(0, user.getCredibilityTokens()); // clamped to 0
         verify(penaltyRepository, times(1)).save(any());
     }
+
+    // ─── Gộp hai bảng penalty (sửa 18/08/2026) ────────────────────────────────
+    //
+    // Bug gốc: cả getAllPenalties lẫn getActivePenaltiesByUser chỉ đọc
+    // venue_booking_penalties, trong khi adminDeductPenalty(type = BORROW) lại
+    // GHI vào equipment_borrow_penalties. Vi phạm thiết bị bị trừ điểm thật
+    // nhưng không bao giờ hiện ra ở màn admin, và nút Khôi phục không với tới
+    // được -> số điểm đó kẹt vĩnh viễn.
+
+    /** Bản ghi vi phạm thiết bị dùng chung cho các test bên dưới. */
+    private EquipmentBorrowPenalty borrowPenalty(User user, int tokens, boolean restored) {
+        EquipmentBorrowPenalty p = EquipmentBorrowPenalty.builder()
+                .user(user)
+                .borrowRequest(null)
+                .tokensDeducted(tokens)
+                .reason("ADMIN_DEDUCT: Cố tình làm hư thiết bị")
+                .expiresAt(Instant.now().plus(30, ChronoUnit.DAYS))
+                .isRestored(restored)
+                .build();
+        ReflectionTestUtils.setField(p, "id", UUID.randomUUID());
+        return p;
+    }
+
+    @Test
+    void getActivePenaltiesByUser_gopCaViPhamThietBi() {
+        User user = userWithCredits(40);
+        VenueBookingPenalty venue = VenueBookingPenalty.builder()
+                .user(user).tokensDeducted(40).reason("ADMIN_DEDUCT: Cố tình hủy sảnh")
+                .expiresAt(Instant.now().plus(30, ChronoUnit.DAYS)).isRestored(false).build();
+        ReflectionTestUtils.setField(venue, "id", UUID.randomUUID());
+
+        when(penaltyRepository.findActivePenaltiesByUserId(USER_ID)).thenReturn(List.of(venue));
+        when(equipmentBorrowPenaltyRepository.findActivePenaltiesByUserId(USER_ID))
+                .thenReturn(List.of(borrowPenalty(user, 10, false), borrowPenalty(user, 10, false)));
+
+        List<PenaltyResponse> out = service.getActivePenaltiesByUser(USER_ID);
+
+        // 1 sảnh + 2 thiết bị = 3. Trước khi sửa chỉ trả về 1.
+        assertEquals(3, out.size());
+        int tongTru = out.stream().mapToInt(PenaltyResponse::getTokensDeducted).sum();
+        // Tổng trừ phải khớp đúng số điểm user đã mất (100 - 40 = 60).
+        assertEquals(60, tongTru);
+    }
+
+    @Test
+    void getActivePenaltiesByUser_ganDungNhanLoaiChoTungBang() {
+        User user = userWithCredits(50);
+        VenueBookingPenalty venue = VenueBookingPenalty.builder()
+                .user(user).tokensDeducted(10).reason("NO_SHOW")
+                .expiresAt(Instant.now().plus(30, ChronoUnit.DAYS)).isRestored(false).build();
+
+        when(penaltyRepository.findActivePenaltiesByUserId(USER_ID)).thenReturn(List.of(venue));
+        when(equipmentBorrowPenaltyRepository.findActivePenaltiesByUserId(USER_ID))
+                .thenReturn(List.of(borrowPenalty(user, 10, false)));
+
+        List<PenaltyResponse> out = service.getActivePenaltiesByUser(USER_ID);
+
+        // FE dựa vào field `type` để phân nhóm — bookingId null ở CẢ HAI loại khi
+        // admin trừ tay, nên nếu type sai thì vi phạm thiết bị bị xếp nhầm sang sảnh.
+        assertEquals(1, out.stream().filter(r -> r.getType() == PenaltyType.VENUE).count());
+        assertEquals(1, out.stream().filter(r -> r.getType() == PenaltyType.BORROW).count());
+    }
+
+    @Test
+    void getAllPenalties_gopCaHaiBang() {
+        User user = userWithCredits(70);
+        VenueBookingPenalty venue = VenueBookingPenalty.builder()
+                .user(user).tokensDeducted(20).reason("NO_SHOW")
+                .expiresAt(Instant.now().plus(30, ChronoUnit.DAYS)).isRestored(false).build();
+
+        when(penaltyRepository.findAllOrderByCreatedAtDesc()).thenReturn(List.of(venue));
+        when(equipmentBorrowPenaltyRepository.findAllOrderByCreatedAtDesc())
+                .thenReturn(List.of(borrowPenalty(user, 10, true)));
+
+        List<PenaltyResponse> out = service.getAllPenalties();
+
+        assertEquals(2, out.size());
+        // Lịch sử phải giữ cả bản ghi đã khôi phục của bảng thiết bị.
+        assertTrue(out.stream().anyMatch(r -> Boolean.TRUE.equals(r.getIsRestored())));
+    }
+
+    @Test
+    void restorePenaltyById_viPhamThietBi_traLaiDiemVaDanhDauKhoiPhuc() {
+        User user = userWithCredits(40);
+        EquipmentBorrowPenalty p = borrowPenalty(user, 10, false);
+
+        // Id không nằm ở bảng sảnh -> phải tra tiếp bảng thiết bị thay vì ném lỗi.
+        when(penaltyRepository.findById(p.getId())).thenReturn(Optional.empty());
+        when(equipmentBorrowPenaltyRepository.findById(p.getId())).thenReturn(Optional.of(p));
+
+        PenaltyResponse resp = service.restorePenaltyById(p.getId());
+
+        assertEquals(p.getId(), resp.getId());
+        assertEquals(PenaltyType.BORROW, resp.getType());
+        assertEquals(50, user.getCredibilityTokens()); // 40 + 10
+        assertTrue(p.getIsRestored());
+        assertNotNull(p.getRestoredAt());
+        verify(userRepository, times(1)).save(user);
+        verify(equipmentBorrowPenaltyRepository, times(1)).save(p);
+        // Điểm lên lại có thể vượt ngưỡng -> phải đồng bộ danh sách đen.
+        verify(blacklistService, times(1)).syncBlacklistOnCredibilityChange(USER_ID);
+    }
+
+    @Test
+    void restorePenaltyById_viPhamThietBiDaKhoiPhuc_throws() {
+        User user = userWithCredits(50);
+        EquipmentBorrowPenalty p = borrowPenalty(user, 10, true);
+        p.setRestoredAt(Instant.now().minusSeconds(60));
+
+        when(penaltyRepository.findById(p.getId())).thenReturn(Optional.empty());
+        when(equipmentBorrowPenaltyRepository.findById(p.getId())).thenReturn(Optional.of(p));
+
+        assertThrows(IllegalStateException.class, () -> service.restorePenaltyById(p.getId()));
+        verify(blacklistService, never()).syncBlacklistOnCredibilityChange(any());
+    }
+
+    @Test
+    void restorePenaltyById_khongCoOCaHaiBang_throws() {
+        UUID id = UUID.randomUUID();
+        when(penaltyRepository.findById(id)).thenReturn(Optional.empty());
+        when(equipmentBorrowPenaltyRepository.findById(id)).thenReturn(Optional.empty());
+
+        assertThrows(IllegalArgumentException.class, () -> service.restorePenaltyById(id));
+    }
 }

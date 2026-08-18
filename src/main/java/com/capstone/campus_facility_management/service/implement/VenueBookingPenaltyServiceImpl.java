@@ -21,8 +21,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 @Service
 @RequiredArgsConstructor
@@ -134,35 +136,90 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
         return restoredCount;
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p><b>Sửa 18/08/2026:</b> trước đây chỉ đọc {@code venue_booking_penalties},
+     * nên mọi vi phạm mượn thiết bị (kể cả bản ghi do chính
+     * {@link #adminDeductPenalty} tạo ra với {@code type = BORROW}) không bao giờ
+     * xuất hiện ở màn admin. Hệ quả nhìn thấy được: tổng điểm bị trừ liệt kê trên
+     * UI nhỏ hơn {@code user.credibilityTokens} thực tế đúng bằng phần thiết bị,
+     * và admin không có cách nào khôi phục những bản ghi đó.</p>
+     */
     @Override
     @Transactional(readOnly = true)
     public List<PenaltyResponse> getActivePenaltiesByUser(UUID userId) {
-        return penaltyRepository.findActivePenaltiesByUserId(userId).stream()
-                .map(this::toResponse)
+        Stream<PenaltyResponse> venue = penaltyRepository.findActivePenaltiesByUserId(userId)
+                .stream()
+                .map(this::toResponse);
+
+        Stream<PenaltyResponse> borrow = equipmentBorrowPenaltyRepository
+                .findActivePenaltiesByUserId(userId)
+                .stream()
+                .map(p -> toBorrowPenaltyResponse(p, p.getUser()));
+
+        return Stream.concat(venue, borrow)
+                .sorted(Comparator.comparing(
+                        PenaltyResponse::getCreatedAt,
+                        Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Gộp cả hai bảng vì cùng một lý do như {@link #getActivePenaltiesByUser}
+     * — xem ghi chú ở đó.</p>
+     */
     @Override
     @Transactional(readOnly = true)
     public List<PenaltyResponse> getAllPenalties() {
-        return penaltyRepository.findAllOrderByCreatedAtDesc().stream()
-                .map(this::toResponse)
+        Stream<PenaltyResponse> venue = penaltyRepository.findAllOrderByCreatedAtDesc()
+                .stream()
+                .map(this::toResponse);
+
+        Stream<PenaltyResponse> borrow = equipmentBorrowPenaltyRepository
+                .findAllOrderByCreatedAtDesc()
+                .stream()
+                .map(p -> toBorrowPenaltyResponse(p, p.getUser()));
+
+        return Stream.concat(venue, borrow)
+                .sorted(Comparator.comparing(
+                        PenaltyResponse::getCreatedAt,
+                        Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>{@code penaltyId} có thể nằm ở một trong hai bảng — tra venue trước,
+     * không thấy thì tra borrow. Trước 18/08/2026 chỉ tra venue nên bấm Khôi phục
+     * trên một vi phạm thiết bị luôn báo "Penalty not found".</p>
+     */
     @Override
     @Transactional
     public PenaltyResponse restorePenaltyById(UUID penaltyId) {
-        VenueBookingPenalty penalty = penaltyRepository.findById(penaltyId)
+        VenueBookingPenalty venuePenalty = penaltyRepository.findById(penaltyId).orElse(null);
+        if (venuePenalty != null) {
+            if (Boolean.TRUE.equals(venuePenalty.getIsRestored())) {
+                throw new IllegalStateException("Penalty already restored: " + penaltyId);
+            }
+            restoreInternal(venuePenalty);
+            log.info("Manually restored venue penalty {}", penaltyId);
+            return toResponse(venuePenalty);
+        }
+
+        EquipmentBorrowPenalty borrowPenalty = equipmentBorrowPenaltyRepository.findById(penaltyId)
                 .orElseThrow(() -> new IllegalArgumentException("Penalty not found: " + penaltyId));
 
-        if (Boolean.TRUE.equals(penalty.getIsRestored())) {
+        if (Boolean.TRUE.equals(borrowPenalty.getIsRestored())) {
             throw new IllegalStateException("Penalty already restored: " + penaltyId);
         }
 
-        restoreInternal(penalty);
-        log.info("Manually restored penalty {}", penaltyId);
-        return toResponse(penalty);
+        restoreBorrowInternal(borrowPenalty);
+        log.info("Manually restored borrow penalty {}", penaltyId);
+        return toBorrowPenaltyResponse(borrowPenalty, borrowPenalty.getUser());
     }
 
     @Override
@@ -240,6 +297,7 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
                 .id(p.getId())
                 .userId(user != null ? user.getId() : null)
                 .userEmail(user != null ? user.getEmail() : null)
+                .type(PenaltyType.BORROW)
                 .bookingId(null) // borrow penalty không có bookingId — field dùng cho venue
                 .tokensDeducted(p.getTokensDeducted())
                 .reason(p.getReason())
@@ -248,6 +306,24 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
                 .restoredAt(p.getRestoredAt())
                 .createdAt(p.getCreatedAt())
                 .build();
+    }
+
+    /**
+     * Trả điểm cho một vi phạm mượn thiết bị — bản sao của {@link #restoreInternal}
+     * cho bảng {@code equipment_borrow_penalties}.
+     */
+    private void restoreBorrowInternal(EquipmentBorrowPenalty penalty) {
+        User user = penalty.getUser();
+        user.setCredibilityTokens(user.getCredibilityTokens() + penalty.getTokensDeducted());
+
+        penalty.setIsRestored(true);
+        penalty.setRestoredAt(Instant.now());
+
+        userRepository.save(user);
+        equipmentBorrowPenaltyRepository.save(penalty);
+
+        // Điểm tăng trở lại có thể vượt ngưỡng → gỡ danh sách đen do hệ thống tạo.
+        blacklistService.syncBlacklistOnCredibilityChange(user.getId());
     }
 
     private void restoreInternal(VenueBookingPenalty penalty) {
@@ -272,6 +348,7 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
                 .id(p.getId())
                 .userId(user != null ? user.getId() : null)
                 .userEmail(user != null ? user.getEmail() : null)
+                .type(PenaltyType.VENUE)
                 .bookingId(booking != null ? booking.getId() : null)
                 .tokensDeducted(p.getTokensDeducted())
                 .reason(p.getReason())
