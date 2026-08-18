@@ -3,6 +3,7 @@ package com.capstone.campus_facility_management.service;
 import com.capstone.campus_facility_management.dto.request.CreateUserRequest;
 import com.capstone.campus_facility_management.dto.response.ImportResultResponse;
 import com.capstone.campus_facility_management.dto.response.UserResponse;
+import org.springframework.data.domain.Page;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -17,7 +18,25 @@ public interface AdminUserService {
     List<UserResponse> getAllUsers();
 
     /**
-     * Tìm kiếm giảng viên đang hoạt động theo tên hoặc email.
+     * Danh sách giảng viên cho màn quản trị: phân trang, tìm kiếm, lọc và sort.
+     *
+     * @param keyword từ khoá tìm kiếm
+     * @param field all | fullName | email | phoneNumber
+     * @param active null = tất cả, true = đang hoạt động, false = đã khoá
+     * @param page trang bắt đầu từ 0
+     * @param size số dòng mỗi trang
+     * @param sort dạng field,direction. Ví dụ: fullName,asc
+     */
+    Page<UserResponse> searchUsersPage(
+            String keyword,
+            String field,
+            Boolean active,
+            int page,
+            int size,
+            String sort);
+
+    /**
+     * Tìm kiếm giảng viên đang hoạt động theo tên, email hoặc số điện thoại.
      *
      * @param keyword từ khoá tìm kiếm (null hoặc blank = trả về tối đa 10 kết quả đầu)
      * @return danh sách tối đa 10 giảng viên khớp

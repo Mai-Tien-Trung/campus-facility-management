@@ -10,6 +10,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.data.domain.Page;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -35,6 +36,20 @@ public class AdminUserController {
         List<UserResponse> users = (keyword != null && !keyword.isBlank())
                 ? adminUserService.searchUsers(keyword)
                 : adminUserService.getAllUsers();
+        return ResponseEntity.ok(ApiResponse.ok(users, "Users retrieved successfully."));
+    }
+
+    // Danh sách giảng viên cho màn quản trị: phân trang, tìm kiếm, lọc, sắp xếp
+    @GetMapping("/page")
+    public ResponseEntity<ApiResponse<Page<UserResponse>>> getUsersPage(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "all") String field,
+            @RequestParam(required = false) Boolean active,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(defaultValue = "fullName,asc") String sort) {
+        Page<UserResponse> users = adminUserService.searchUsersPage(
+                keyword, field, active, page, size, sort);
         return ResponseEntity.ok(ApiResponse.ok(users, "Users retrieved successfully."));
     }
 
