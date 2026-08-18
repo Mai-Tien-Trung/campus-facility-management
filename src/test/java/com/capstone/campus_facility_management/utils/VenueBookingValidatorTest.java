@@ -73,7 +73,7 @@ class VenueBookingValidatorTest {
         props.setOperatingStartHour(6);   // 06:00 Asia/Saigon
         props.setOperatingEndHour(18);    // 18:00 Asia/Saigon
         props.setBufferTimeMinutes(15);
-        props.setTimeSlotIncrementMinutes(15);
+        props.setTimeSlotIncrementMinutes(5);
         return props;
     }
 
@@ -156,29 +156,48 @@ class VenueBookingValidatorTest {
         }
 
         @Test
-        void validateTimeRange_rejectsNonQuarterHourStart() {
+        void validateTimeRange_rejectsNonFiveMinuteStart() {
             BadRequestException ex = assertThrows(BadRequestException.class,
                     () -> VenueBookingValidator.validateTimeRange(
                             atAsiaSaigon(2026, 7, 20, 10, 7),
                             atAsiaSaigon(2026, 7, 20, 11, 0)));
-            assertTrue(ex.getMessage().contains("15-minute increment"));
+            assertTrue(ex.getMessage().contains("5-minute increment"),
+                    "Expected '5-minute increment' but got: " + ex.getMessage());
         }
 
         @Test
-        void validateTimeRange_rejectsNonQuarterHourEnd() {
+        void validateTimeRange_rejectsNonFiveMinuteEnd() {
             BadRequestException ex = assertThrows(BadRequestException.class,
                     () -> VenueBookingValidator.validateTimeRange(
                             atAsiaSaigon(2026, 7, 20, 10, 0),
                             atAsiaSaigon(2026, 7, 20, 11, 7)));
-            assertTrue(ex.getMessage().contains("15-minute increment"));
+            assertTrue(ex.getMessage().contains("5-minute increment"),
+                    "Expected '5-minute increment' but got: " + ex.getMessage());
         }
 
         @Test
-        void validateTimeRange_acceptsQuarterHourTimes() {
+        void validateTimeRange_rejectsMinuteTwelve() {
+            // 12 is valid for 15-min rule but invalid for 5-min rule
+            BadRequestException ex = assertThrows(BadRequestException.class,
+                    () -> VenueBookingValidator.validateTimeRange(
+                            atAsiaSaigon(2026, 7, 20, 10, 12),
+                            atAsiaSaigon(2026, 7, 20, 11, 0)));
+            assertTrue(ex.getMessage().contains("5-minute increment"),
+                    "Expected '5-minute increment' but got: " + ex.getMessage());
+        }
+
+        @Test
+        void validateTimeRange_acceptsFiveMinuteTimes() {
+            // 10:00 → 10:15 spans valid 5-min marks (00, 05, 10, 15)
             assertDoesNotThrow(() ->
                     VenueBookingValidator.validateTimeRange(
                             atAsiaSaigon(2026, 7, 20, 10, 0),
                             atAsiaSaigon(2026, 7, 20, 10, 15)));
+            // 10:05 → 10:10 (pure 5-min snap)
+            assertDoesNotThrow(() ->
+                    VenueBookingValidator.validateTimeRange(
+                            atAsiaSaigon(2026, 7, 20, 10, 5),
+                            atAsiaSaigon(2026, 7, 20, 10, 10)));
         }
     }
 
@@ -229,21 +248,23 @@ class VenueBookingValidatorTest {
         }
 
         @Test
-        void validateExtensionTimeRange_rejectsNonQuarterHourStart() {
+        void validateExtensionTimeRange_rejectsNonFiveMinuteStart() {
             BadRequestException ex = assertThrows(BadRequestException.class,
                     () -> VenueBookingValidator.validateExtensionTimeRange(
                             atAsiaSaigon(2026, 7, 20, 10, 7),
                             atAsiaSaigon(2026, 7, 20, 11, 0)));
-            assertTrue(ex.getMessage().contains("15-minute increment"));
+            assertTrue(ex.getMessage().contains("5-minute increment"),
+                    "Expected '5-minute increment' but got: " + ex.getMessage());
         }
 
         @Test
-        void validateExtensionTimeRange_rejectsNonQuarterHourEnd() {
+        void validateExtensionTimeRange_rejectsNonFiveMinuteEnd() {
             BadRequestException ex = assertThrows(BadRequestException.class,
                     () -> VenueBookingValidator.validateExtensionTimeRange(
                             atAsiaSaigon(2026, 7, 20, 10, 0),
                             atAsiaSaigon(2026, 7, 20, 11, 7)));
-            assertTrue(ex.getMessage().contains("15-minute increment"));
+            assertTrue(ex.getMessage().contains("5-minute increment"),
+                    "Expected '5-minute increment' but got: " + ex.getMessage());
         }
     }
 

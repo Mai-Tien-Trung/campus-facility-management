@@ -76,7 +76,7 @@ class VenueBookingServiceImplTest {
         );
         ReflectionTestUtils.setField(service, "cancelWindowHours", 24);
         ReflectionTestUtils.setField(service, "checkInAdvanceMinutes", 30);
-        ReflectionTestUtils.setField(service, "editWindowHours", 24);
+        ReflectionTestUtils.setField(service, "editWindowHours", 1);
         ReflectionTestUtils.setField(service, "lateCheckInThresholdMinutes", 30);
 
         // Sync the static validator clock with the service's fixed clock
@@ -730,6 +730,8 @@ class VenueBookingServiceImplTest {
             // Set booking to future time to allow updates
             testBooking.setStartTime(Instant.parse("2026-07-30T14:00:00Z"));
             testBooking.setEndTime(Instant.parse("2026-07-30T16:00:00Z"));
+            // createdAt = 30 min before the fixed test clock (10:00 UTC) → within edit window (1h)
+            testBooking.setCreatedAt(Instant.parse("2026-07-28T09:30:00Z"));
 
             updateRequest = VenueBookingUpdateRequest.builder()
                     .eventName("Updated Event")
@@ -774,6 +776,20 @@ class VenueBookingServiceImplTest {
 
             assertThrows(BadRequestException.class,
                     () -> service.updateBooking("user@test.com", 100, updateRequest));
+        }
+
+        @Test
+        @DisplayName("should throw when edit window has expired (more than 1h after createdAt)")
+        void updateBooking_editWindowExpired() {
+            // createdAt = 2h before the fixed clock (10:00 UTC) → outside the 1h edit window
+            testBooking.setCreatedAt(Instant.parse("2026-07-28T08:00:00Z"));
+            when(venueBookingRepository.findById(100)).thenReturn(Optional.of(testBooking));
+
+            BadRequestException ex = assertThrows(BadRequestException.class,
+                    () -> service.updateBooking("user@test.com", 100, updateRequest));
+
+            assertTrue(ex.getMessage().toLowerCase().contains("edit window"),
+                    "Expected 'edit window' but got: " + ex.getMessage());
         }
     }
 }

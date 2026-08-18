@@ -126,19 +126,39 @@ public final class VenueBookingValidator {
         int startMinutes = startLocal.getMinute();
         int endMinutes = endLocal.getMinute();
 
+        String incrementExamples = buildIncrementExamples(slotIncrement);
+
         if (startMinutes % slotIncrement != 0) {
             throw new BadRequestException(
-                    "Booking start time must be on a " + slotIncrement + "-minute increment (00, 15, 30, 45). " +
+                    "Booking start time must be on a " + slotIncrement + "-minute increment ("
+                            + incrementExamples + "). " +
                     "Current: " + startMinutes + " minutes"
             );
         }
 
         if (endMinutes % slotIncrement != 0) {
             throw new BadRequestException(
-                    "Booking end time must be on a " + slotIncrement + "-minute increment (00, 15, 30, 45). " +
+                    "Booking end time must be on a " + slotIncrement + "-minute increment ("
+                            + incrementExamples + "). " +
                     "Current: " + endMinutes + " minutes"
             );
         }
+    }
+
+    /**
+     * Builds the example list "00, 05, 10, …, 55" for the current slot
+     * increment. Used in error messages so users see valid minute marks.
+     */
+    private static String buildIncrementExamples(long slotIncrement) {
+        if (slotIncrement <= 0 || slotIncrement >= 60 || 60 % slotIncrement != 0) {
+            return String.valueOf(slotIncrement) + "-minute steps";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (long m = 0; m < 60; m += slotIncrement) {
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(m < 10 ? "0" + m : String.valueOf(m));
+        }
+        return sb.toString();
     }
 
     public static void validateWithinOperatingHours(Instant startTime, Instant endTime) {
