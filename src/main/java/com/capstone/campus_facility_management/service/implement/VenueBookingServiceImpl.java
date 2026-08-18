@@ -83,10 +83,20 @@ public class VenueBookingServiceImpl implements VenueBookingService {
     private int checkInAdvanceMinutes;
 
     /**
+     * Grace window after {@code startTime} (phút) trong khoảng thời gian đó user
+     * vẫn có thể check-in. Sau khoảng này (mặc định 15 phút) check-in bị đóng
+     * lại — booking không thể được check-in nữa. NOTE: giá trị này phải ≤
+     * {@code app.booking.late-check-in-threshold-minutes} (mặc định 30) vì
+     * scheduler NO_SHOW sẽ đánh dấu muộn sau đó.
+     */
+    @Value("${app.booking.check-in-window-after-start-minutes:15}")
+    private int checkInWindowAfterStartMinutes;
+
+    /**
      * Thời gian cho phép chỉnh sửa booking trước khi bắt đầu (giờ).
      * Sau thời gian này, booking chỉ có thể check-in.
      */
-    @Value("${app.booking.edit-window-hours:24}")
+    @Value("${app.booking.edit-window-hours:1}")
     private int editWindowHours;
 
     /**
@@ -498,6 +508,19 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         // Validate check-in time (must be within allowed window before start)
         VenueBookingValidator.validateCheckInTime(booking.getStartTime(), checkInAdvanceMinutes);
 
+        // Validate post-start check-in window: once startTime + window passes,
+        // check-in is no longer accepted (bookings that overshoot this are left
+        // for the NO_SHOW scheduler to handle at the 30-minute threshold).
+        Instant nowInstant = clock.instant();
+        Instant postStartCutoff = booking.getStartTime()
+                .plus(checkInWindowAfterStartMinutes, ChronoUnit.MINUTES);
+        if (nowInstant.isAfter(postStartCutoff)) {
+            throw new BadRequestException(
+                    "Check-in window has closed. Check-in must happen within "
+                            + checkInWindowAfterStartMinutes + " minute(s) after the scheduled start time."
+            );
+        }
+
         // Check if check-in is late
         boolean isLate = VenueBookingValidator.isCheckInLate(booking.getStartTime());
         long lateMinutes = VenueBookingValidator.getCheckInDelayMinutes(booking.getStartTime());
@@ -581,13 +604,17 @@ public class VenueBookingServiceImpl implements VenueBookingService {
             );
         }
 
-        // Validate edit window hours (cannot edit too close to start time)
+        // Validate edit window hours (must be within editWindowHours of createdAt).
+        // Disable the check by setting editWindowHours = 0 (matches cancelWindow convention).
         if (editWindowHours > 0) {
-            Instant editDeadline = booking.getStartTime().minus(editWindowHours, ChronoUnit.HOURS);
-            if (now.isAfter(editDeadline)) {
+            if (booking.getCreatedAt() == null) {
+                throw new BadRequestException("Booking has no createdAt timestamp — cannot validate edit window");
+            }
+            Instant editDeadline = booking.getCreatedAt().plusSeconds(editWindowHours * 3600L);
+            if (clock.instant().isAfter(editDeadline)) {
                 throw new BadRequestException(
-                        "Booking cannot be updated within " + editWindowHours + " hour(s) before the start time. " +
-                        "You can only check in to the venue. Please contact admin for changes."
+                        "Edit window expired. Bookings can only be updated within " +
+                                editWindowHours + " hour(s) of creation. Contact admin for changes."
                 );
             }
         }

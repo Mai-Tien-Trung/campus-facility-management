@@ -725,11 +725,10 @@ class BookingExtensionServiceImplTest {
                     () -> graceService.submitExtensionRequest(userId, bookingId,
                             dto(OffsetDateTime.parse("2026-07-20T11:00:00Z"))));
 
-            // At 08:20 UTC: startTime(08:00) + 10min grace(10) = 08:10, now(08:20) > 08:10 ✓
-            // CheckInStatus = NOT_CHECKED_IN ≠ CHECKED_IN ✓
-            // So S6 fires
-            assertTrue(ex.getMessage().toLowerCase().contains("not been checked in"),
-                    "Expected 'not been checked in' but got: " + ex.getMessage());
+            // S6 fires: extension requires CHECKED_IN regardless of grace period
+            // (new rule — pre-start grace no longer applies).
+            assertTrue(ex.getMessage().toLowerCase().contains("must check in"),
+                    "Expected 'must check in' but got: " + ex.getMessage());
         }
 
         // S6 – within grace period (should pass to next validation)

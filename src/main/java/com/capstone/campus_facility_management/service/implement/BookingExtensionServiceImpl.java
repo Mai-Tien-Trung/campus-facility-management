@@ -85,12 +85,14 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
                             + " minutes before the booking end time");
         }
 
-        // S6: Check-in coupling – if past grace and not checked in, block extension
-        int graceMinutes = venueBookingProperties.getExtensionCheckinGraceMinutes();
-        if (now.isAfter(startTimeInstant.plus(graceMinutes, java.time.temporal.ChronoUnit.MINUTES))
-                && booking.getCheckInStatus() != VenueCheckInStatus.CHECKED_IN) {
+        // S6: Check-in is mandatory before requesting an extension.
+        // Users must physically check in to their current session before they can ask
+        // for more time — regardless of whether the booking has started or not.
+        // (Pre-start grace no longer applies: prevents abuse of pre-emptive extensions.)
+        if (booking.getCheckInStatus() != VenueCheckInStatus.CHECKED_IN) {
             throw new BadRequestException(
-                    "Cannot extend a booking that has not been checked in");
+                    "You must check in to the current booking before requesting an extension"
+            );
         }
 
         // Validate newEndTime
