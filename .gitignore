@@ -42,8 +42,8 @@ node_modules/
 
 ### Logs ###
 *.log
-.cursorrules
-
+.cursorruless
+.cursor/
 # Local dev config (chứa credentials - không commit)
 #.application.properties
 .DS_Store
@@ -60,3 +60,4 @@ FE_ticket/
 .cursor/
 .gitignore
 /docs
+.cursorrules
