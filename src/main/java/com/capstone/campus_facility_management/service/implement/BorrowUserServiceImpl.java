@@ -61,13 +61,31 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     private final com.capstone.campus_facility_management.service.BorrowExtensionService borrowExtensionService;
     private final BorrowRequestHistoryService borrowRequestHistoryService;
 
+    /**
+     * Các trạng thái được coi là "đã vào lịch sử" của user.
+     *
+     * <p><b>Sửa 19/08/2026.</b> Tập cũ vừa thiếu vừa thừa:</p>
+     * <ul>
+     *   <li><b>Thiếu {@code CANCELLED}</b> — user tự hủy đơn xong thì đơn biến mất
+     *       khỏi cả trang đang mượn lẫn trang lịch sử, không còn chỗ nào tra lại
+     *       được. Đây là trạng thái kết thúc hợp lệ nên phải nằm trong lịch sử.</li>
+     *   <li><b>Thừa {@code APPROVED}</b> — đơn mới được duyệt vẫn đang chờ tới lấy
+     *       thiết bị, chưa kết thúc gì cả. Nó thuộc trang đơn đang xử lý.</li>
+     * </ul>
+     *
+     * <p>Giữ lại {@code BORROWED} và {@code RETURNING} vì đây là hai trạng thái
+     * đang diễn ra — FE trang lịch sử tự lọc bỏ chúng, còn client khác vẫn có thể
+     * cần xem toàn bộ dòng thời gian của một đơn. Không thêm {@code DRAFT} và
+     * {@code PENDING} vì đơn còn có thể sửa/đang chờ duyệt thì chưa có gì để ghi
+     * nhận, và không thêm {@code OVERDUE} vì đơn quá hạn vẫn chưa trả xong.</p>
+     */
     private static final List<BorrowStatus> HISTORY_STATUSES = List.of(
-            BorrowStatus.APPROVED,
             BorrowStatus.BORROWED,
-            BorrowStatus.NOT_COLLECTED,
             BorrowStatus.RETURNING,
             BorrowStatus.RETURNED,
-            BorrowStatus.REJECTED
+            BorrowStatus.NOT_COLLECTED,
+            BorrowStatus.REJECTED,
+            BorrowStatus.CANCELLED
     );
 
     // ─────────────────────────────────────────────────────────────────────────

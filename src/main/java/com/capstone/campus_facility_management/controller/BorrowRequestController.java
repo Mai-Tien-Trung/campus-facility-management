@@ -87,8 +87,10 @@ public class BorrowRequestController {
 
     /**
      * Lấy lịch sử mượn của user đang đăng nhập.
-     * Trả các đơn ở trạng thái: APPROVED, BORROWED, RETURNING, RETURNED, REJECTED.
-     * Loại bỏ PENDING và CANCELLED.
+     *
+     * <p>Trả các đơn ở trạng thái: BORROWED, RETURNING, RETURNED, NOT_COLLECTED,
+     * REJECTED, CANCELLED — xem {@code BorrowUserServiceImpl.HISTORY_STATUSES}.
+     * Loại bỏ DRAFT, PENDING, APPROVED (chưa kết thúc) và OVERDUE (chưa trả).</p>
      *
      * Query params (optional):
      *   - page : int — trang bắt đầu từ 0 (default: 0)
