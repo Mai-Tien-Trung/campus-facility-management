@@ -11,6 +11,7 @@ import com.capstone.campus_facility_management.entity.BorrowDetailSku;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
 import com.capstone.campus_facility_management.entity.BorrowReturnQuantityBreakdown;
+import com.capstone.campus_facility_management.entity.ConditionQuantitySnapshot;
 import com.capstone.campus_facility_management.entity.Equipment;
 import com.capstone.campus_facility_management.entity.EquipmentSku;
 import com.capstone.campus_facility_management.exception.BadRequestException;
@@ -35,6 +36,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -592,7 +595,64 @@ public class BorrowInventoryHelper {
                         "SKU đang chờ admin xác nhận trả: " + detailSku.getEquipmentSku().getSkuCode());
             }
             detailSku.setReturnCondition(conditionMap.get(skuId));
+            if (detailSku.getLecturerReturnCondition() == null) {
+                detailSku.setLecturerReturnCondition(conditionMap.get(skuId));
+            }
             detailSku.setReturnSubmittedAt(submittedAt);
+        }
+    }
+
+    /**
+     * Cộng dồn phân bổ tình trạng người mượn báo cáo (không bị admin ghi đè).
+     */
+    public void mergeLecturerQuantitySnapshot(BorrowRequestDetail detail,
+                                              List<QuantityBreakdownRequest> batch) {
+        if (batch == null || batch.isEmpty()) {
+            return;
+        }
+        Map<ItemCondition, Integer> merged = new EnumMap<>(ItemCondition.class);
+        if (detail.getLecturerQuantityBreakdown() != null) {
+            for (ConditionQuantitySnapshot row : detail.getLecturerQuantityBreakdown()) {
+                if (row.getCondition() != null && row.getQuantity() > 0) {
+                    merged.merge(row.getCondition(), row.getQuantity(), Integer::sum);
+                }
+            }
+        }
+        for (QuantityBreakdownRequest b : batch) {
+            if (b.getCondition() != null && b.getQuantity() > 0) {
+                merged.merge(b.getCondition(), b.getQuantity(), Integer::sum);
+            }
+        }
+        List<ConditionQuantitySnapshot> snapshot = new ArrayList<>();
+        merged.forEach((condition, quantity) -> snapshot.add(
+                ConditionQuantitySnapshot.builder().condition(condition).quantity(quantity).build()));
+        detail.setLecturerQuantityBreakdown(snapshot);
+    }
+
+    /**
+     * Nếu chưa có snapshot (đơn cũ / confirm không qua submit), chụp batch pending hiện tại.
+     */
+    public void snapshotPendingLecturerBreakdownIfMissing(BorrowRequestDetail detail) {
+        if (detail.getLecturerQuantityBreakdown() != null
+                && !detail.getLecturerQuantityBreakdown().isEmpty()) {
+            return;
+        }
+        List<QuantityBreakdownRequest> pending = detail.getQuantityBreakdown().stream()
+                .filter(BorrowReturnQuantityBreakdown::isPending)
+                .map(b -> QuantityBreakdownRequest.builder()
+                        .condition(b.getCondition())
+                        .quantity(b.getQuantity())
+                        .build())
+                .toList();
+        mergeLecturerQuantitySnapshot(detail, pending);
+    }
+
+    /** Chụp tình trạng người mượn trên SKU pending trước khi admin ghi đè. */
+    public void snapshotLecturerSkuConditionsIfMissing(List<BorrowDetailSku> pendingSkus) {
+        for (BorrowDetailSku sku : pendingSkus) {
+            if (sku.getLecturerReturnCondition() == null && sku.getReturnCondition() != null) {
+                sku.setLecturerReturnCondition(sku.getReturnCondition());
+            }
         }
     }
 

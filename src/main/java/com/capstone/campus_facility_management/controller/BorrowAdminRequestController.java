@@ -61,7 +61,7 @@ public class BorrowAdminRequestController {
      *
      * Query params (tất cả optional):
      *   - status  : BorrowStatus — lọc theo trạng thái
-     *   - keyword : String       — tìm theo tên / email người mượn
+     *   - keyword : String       — tìm theo mã đơn, mục đích, hoặc email người mượn
      *   - page    : int          — trang bắt đầu từ 0 (default: 0)
      *   - size    : int          — số item mỗi trang (default: 20)
      */
@@ -78,11 +78,11 @@ public class BorrowAdminRequestController {
     }
 
     /**
-     * Lịch sử đơn mượn (admin only): NOT_COLLECTED, BORROWED, RETURNED, REJECTED.
+     * Lịch sử đơn mượn (admin only): NOT_COLLECTED, RETURNED, REJECTED.
      *
      * Query params (optional):
-     *   - status  : BorrowStatus — lọc một trong NOT_COLLECTED | BORROWED | RETURNED | REJECTED; bỏ trống = cả bốn
-     *   - keyword : String       — tìm theo tên / email người mượn
+     *   - status  : BorrowStatus — lọc một trong NOT_COLLECTED | RETURNED | REJECTED; bỏ trống = cả ba
+     *   - keyword : String       — tìm theo mã đơn, mục đích, hoặc email người mượn
      *   - page    : int          — default 0
      *   - size    : int          — default 20
      */
@@ -96,6 +96,17 @@ public class BorrowAdminRequestController {
         Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
         Page<BorrowResponse> result = borrowRequestService.getBorrowHistory(status, keyword, pageable);
         return ResponseEntity.ok(ApiResponse.ok(result, "Borrow history retrieved successfully."));
+    }
+
+    /**
+     * Chi tiết một đơn mượn theo ID (admin only).
+     */
+    @GetMapping("/{requestId}")
+    public ResponseEntity<ApiResponse<BorrowResponse>> getBorrowRequestById(
+            @PathVariable UUID requestId) {
+
+        BorrowResponse result = borrowRequestService.getBorrowRequestById(requestId);
+        return ResponseEntity.ok(ApiResponse.ok(result, "Borrow request retrieved successfully."));
     }
 
     /**

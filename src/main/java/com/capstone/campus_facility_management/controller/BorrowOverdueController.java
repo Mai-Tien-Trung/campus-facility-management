@@ -46,7 +46,7 @@ public class BorrowOverdueController {
 
     /**
      * Tìm đơn APPROVED tiếp theo bị ảnh hưởng bởi một dòng thiết bị cụ thể trong đơn OVERDUE.
-     * Dùng để hiển thị thông tin borrower B trước khi admin/A tạo handover request.
+     * Dùng để hiển thị thông tin borrower B bị ảnh hưởng (admin chỉ xem).
      *
      * @param borrowRequestId UUID đơn OVERDUE
      * @param detailId        UUID dòng thiết bị (BorrowRequestDetail)

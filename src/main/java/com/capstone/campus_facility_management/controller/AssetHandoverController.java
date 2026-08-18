@@ -35,12 +35,12 @@ public class AssetHandoverController {
 
     /**
      * Borrower A tạo yêu cầu bàn giao tài sản.
-     * Chỉ hoạt động khi đơn mượn đang ở trạng thái OVERDUE.
+     * Chỉ người mượn của đơn OVERDUE được tạo; admin chỉ xem, không xử lý thay.
      *
      * @param borrowRequestId UUID đơn mượn OVERDUE của A
      */
     @PostMapping("/borrow-requests/{borrowRequestId}/handovers")
-    @PreAuthorize("hasRole('USER') or hasRole('ADMIN')")
+    @PreAuthorize("hasRole('USER')")
     public ResponseEntity<ApiResponse<AssetHandoverResponse>> createHandover(
             @PathVariable UUID borrowRequestId,
             @Valid @RequestBody CreateHandoverRequest request,
@@ -68,12 +68,12 @@ public class AssetHandoverController {
     // ─────────────────────────────────────────────────────────────────────────
 
     /**
-     * Borrower B chấp nhận hoặc từ chối yêu cầu bàn giao.
+     * Borrower B chấp nhận hoặc từ chối yêu cầu bàn giao. Admin không quyết định thay.
      *
      * @param handoverId UUID của AssetHandoverRequest
      */
     @PatchMapping("/handovers/{handoverId}/decide")
-    @PreAuthorize("hasRole('USER') or hasRole('ADMIN')")
+    @PreAuthorize("hasRole('USER')")
     public ResponseEntity<ApiResponse<AssetHandoverResponse>> decideHandover(
             @PathVariable UUID handoverId,
             @Valid @RequestBody DecideHandoverRequest request,

@@ -73,6 +73,7 @@ public interface BorrowerIncidentRepository extends JpaRepository<BorrowerIncide
             value = """
                     SELECT i.userId AS userId,
                            COUNT(i) AS incidentCount,
+                           COALESCE(SUM(i.quantity), 0) AS equipmentCount,
                            MAX(i.occurredAt) AS lastOccurredAt
                     FROM BorrowerIncident i
                     WHERE (

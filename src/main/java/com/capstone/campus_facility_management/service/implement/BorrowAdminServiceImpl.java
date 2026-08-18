@@ -61,7 +61,6 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
 
     private static final List<BorrowStatus> ADMIN_HISTORY_STATUSES = List.of(
             BorrowStatus.NOT_COLLECTED,
-            BorrowStatus.BORROWED,
             BorrowStatus.RETURNED,
             BorrowStatus.REJECTED
     );
@@ -86,11 +85,8 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
     @Override
     @Transactional(readOnly = true)
     public Page<BorrowResponse> getAllBorrowRequests(BorrowStatus status, String keyword, Pageable pageable) {
-        List<UUID> requesterIds = resolveRequesterIds(keyword);
-        if (requesterIds != null && requesterIds.isEmpty()) {
-            return Page.empty(pageable);
-        }
-        Page<BorrowRequest> page = borrowRequestRepository.findAllForAdmin(status, requesterIds, pageable);
+        Page<BorrowRequest> page = borrowRequestRepository.findAllForAdmin(
+                status, normalizeAdminSearchKeyword(keyword), pageable);
         Page<BorrowResponse> responsePage = mapToResponsePage(page);
 
         // Enrich isConflict flag on detail lines when fetching PENDING requests
@@ -105,14 +101,22 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
     @Transactional(readOnly = true)
     public Page<BorrowResponse> getBorrowHistory(BorrowStatus status, String keyword, Pageable pageable) {
         List<BorrowStatus> statuses = resolveAdminHistoryStatuses(status);
-
-        List<UUID> requesterIds = resolveRequesterIds(keyword);
-        if (requesterIds != null && requesterIds.isEmpty()) {
-            return Page.empty(pageable);
-        }
-
-        Page<BorrowRequest> page = borrowRequestRepository.findAdminHistory(statuses, requesterIds, pageable);
+        Page<BorrowRequest> page = borrowRequestRepository.findAdminHistory(
+                statuses, normalizeAdminSearchKeyword(keyword), pageable);
         return mapToResponsePage(page);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public BorrowResponse getBorrowRequestById(UUID requestId) {
+        BorrowRequest borrowRequest = borrowRequestRepository.findById(requestId)
+                .orElseThrow(() -> new ResourceNotFoundException("Borrow request not found: " + requestId));
+        BorrowResponse response = borrowRequestMapper.toResponse(borrowRequest);
+        userRepository.findById(borrowRequest.getRequesterId()).ifPresent(user -> {
+            response.setRequesterName(user.getFullName());
+            response.setRequesterEmail(user.getEmail());
+        });
+        return response;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -363,6 +367,7 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
 
         if (equipment.getManagementType() == ManagementType.BY_QUANTITY) {
             int pendingQty = inventoryHelper.pendingReturnQuantity(detail);
+            inventoryHelper.snapshotPendingLecturerBreakdownIfMissing(detail);
             if (request.getQuantityBreakdown() != null && !request.getQuantityBreakdown().isEmpty()) {
                 int total = request.getQuantityBreakdown().stream()
                         .mapToInt(b -> b.getQuantity()).sum();
@@ -427,16 +432,17 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
             }
         } else {
             // BY_SERIAL — only SKUs with returnSubmittedAt and not yet confirmed
+            List<com.capstone.campus_facility_management.entity.BorrowDetailSku> pendingSkus =
+                    detail.getAssignedSkus().stream()
+                            .filter(s -> s.getReturnSubmittedAt() != null && !s.isReturnConfirmedByAdmin())
+                            .toList();
+            inventoryHelper.snapshotLecturerSkuConditionsIfMissing(pendingSkus);
             if (request.getSkuConditions() != null && !request.getSkuConditions().isEmpty()) {
                 Map<UUID, ItemCondition> overrideMap =
                         inventoryHelper.toSkuConditionMap(request.getSkuConditions());
                 inventoryHelper.applySkuConditionsToDetail(detail, overrideMap);
             }
 
-            List<com.capstone.campus_facility_management.entity.BorrowDetailSku> pendingSkus =
-                    detail.getAssignedSkus().stream()
-                            .filter(s -> s.getReturnSubmittedAt() != null && !s.isReturnConfirmedByAdmin())
-                            .toList();
             if (pendingSkus.isEmpty()) {
                 throw new BadRequestException(
                         "Không có serial đang chờ xác nhận trả: " + equipment.getName());
@@ -573,25 +579,25 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
         }
         if (!ADMIN_HISTORY_STATUSES.contains(status)) {
             throw new BadRequestException(
-                    "History status must be one of: NOT_COLLECTED, BORROWED, RETURNED, REJECTED. Got: "
+                    "History status must be one of: NOT_COLLECTED, RETURNED, REJECTED. Got: "
                             + status);
         }
         return List.of(status);
     }
 
     /**
-     * @return null = no keyword filter; empty list = no matching users
+     * Chuẩn hoá keyword admin: trim, bỏ prefix {@code #} của mã đơn rút gọn.
+     * {@code null} = không lọc.
      */
-    private List<UUID> resolveRequesterIds(String keyword) {
+    private String normalizeAdminSearchKeyword(String keyword) {
         if (keyword == null || keyword.isBlank()) {
             return null;
         }
-        String like = keyword.trim().toLowerCase();
-        return userRepository.findAll().stream()
-                .filter(u -> (u.getFullName() != null && u.getFullName().toLowerCase().contains(like))
-                        || u.getEmail().toLowerCase().contains(like))
-                .map(User::getId)
-                .toList();
+        String normalized = keyword.trim();
+        if (normalized.startsWith("#")) {
+            normalized = normalized.substring(1).trim();
+        }
+        return normalized.isBlank() ? null : normalized;
     }
 
     private Page<BorrowResponse> mapToResponsePage(Page<BorrowRequest> page) {

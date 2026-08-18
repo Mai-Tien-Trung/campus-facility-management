@@ -21,6 +21,8 @@ public class BorrowAssignedSkuResponse {
     private UUID equipmentSkuId;
     private String skuCode;
     private ItemCondition returnCondition;
+    /** Tình trạng người mượn báo cáo; {@link #returnCondition} là admin xác nhận. */
+    private ItemCondition lecturerReturnCondition;
     /** User đã nộp trả SKU này, chờ admin. */
     @JsonProperty("returnSubmitted")
     private boolean returnSubmitted;

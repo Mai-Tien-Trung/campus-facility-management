@@ -48,6 +48,11 @@ public class BorrowDetailResponse {
     private List<QuantityBreakdownResponse> quantityBreakdown;
 
     /**
+     * Tình trạng người mượn báo cáo (BY_QUANTITY). Khác {@link #quantityBreakdown} sau khi admin xác nhận.
+     */
+    private List<QuantityBreakdownResponse> lecturerQuantityBreakdown;
+
+    /**
      * True khi dòng này đang tranh chấp với ít nhất một dòng khác có cùng thiết bị
      * và khung thời gian trùng lặp vượt quá khả năng cung cấp.
      * Được set bởi service sau khi mapping, không phải từ entity trực tiếp.

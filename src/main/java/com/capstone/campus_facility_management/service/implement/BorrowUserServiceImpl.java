@@ -310,6 +310,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
                                     + equipment.getName());
                 }
                 inventoryHelper.replacePendingQuantityBreakdown(detail, breakdown);
+                inventoryHelper.mergeLecturerQuantitySnapshot(detail, breakdown);
                 detail.setReturnSubmittedAt(submittedAt);
             } else {
                 if (item.getSkuConditions() == null || item.getSkuConditions().isEmpty()) {

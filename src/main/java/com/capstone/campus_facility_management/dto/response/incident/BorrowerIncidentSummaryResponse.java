@@ -25,6 +25,9 @@ public class BorrowerIncidentSummaryResponse {
     /** Số sự cố đã ghi nhận. */
     private long incidentCount;
 
+    /** Tổng số lượng thiết bị liên quan đến các sự cố. */
+    private long equipmentCount;
+
     /** Thời điểm sự cố gần nhất. */
     private OffsetDateTime lastOccurredAt;
 }

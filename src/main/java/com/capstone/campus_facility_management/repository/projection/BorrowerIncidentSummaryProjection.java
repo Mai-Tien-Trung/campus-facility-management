@@ -12,5 +12,7 @@ public interface BorrowerIncidentSummaryProjection {
 
     long getIncidentCount();
 
+    long getEquipmentCount();
+
     OffsetDateTime getLastOccurredAt();
 }

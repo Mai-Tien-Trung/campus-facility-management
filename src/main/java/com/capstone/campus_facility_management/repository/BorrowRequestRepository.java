@@ -51,19 +51,30 @@ public interface BorrowRequestRepository extends JpaRepository<BorrowRequest, UU
     );
 
     /**
-     * Admin — lấy tất cả đơn mượn, hỗ trợ filter theo status và danh sách requester.
-     * :status = null → tất cả status (nhưng luôn loại trừ DRAFT); :requesterIds = null → tất cả user.
+     * Admin — lấy tất cả đơn mượn, hỗ trợ filter theo status và keyword.
+     * :status = null → tất cả status (luôn loại trừ DRAFT).
+     * :keyword = null/blank → không lọc.
+     * Keyword khớp mã đơn (UUID / 8 ký tự đầu), mục đích, hoặc email người mượn.
      */
     @Query("""
             SELECT r FROM BorrowRequest r
             WHERE r.status != com.capstone.campus_facility_management.common.enums.BorrowStatus.DRAFT
               AND (:status IS NULL OR r.status = :status)
-              AND (:requesterIds IS NULL OR r.requesterId IN :requesterIds)
+              AND (
+                    :keyword IS NULL OR :keyword = ''
+                    OR LOWER(r.eventPurpose) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                    OR LOWER(REPLACE(CAST(r.id AS string), '-', '')) LIKE LOWER(CONCAT('%', REPLACE(:keyword, '-', ''), '%'))
+                    OR EXISTS (
+                         SELECT 1 FROM User u
+                         WHERE u.id = r.requesterId
+                           AND LOWER(u.email) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                    )
+              )
             ORDER BY r.createdAt DESC
             """)
     Page<BorrowRequest> findAllForAdmin(
             @Param("status") BorrowStatus status,
-            @Param("requesterIds") List<UUID> requesterIds,
+            @Param("keyword") String keyword,
             Pageable pageable
     );
 
@@ -115,18 +126,28 @@ public interface BorrowRequestRepository extends JpaRepository<BorrowRequest, UU
             @Param("reminderUpper") OffsetDateTime reminderUpper);
 
     /**
-     * Admin — lịch sử đơn mượn theo danh sách trạng thái (NOT_COLLECTED, BORROWED, RETURNED, REJECTED).
-     * :requesterIds = null → tất cả user.
+     * Admin — lịch sử đơn mượn theo danh sách trạng thái (NOT_COLLECTED, RETURNED, REJECTED).
+     * :keyword = null/blank → không lọc.
+     * Keyword khớp mã đơn (UUID / 8 ký tự đầu), mục đích, hoặc email người mượn.
      */
     @Query("""
             SELECT r FROM BorrowRequest r
             WHERE r.status IN :statuses
-              AND (:requesterIds IS NULL OR r.requesterId IN :requesterIds)
+              AND (
+                    :keyword IS NULL OR :keyword = ''
+                    OR LOWER(r.eventPurpose) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                    OR LOWER(REPLACE(CAST(r.id AS string), '-', '')) LIKE LOWER(CONCAT('%', REPLACE(:keyword, '-', ''), '%'))
+                    OR EXISTS (
+                         SELECT 1 FROM User u
+                         WHERE u.id = r.requesterId
+                           AND LOWER(u.email) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                    )
+              )
             ORDER BY r.createdAt DESC
             """)
     Page<BorrowRequest> findAdminHistory(
             @Param("statuses") List<BorrowStatus> statuses,
-            @Param("requesterIds") List<UUID> requesterIds,
+            @Param("keyword") String keyword,
             Pageable pageable
     );
 

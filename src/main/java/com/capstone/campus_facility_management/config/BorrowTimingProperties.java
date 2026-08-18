@@ -31,7 +31,7 @@ public class BorrowTimingProperties {
     @Data
     public static class Request {
         /** Khoảng thời gian tối thiểu giữa ngày mượn và ngày trả. Mặc định: 30 phút. */
-        private Duration minBorrowDuration = Duration.ofMinutes(30);
+        private Duration minBorrowDuration = Duration.ofSeconds(1);
     }
 
     @Data

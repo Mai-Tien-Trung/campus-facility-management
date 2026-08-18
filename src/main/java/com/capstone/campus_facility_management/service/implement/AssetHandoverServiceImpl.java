@@ -20,7 +20,6 @@ import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
 import com.capstone.campus_facility_management.entity.BorrowReturnQuantityBreakdown;
 import com.capstone.campus_facility_management.entity.Equipment;
 import com.capstone.campus_facility_management.entity.EquipmentSku;
-import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.AssetHandoverRepository;
@@ -28,7 +27,6 @@ import com.capstone.campus_facility_management.repository.BorrowRequestDetailRep
 import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
 import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
-import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.AssetHandoverService;
 import com.capstone.campus_facility_management.service.BorrowerIncidentService;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
@@ -58,7 +56,6 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
     private final BorrowNotificationService borrowNotificationService;
     private final BorrowOverdueServiceImpl overdueService;
     private final EquipmentSkuLogService skuLogService;
-    private final UserRepository userRepository;
     private final EquipmentSkuRepository equipmentSkuRepository;
     private final EquipmentRepository equipmentRepository;
     private final BorrowInventoryHelper inventoryHelper;
@@ -79,7 +76,10 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
         BorrowRequest fromBorrow = borrowRequestRepository.findById(borrowRequestId)
                 .orElseThrow(() -> new ResourceNotFoundException("Borrow request not found: " + borrowRequestId));
 
-        UUID createdBy = resolveHandoverCreator(requesterId, fromBorrow);
+        if (!fromBorrow.getRequesterId().equals(requesterId)) {
+            throw new BadRequestException("Chỉ người mượn của đơn này mới có thể tạo yêu cầu bàn giao.");
+        }
+        UUID createdBy = requesterId;
         // Must be OVERDUE
         if (fromBorrow.getStatus() != BorrowStatus.OVERDUE) {
             throw new BadRequestException("Chỉ có thể tạo yêu cầu bàn giao cho đơn đang OVERDUE.");
@@ -123,21 +123,6 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
 
         borrowNotificationService.onHandoverRequested(saved);
         return overdueService.toHandoverResponse(saved);
-    }
-
-    /**
-     * Borrower A tạo trực tiếp; admin có thể tạo thay mặt A (ghi nhận createdBy = A).
-     */
-    private UUID resolveHandoverCreator(UUID requesterId, BorrowRequest fromBorrow) {
-        if (fromBorrow.getRequesterId().equals(requesterId)) {
-            return requesterId;
-        }
-        User requester = userRepository.findById(requesterId)
-                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + requesterId));
-        if (!"admin".equalsIgnoreCase(requester.getRole())) {
-            throw new BadRequestException("Bạn không có quyền tạo yêu cầu bàn giao cho đơn này.");
-        }
-        return fromBorrow.getRequesterId();
     }
 
     private AssetHandoverRequest createQuantityHandover(CreateHandoverRequest req,

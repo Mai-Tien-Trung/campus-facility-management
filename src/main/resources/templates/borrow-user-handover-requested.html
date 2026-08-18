@@ -3,95 +3,54 @@
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>Yêu cầu nhận bàn giao thiết bị</title>
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { background-color: #f0f4f8; font-family: 'Segoe UI', Arial, sans-serif; }
-    .wrapper { max-width: 600px; margin: 40px auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 24px rgba(0,0,0,0.08); }
-    .header { background: linear-gradient(135deg, #7c3aed 0%, #5b21b6 100%); padding: 36px 40px; text-align: center; }
-    .header-icon { font-size: 36px; margin-bottom: 12px; }
-    .header h1 { color: #ffffff; font-size: 20px; font-weight: 700; }
-    .header p { color: rgba(255,255,255,0.75); font-size: 13px; margin-top: 4px; }
-    .body { padding: 40px 40px 32px; }
-    .greeting { font-size: 16px; color: #1e293b; font-weight: 600; margin-bottom: 12px; }
-    .text { font-size: 14px; color: #475569; line-height: 1.7; margin-bottom: 20px; }
-    .card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px 22px; margin-bottom: 24px; }
-    .card-title { font-size: 12px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 12px; }
-    .row { display: flex; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid #e2e8f0; gap: 14px; }
-    .row:last-child { border-bottom: none; }
-    .row-label { font-size: 13px; color: #64748b; min-width: 140px; flex-shrink: 0; }
-    .row-value { font-size: 14px; color: #1e293b; font-weight: 600; word-break: break-word; }
-    .info { background: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 8px; padding: 14px 18px; margin-bottom: 24px; display: flex; gap: 10px; align-items: flex-start; }
-    .info-icon { font-size: 16px; flex-shrink: 0; margin-top: 1px; }
-    .info-text { font-size: 13px; color: #4c1d95; line-height: 1.6; }
-    .btn-wrap { text-align: center; margin-bottom: 28px; }
-    .btn { display: inline-block; background: linear-gradient(135deg, #7c3aed, #5b21b6); color: #ffffff !important; text-decoration: none; padding: 14px 36px; border-radius: 8px; font-size: 15px; font-weight: 600; }
-    .footer { background: #f8fafc; border-top: 1px solid #e2e8f0; padding: 22px 40px; text-align: center; }
-    .footer p { font-size: 12px; color: #94a3b8; line-height: 1.6; }
-  </style>
+  <meta name="color-scheme" content="light"/>
+  <title>Yêu cầu nhận bàn giao</title>
 </head>
-<body>
-<div class="wrapper">
-  <div class="header">
-    <div class="header-icon">🤝</div>
-    <h1>Yêu cầu nhận bàn giao thiết bị</h1>
-    <p>Campus Facility Management — FPT Education</p>
-  </div>
-
-  <div class="body">
-    <p class="greeting" th:text="${greeting}">Chào bạn,</p>
-    <p class="text">
-      Có một yêu cầu bàn giao thiết bị từ người mượn trước gửi đến đơn mượn của bạn.
-      Vui lòng xem xét và chấp nhận hoặc từ chối yêu cầu này.
-    </p>
-
-    <div class="card">
-      <div class="card-title">Thông tin bàn giao</div>
-      <div class="row">
-        <span class="row-label">Thiết bị</span>
-        <span class="row-value" th:text="${equipmentName}">Máy chiếu Epson</span>
-      </div>
-      <div class="row" th:if="${transferQuantity != null}">
-        <span class="row-label">Số lượng bàn giao</span>
-        <span class="row-value" th:text="${transferQuantity}">2</span>
-      </div>
-      <div class="row" th:if="${skuCodes != null}">
-        <span class="row-label">Mã thiết bị (SKU)</span>
-        <span class="row-value" th:text="${skuCodes}">SKU-001, SKU-002</span>
-      </div>
-      <div class="row">
-        <span class="row-label">Từ sự kiện</span>
-        <span class="row-value" th:text="${fromEventPurpose}">Hội nghị cũ</span>
-      </div>
-      <div class="row">
-        <span class="row-label">Cho sự kiện của bạn</span>
-        <span class="row-value" th:text="${toEventPurpose}">Seminar AI</span>
-      </div>
-      <div class="row">
-        <span class="row-label">Ngày mượn của bạn</span>
-        <span class="row-value" th:text="${toBorrowDate}">06/06/2026 08:00</span>
-      </div>
-    </div>
-
-    <div class="info">
-      <span class="info-icon">ℹ️</span>
-      <span class="info-text">
-        Nếu bạn chấp nhận, thiết bị sẽ được chuyển trực tiếp từ người mượn hiện tại sang đơn mượn của bạn.
-        Nếu từ chối, admin sẽ tiếp tục xử lý việc bố trí thiết bị cho bạn.
-      </span>
-    </div>
-
-    <div class="btn-wrap">
-      <a th:href="${actionUrl}" class="btn">Xem và quyết định →</a>
-    </div>
-  </div>
-
-  <div class="footer">
-    <p>
-      Email này được gửi tự động từ hệ thống <strong>Campus Facility Management</strong>.<br/>
-      Vui lòng không trả lời email này.
-    </p>
-  </div>
+<body style="margin:0; padding:0; background:#edf2f7; font-family:Arial, Helvetica, sans-serif; color:#172033;">
+<div th:replace="~{fragments/gmail-lecturer :: layout('Bàn giao', 'Yêu cầu nhận bàn giao', 'Có yêu cầu bàn giao từ người mượn trước gửi đến đơn của bạn.', ~{::inner})}">
+  <th:block th:fragment="inner">
+    <tr>
+      <td style="padding:28px 38px 8px 38px;">
+        <p style="margin:0 0 12px 0; color:#172033; font-size:16px; line-height:1.7;" th:text="${greeting}">Chào bạn,</p>
+        <p style="margin:0; color:#4a5568; font-size:15px; line-height:1.8;">Vui lòng xem xét và chấp nhận hoặc từ chối yêu cầu này trên hệ thống.</p>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:16px 38px 16px 38px;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f8fafc; border:1px solid #d8e1ec; border-radius:14px;">
+          <tr>
+            <td style="padding:16px 20px; border-bottom:1px solid #d8e1ec;">
+              <div style="font-size:11px; color:#667085; font-weight:800; text-transform:uppercase; letter-spacing:1px;">Từ sự kiện</div>
+              <div style="margin-top:7px; color:#172033; font-size:15px; font-weight:700;" th:text="${fromEventPurpose}">Hội nghị cũ</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:16px 20px; border-bottom:1px solid #d8e1ec;">
+              <div style="font-size:11px; color:#667085; font-weight:800; text-transform:uppercase; letter-spacing:1px;">Cho sự kiện của bạn</div>
+              <div style="margin-top:7px; color:#172033; font-size:15px; font-weight:700;" th:text="${toEventPurpose}">Seminar AI</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:16px 20px;">
+              <div style="font-size:11px; color:#667085; font-weight:800; text-transform:uppercase; letter-spacing:1px;">Ngày mượn của bạn</div>
+              <div style="margin-top:7px; color:#172033; font-size:15px; font-weight:700;" th:text="${toBorrowDate}">06/06/2026 08:00</div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:0 38px 28px 38px;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#eff6ff; border-left:5px solid #0b63ce; border-radius:12px;">
+          <tr>
+            <td style="padding:16px 18px; color:#1e3a8a; font-size:14px; line-height:1.7;">
+              Nếu chấp nhận, trách nhiệm sẽ chuyển sang đơn của bạn. Nếu từ chối, quản trị viên sẽ tiếp tục bố trí.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </th:block>
 </div>
 </body>
 </html>

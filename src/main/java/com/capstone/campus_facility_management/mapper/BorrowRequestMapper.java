@@ -10,6 +10,7 @@ import com.capstone.campus_facility_management.entity.BorrowDetailSku;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
 import com.capstone.campus_facility_management.entity.BorrowReturnQuantityBreakdown;
+import com.capstone.campus_facility_management.entity.ConditionQuantitySnapshot;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -64,6 +65,9 @@ public class BorrowRequestMapper {
         List<QuantityBreakdownResponse> breakdownRows = detail.getQuantityBreakdown() == null
                 ? List.of()
                 : detail.getQuantityBreakdown().stream().map(this::toBreakdownResponse).toList();
+        List<QuantityBreakdownResponse> lecturerBreakdownRows = detail.getLecturerQuantityBreakdown() == null
+                ? List.of()
+                : detail.getLecturerQuantityBreakdown().stream().map(this::toLecturerBreakdownResponse).toList();
         return BorrowDetailResponse.builder()
                 .id(detail.getId())
                 .equipmentId(detail.getEquipment() != null ? detail.getEquipment().getId() : null)
@@ -86,6 +90,7 @@ public class BorrowRequestMapper {
                 .returnCondition(detail.getReturnCondition())
                 .assignedSkus(skuRows)
                 .quantityBreakdown(breakdownRows)
+                .lecturerQuantityBreakdown(lecturerBreakdownRows)
                 .originalRequestedQuantity(detail.getOriginalRequestedQuantity())
                 .quantityReductionNote(detail.getQuantityReductionNote())
                 .build();
@@ -100,6 +105,15 @@ public class BorrowRequestMapper {
                 .build();
     }
 
+    public QuantityBreakdownResponse toLecturerBreakdownResponse(ConditionQuantitySnapshot b) {
+        if (b == null) return null;
+        return QuantityBreakdownResponse.builder()
+                .condition(b.getCondition())
+                .quantity(b.getQuantity())
+                .pending(false)
+                .build();
+    }
+
     public BorrowAssignedSkuResponse toAssignedSkuResponse(BorrowDetailSku detailSku) {
         if (detailSku == null) {
             return null;
@@ -109,6 +123,7 @@ public class BorrowRequestMapper {
                 .equipmentSkuId(detailSku.getEquipmentSku() != null ? detailSku.getEquipmentSku().getId() : null)
                 .skuCode(detailSku.getEquipmentSku() != null ? detailSku.getEquipmentSku().getSkuCode() : null)
                 .returnCondition(detailSku.getReturnCondition())
+                .lecturerReturnCondition(detailSku.getLecturerReturnCondition())
                 .returnSubmitted(detailSku.getReturnSubmittedAt() != null && !detailSku.isReturnConfirmedByAdmin())
                 .returnConfirmedByAdmin(detailSku.isReturnConfirmedByAdmin())
                 .build();

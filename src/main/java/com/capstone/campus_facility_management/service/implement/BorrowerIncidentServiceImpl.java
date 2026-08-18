@@ -12,6 +12,7 @@ import com.capstone.campus_facility_management.entity.Equipment;
 import com.capstone.campus_facility_management.entity.EquipmentSku;
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
+import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
 import com.capstone.campus_facility_management.repository.BorrowerIncidentRepository;
 import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
@@ -37,6 +38,7 @@ import java.util.stream.Collectors;
 public class BorrowerIncidentServiceImpl implements BorrowerIncidentService {
 
     private final BorrowerIncidentRepository incidentRepository;
+    private final BorrowRequestRepository borrowRequestRepository;
     private final UserRepository userRepository;
     private final EquipmentRepository equipmentRepository;
     private final EquipmentSkuRepository skuRepository;
@@ -311,6 +313,7 @@ public class BorrowerIncidentServiceImpl implements BorrowerIncidentService {
                     .userId(row.getUserId())
                     .borrowerEmail(user != null ? user.getEmail() : null)
                     .incidentCount(row.getIncidentCount())
+                    .equipmentCount(row.getEquipmentCount())
                     .lastOccurredAt(row.getLastOccurredAt())
                     .build();
         });
@@ -329,6 +332,11 @@ public class BorrowerIncidentServiceImpl implements BorrowerIncidentService {
                 .filter(Objects::nonNull)
                 .distinct().toList();
 
+        List<UUID> requestIds = incidents.stream()
+                .map(BorrowerIncident::getBorrowRequestId)
+                .filter(Objects::nonNull)
+                .distinct().toList();
+
         List<UUID> equipmentIds = incidents.stream()
                 .map(BorrowerIncident::getEquipmentId)
                 .filter(Objects::nonNull)
@@ -342,6 +350,11 @@ public class BorrowerIncidentServiceImpl implements BorrowerIncidentService {
         Map<UUID, User> userMap = userRepository.findAllById(userIds).stream()
                 .collect(Collectors.toMap(User::getId, u -> u));
 
+        Map<UUID, BorrowRequest> requestMap = requestIds.isEmpty()
+                ? Map.of()
+                : borrowRequestRepository.findAllById(requestIds).stream()
+                        .collect(Collectors.toMap(BorrowRequest::getId, r -> r));
+
         Map<UUID, Equipment> equipmentMap = equipmentIds.isEmpty()
                 ? Map.of()
                 : equipmentRepository.findAllById(equipmentIds).stream()
@@ -352,11 +365,14 @@ public class BorrowerIncidentServiceImpl implements BorrowerIncidentService {
                 : skuRepository.findAllById(skuIds).stream()
                         .collect(Collectors.toMap(EquipmentSku::getId, s -> s));
 
-        return new EnrichmentCache(userMap, equipmentMap, skuMap);
+        return new EnrichmentCache(userMap, requestMap, equipmentMap, skuMap);
     }
 
     private BorrowerIncidentResponse enrich(BorrowerIncident incident, EnrichmentCache cache) {
         User user = cache.users().get(incident.getUserId());
+        BorrowRequest request = incident.getBorrowRequestId() != null
+                ? cache.requests().get(incident.getBorrowRequestId())
+                : null;
         Equipment equipment = incident.getEquipmentId() != null
                 ? cache.equipment().get(incident.getEquipmentId())
                 : null;
@@ -369,6 +385,7 @@ public class BorrowerIncidentServiceImpl implements BorrowerIncidentService {
                 .userId(incident.getUserId())
                 .borrowerEmail(user != null ? user.getEmail() : null)
                 .borrowRequestId(incident.getBorrowRequestId())
+                .eventPurpose(request != null ? request.getEventPurpose() : null)
                 .borrowRequestDetailId(incident.getBorrowRequestDetailId())
                 .equipmentId(incident.getEquipmentId())
                 .equipmentName(equipment != null ? equipment.getName() : null)
@@ -385,6 +402,7 @@ public class BorrowerIncidentServiceImpl implements BorrowerIncidentService {
 
     private record EnrichmentCache(
             Map<UUID, User> users,
+            Map<UUID, BorrowRequest> requests,
             Map<UUID, Equipment> equipment,
             Map<UUID, EquipmentSku> skus) {
     }

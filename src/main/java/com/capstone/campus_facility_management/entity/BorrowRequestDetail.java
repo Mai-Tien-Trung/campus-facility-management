@@ -4,7 +4,9 @@ import com.capstone.campus_facility_management.common.enums.ItemCondition;
 import com.capstone.campus_facility_management.entity.base.BaseEntity;
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.SQLRestriction;
+import org.hibernate.type.SqlTypes;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -110,6 +112,15 @@ public class BorrowRequestDetail extends BaseEntity {
     @OneToMany(mappedBy = "borrowRequestDetail", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default
     private List<BorrowReturnQuantityBreakdown> quantityBreakdown = new ArrayList<>();
+
+    /**
+     * Tình trạng người mượn báo cáo (BY_QUANTITY), cộng dồn qua các batch trả.
+     * Không bị ghi đè khi admin xác nhận khác.
+     */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "lecturer_quantity_breakdown", columnDefinition = "jsonb")
+    @Builder.Default
+    private List<ConditionQuantitySnapshot> lecturerQuantityBreakdown = new ArrayList<>();
 
     /**
      * Trả về map condition → quantity từ breakdown hiện tại (BY_QUANTITY).

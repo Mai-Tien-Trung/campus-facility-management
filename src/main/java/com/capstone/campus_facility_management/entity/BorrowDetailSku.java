@@ -30,6 +30,11 @@ public class BorrowDetailSku extends BaseEntity {
     @Column(name = "return_condition", length = 15)
     private ItemCondition returnCondition;
 
+    /** Tình trạng người mượn báo cáo; {@link #returnCondition} là giá trị admin xác nhận. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "lecturer_return_condition", length = 15)
+    private ItemCondition lecturerReturnCondition;
+
     /** User included this SKU in a return batch awaiting admin confirm. */
     @Column(name = "return_submitted_at")
     private OffsetDateTime returnSubmittedAt;

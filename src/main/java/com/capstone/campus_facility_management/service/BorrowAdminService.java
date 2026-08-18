@@ -24,19 +24,26 @@ public interface BorrowAdminService {
      * Admin — lấy tất cả đơn mượn của mọi user (phân trang, có filter).
      *
      * @param status   lọc theo trạng thái; null = tất cả
-     * @param keyword  tìm theo tên / email requester (optional)
+     * @param keyword  tìm theo mã đơn, mục đích, hoặc email người mượn (optional)
      * @param pageable phân trang
      */
     Page<BorrowResponse> getAllBorrowRequests(BorrowStatus status, String keyword, Pageable pageable);
 
     /**
-     * Admin — lịch sử đơn mượn: NOT_COLLECTED, BORROWED, RETURNED, REJECTED.
+     * Admin — lịch sử đơn mượn: NOT_COLLECTED, RETURNED, REJECTED.
      *
-     * @param status   lọc một trạng thái trong nhóm trên; null = cả bốn
-     * @param keyword  tìm theo tên / email requester (optional)
+     * @param status   lọc một trạng thái trong nhóm trên; null = cả ba
+     * @param keyword  tìm theo mã đơn, mục đích, hoặc email người mượn (optional)
      * @param pageable phân trang
      */
     Page<BorrowResponse> getBorrowHistory(BorrowStatus status, String keyword, Pageable pageable);
+
+    /**
+     * Admin — chi tiết một đơn mượn theo ID (mọi trạng thái).
+     *
+     * @param requestId UUID của đơn mượn
+     */
+    BorrowResponse getBorrowRequestById(UUID requestId);
 
     /**
      * Admin — xác nhận một dòng thiết bị trong đơn mượn.
