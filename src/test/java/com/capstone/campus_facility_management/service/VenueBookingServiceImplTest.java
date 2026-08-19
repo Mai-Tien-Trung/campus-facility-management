@@ -15,6 +15,7 @@ import com.capstone.campus_facility_management.exception.ResourceNotFoundExcepti
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
 import com.capstone.campus_facility_management.repository.VenueRepository;
+import com.capstone.campus_facility_management.service.EmailService;
 import com.capstone.campus_facility_management.service.implement.VenueBookingServiceImpl;
 import com.capstone.campus_facility_management.utils.Validators.VenueBookingValidator;
 import org.springframework.security.access.AccessDeniedException;
@@ -51,6 +52,7 @@ class VenueBookingServiceImplTest {
     @Mock private UserRepository userRepository;
     @Mock private UserBlacklistService blacklistService;
     @Mock private BookingExtensionService extensionService;
+    @Mock private EmailService emailService;
 
     private VenueBookingServiceImpl service;
     private final Clock clock = Clock.fixed(
@@ -71,13 +73,16 @@ class VenueBookingServiceImplTest {
                 userRepository,
                 blacklistService,
                 extensionService,
+                emailService,
                 props,
                 clock
         );
         ReflectionTestUtils.setField(service, "cancelWindowHours", 24);
         ReflectionTestUtils.setField(service, "checkInAdvanceMinutes", 30);
+        ReflectionTestUtils.setField(service, "checkInWindowAfterStartMinutes", 15);
         ReflectionTestUtils.setField(service, "editWindowHours", 1);
         ReflectionTestUtils.setField(service, "lateCheckInThresholdMinutes", 30);
+        ReflectionTestUtils.setField(service, "frontendUrl", "http://localhost:3000");
 
         // Sync the static validator clock with the service's fixed clock
         VenueBookingValidator.setClock(clock);
