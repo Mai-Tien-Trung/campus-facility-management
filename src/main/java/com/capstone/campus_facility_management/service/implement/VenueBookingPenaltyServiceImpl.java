@@ -38,7 +38,7 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
     private final UserBlacklistService blacklistService;
 
     /**
-     * Số tokens bị trừ khi NO_SHOW.
+     * Số tokens bị trừ khi vắng mặt.
      */
     @Value("${app.booking.penalty-tokens:10}")
     private int penaltyTokens;
@@ -90,7 +90,7 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found with id: " + bookingId));
 
         String reason = String.format(
-                "NO_SHOW: Không check-in trong vòng %d phút sau giờ bắt đầu sự kiện. Booking ID: %d, Sự kiện: %s",
+                "Vắng mặt: Không check-in trong vòng %d phút sau giờ bắt đầu sự kiện. Booking ID: %d, Sự kiện: %s",
                 lateMinutes, bookingId, booking.getEventName()
         );
 

@@ -57,7 +57,7 @@ public class VenueBookingController {
     /**
      * Checkin sảnh.
      * Actor: User
-     * Description: User checkin để tránh việc hệ thống chuyển lịch booking sang NO_SHOW sau 30p kể từ khi
+     * Description: User checkin để tránh việc hệ thống chuyển lịch booking sang vắng mặt sau 30p kể từ khi
      * bắt đầu lịch đă đặt trước
      */
 
