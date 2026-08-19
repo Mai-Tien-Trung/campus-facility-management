@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Xác nhận đặt phòng</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background-color: #f0f4f8; font-family: 'Segoe UI', Arial, sans-serif; }
+    .wrapper { max-width: 600px; margin: 40px auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 24px rgba(0,0,0,0.08); }
+    .header { background: linear-gradient(135deg, #059669 0%, #047857 100%); padding: 36px 40px; text-align: center; }
+    .header-icon { font-size: 36px; margin-bottom: 12px; }
+    .header h1 { color: #ffffff; font-size: 20px; font-weight: 700; }
+    .header p { color: rgba(255,255,255,0.75); font-size: 13px; margin-top: 4px; }
+    .body { padding: 40px 40px 32px; }
+    .greeting { font-size: 16px; color: #1e293b; font-weight: 600; margin-bottom: 12px; }
+    .text { font-size: 14px; color: #475569; line-height: 1.7; margin-bottom: 20px; }
+    .card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px 22px; margin-bottom: 24px; }
+    .card-title { font-size: 12px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 12px; }
+    .row { display: flex; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid #e2e8f0; gap: 14px; }
+    .row:last-child { border-bottom: none; }
+    .row-label { font-size: 13px; color: #64748b; min-width: 130px; flex-shrink: 0; }
+    .row-value { font-size: 14px; color: #1e293b; font-weight: 600; word-break: break-word; }
+    .status-badge { display: inline-block; background: #d1fae5; color: #065f46; border: 1px solid #6ee7b7; border-radius: 6px; padding: 4px 12px; font-size: 13px; font-weight: 700; }
+    .checkin-info { background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 14px 18px; margin-bottom: 24px; display: flex; gap: 10px; align-items: flex-start; }
+    .checkin-icon { font-size: 16px; flex-shrink: 0; margin-top: 1px; }
+    .checkin-text { font-size: 13px; color: #78350f; line-height: 1.6; }
+    .btn-wrap { text-align: center; margin-bottom: 28px; }
+    .btn { display: inline-block; background: linear-gradient(135deg, #059669, #047857); color: #ffffff !important; text-decoration: none; padding: 14px 36px; border-radius: 8px; font-size: 15px; font-weight: 600; }
+    .footer { background: #f8fafc; border-top: 1px solid #e2e8f0; padding: 22px 40px; text-align: center; }
+    .footer p { font-size: 12px; color: #94a3b8; line-height: 1.6; }
+  </style>
+</head>
+<body>
+<div class="wrapper">
+  <div class="header">
+    <div class="header-icon">🏢</div>
+    <h1>Xác nhận đặt phòng</h1>
+    <p>Campus Facility Management — FPT Education</p>
+  </div>
+
+  <div class="body">
+    <p class="greeting" th:text="${greeting}">Xin chào Nguyễn Văn A,</p>
+    <p class="text">
+      Đặt phòng của bạn đã được xác nhận thành công.
+      Vui lòng đến đúng giờ và nhớ check-in qua ứng dụng.
+    </p>
+
+    <div class="card">
+      <div class="card-title">Chi tiết đặt phòng</div>
+      <div class="row">
+        <span class="row-label">Mã đặt phòng</span>
+        <span class="row-value" th:text="'#' + ${bookingId}">#12345</span>
+      </div>
+      <div class="row">
+        <span class="row-label">Tên sự kiện</span>
+        <span class="row-value" th:text="${eventName}">Hội thảo AI</span>
+      </div>
+      <div class="row">
+        <span class="row-label">Phòng</span>
+        <span class="row-value" th:text="${venueName}">Phòng A101</span>
+      </div>
+      <div class="row">
+        <span class="row-label">Địa điểm</span>
+        <span class="row-value" th:text="${venueLocation}">Tòa nhà A, FPT University</span>
+      </div>
+      <div class="row">
+        <span class="row-label">Giờ bắt đầu</span>
+        <span class="row-value" th:text="${startTime}">08:00 19/08/2026</span>
+      </div>
+      <div class="row">
+        <span class="row-label">Giờ kết thúc</span>
+        <span class="row-value" th:text="${endTime}">09:00 19/08/2026</span>
+      </div>
+      <div class="row">
+        <span class="row-label">Trạng thái</span>
+        <span class="row-value"><span class="status-badge" th:text="${bookingStatus}">Đã xác nhận</span></span>
+      </div>
+    </div>
+
+    <div class="checkin-info">
+      <span class="checkin-icon">⏰</span>
+      <span class="checkin-text">
+        Cửa sổ check-in: từ <strong th:text="${checkInOpenAt}">07:30 19/08/2026</strong>
+        đến <strong th:text="${checkInCloseAt}">08:15 19/08/2026</strong>.
+        Điểm danh bằng app trước khi vào phòng để tránh bị ghi nhận NO_SHOW.
+      </span>
+    </div>
+
+    <div class="btn-wrap">
+      <a th:href="${actionUrl}" class="btn">Xem đặt phòng của tôi →</a>
+    </div>
+  </div>
+
+  <div class="footer">
+    <p>
+      Email này được gửi tự động từ hệ thống <strong>Campus Facility Management</strong>.<br/>
+      Vui lòng không trả lời email này. Liên hệ <a th:href="'mailto:' + ${supportEmail}" th:text="${supportEmail}" style="color: #059669;">campus-fm-support@fpt.edu.vn</a> nếu cần hỗ trợ.
+    </p>
+  </div>
+</div>
+</body>
+</html>

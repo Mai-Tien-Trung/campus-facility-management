@@ -15,10 +15,12 @@ import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
 import com.capstone.campus_facility_management.repository.VenueRepository;
 import com.capstone.campus_facility_management.service.BookingExtensionService;
+import com.capstone.campus_facility_management.service.EmailService;
 import com.capstone.campus_facility_management.service.UserBlacklistService;
 import com.capstone.campus_facility_management.service.VenueBookingService;
 import com.capstone.campus_facility_management.utils.Validators.VenueBookingValidator;
 import com.capstone.campus_facility_management.config.VenueBookingProperties;
+import com.capstone.campus_facility_management.common.enums.VenueEmailType;
 import com.capstone.campus_facility_management.dto.request.venueBooking.VenueBookingUpdateRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,18 +34,30 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 @Service
 @Slf4j
 public class VenueBookingServiceImpl implements VenueBookingService {
+
+    private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final DateTimeFormatter DATE_TIME_FORMATTER =
+            DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy", Locale.forLanguageTag("vi-VN"));
+    private static final DateTimeFormatter DATE_ONLY_FORMATTER =
+            DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.forLanguageTag("vi-VN"));
 
     private final VenueBookingRepository venueBookingRepository;
     private final VenueRepository venueRepository;
     private final UserRepository userRepository;
     private final UserBlacklistService blacklistService;
     private final BookingExtensionService extensionService;
+    private final EmailService emailService;
     private final VenueBookingProperties venueBookingProperties;
     private final Clock clock;
 
@@ -53,6 +67,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
             UserRepository userRepository,
             UserBlacklistService blacklistService,
             BookingExtensionService extensionService,
+            EmailService emailService,
             VenueBookingProperties venueBookingProperties,
             Clock clock) {
         this.venueBookingRepository = venueBookingRepository;
@@ -60,6 +75,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         this.userRepository = userRepository;
         this.blacklistService = blacklistService;
         this.extensionService = extensionService;
+        this.emailService = emailService;
         this.venueBookingProperties = venueBookingProperties;
         this.clock = clock;
     }
@@ -105,6 +121,9 @@ public class VenueBookingServiceImpl implements VenueBookingService {
     @Value("${app.booking.late-check-in-threshold-minutes:30}")
     private int lateCheckInThresholdMinutes;
 
+    @Value("${app.frontend.url:http://localhost:3000}")
+    private String frontendUrl;
+
     // ─── BUSINESS RULES ────────────────────────────────────────────────────────
     @Override
     @Transactional
@@ -141,6 +160,10 @@ public class VenueBookingServiceImpl implements VenueBookingService {
                 .build();
 
         VenueBooking saved = venueBookingRepository.save(booking);
+
+        // Send confirmation email to user
+        sendBookingConfirmationEmail(saved, user, venue);
+
         return toResponse(saved);
     }
 
@@ -669,5 +692,38 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         return toResponse(saved);
     }
 
+    // ─── Email helpers ─────────────────────────────────────────────────────
+
+    private void sendBookingConfirmationEmail(VenueBooking booking, User user, Venue venue) {
+        try {
+            Map<String, Object> model = new HashMap<>();
+            model.put("greeting", "Xin chào " + (user.getFullName() != null ? user.getFullName() : user.getEmail()) + ",");
+            model.put("bookingId", booking.getId());
+            model.put("eventName", booking.getEventName() != null ? booking.getEventName() : "—");
+            model.put("venueName", venue.getName() != null ? venue.getName() : "—");
+            model.put("venueLocation", venue.getLocation() != null ? venue.getLocation() : "—");
+            model.put("startTime", formatDateTime(booking.getStartTime()));
+            model.put("endTime", formatDateTime(booking.getEndTime()));
+            model.put("checkInOpenAt", formatDateTime(booking.getStartTime().atZone(VN_ZONE).minusMinutes(checkInAdvanceMinutes).toInstant()));
+            model.put("checkInCloseAt", formatDateTime(booking.getStartTime().atZone(VN_ZONE).plusMinutes(checkInWindowAfterStartMinutes).toInstant()));
+            model.put("bookingStatus", "Đã xác nhận");
+            model.put("createdAt", formatDateTime(booking.getCreatedAt()));
+            model.put("actionUrl", frontendUrl + "/user/bookings");
+            model.put("supportEmail", "campus-fm-support@fpt.edu.vn");
+
+            emailService.sendVenueBookingEmail(
+                    VenueEmailType.USER_BOOKING_CONFIRMED,
+                    user.getEmail(),
+                    model
+            );
+        } catch (Exception e) {
+            log.error("[Email] sendBookingConfirmationEmail failed for booking {}: {}",
+                    booking.getId(), e.getMessage());
+        }
+    }
+
+    private String formatDateTime(Instant instant) {
+        return instant.atZone(VN_ZONE).format(DATE_TIME_FORMATTER);
+    }
 }
 

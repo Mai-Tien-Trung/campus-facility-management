@@ -50,6 +50,7 @@ class VenueBookingScheduleServiceTest {
     @Mock private com.capstone.campus_facility_management.repository.UserRepository userRepository;
     @Mock private com.capstone.campus_facility_management.service.UserBlacklistService blacklistService;
     @Mock private com.capstone.campus_facility_management.service.BookingExtensionService extensionService;
+    @Mock private com.capstone.campus_facility_management.service.EmailService emailService;
     @Mock private com.capstone.campus_facility_management.config.VenueBookingProperties venueBookingProperties;
 
     private VenueBookingServiceImpl service;
@@ -63,6 +64,7 @@ class VenueBookingScheduleServiceTest {
                 userRepository,
                 blacklistService,
                 extensionService,
+                emailService,
                 venueBookingProperties,
                 clock
         );
