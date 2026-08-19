@@ -37,6 +37,9 @@ public class SecurityConfig {
             "/api/v1/auth/reset-password",
             "/api/v1/auth/complete-setup",
             "/api/v1/auth/hash-test",
+            // Số liệu tổng quan cho trang landing — khách chưa đăng nhập phải xem được.
+            // Chỉ trả về số đếm, không có thông tin định danh nào.
+            "/api/v1/public/**",
             "/avatars/**",           // ảnh avatar mặc định — FE tải không cần token
             "/swagger-ui/**",
             "/swagger-ui.html",

@@ -16,6 +16,13 @@ import java.util.Optional;
 @Repository
 public interface VenueBookingRepository extends JpaRepository<VenueBooking, Integer> {
 
+    /**
+     * Đếm đơn đặt sảnh tạo từ mốc thời gian truyền vào (mọi trạng thái).
+     * Cặp với BorrowRequestRepository.countCreatedSince để ra tổng yêu cầu 30 ngày.
+     */
+    @Query("select count(vb) from VenueBooking vb where vb.createdAt >= :since")
+    long countCreatedSince(@Param("since") Instant since);
+
     @Query("""
                 select case when count(vb) > 0 then true else false end
                 from VenueBooking vb

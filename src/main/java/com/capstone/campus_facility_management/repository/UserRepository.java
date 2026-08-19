@@ -28,6 +28,19 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     List<User> findActiveAdmins();
 
     /**
+     * Đếm giảng viên đang hoạt động.
+     *
+     * Hệ thống chỉ có 2 role: 'admin' và 'user'; 'user' chính là giảng viên nên
+     * điều kiện role viết lowercase giống các query khác trong repo này.
+     */
+    @Query("""
+            SELECT COUNT(u) FROM User u
+            WHERE u.isActive = true
+              AND LOWER(u.role) = 'user'
+            """)
+    long countActiveLecturers();
+
+    /**
      * Tìm kiếm giảng viên đang hoạt động theo tên, email hoặc số điện thoại (case-insensitive).
      * :keyword = null hoặc blank → trả về tất cả, giới hạn 10 kết quả.
      */

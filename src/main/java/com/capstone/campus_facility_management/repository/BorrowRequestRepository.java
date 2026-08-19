@@ -20,6 +20,20 @@ public interface BorrowRequestRepository extends JpaRepository<BorrowRequest, UU
         JpaSpecificationExecutor<BorrowRequest> {
 
     /**
+     * Đếm đơn mượn được tạo từ mốc thời gian truyền vào.
+     *
+     * Dùng cho số liệu công khai ở trang landing nên đếm mọi trạng thái
+     * (kể cả CANCELLED): con số muốn nói "hệ thống nhận bao nhiêu yêu cầu",
+     * không phải "bao nhiêu đơn thành công".
+     */
+    @Query("""
+            SELECT COUNT(r) FROM BorrowRequest r
+            WHERE r.deletedAt IS NULL
+              AND r.createdAt >= :since
+            """)
+    long countCreatedSince(@Param("since") OffsetDateTime since);
+
+    /**
      * Lấy danh sách đơn mượn của một user, hỗ trợ filter theo status.
      * :status = null → trả tất cả status.
      */
