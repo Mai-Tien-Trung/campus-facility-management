@@ -30,8 +30,12 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.text.Normalizer;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.UUID;
 
@@ -39,6 +43,10 @@ import java.util.UUID;
 @RequestMapping("/api/v1/equipments")
 @RequiredArgsConstructor
 public class EquipmentController {
+
+    private static final ZoneId VIETNAM_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final DateTimeFormatter FILENAME_DATE_FORMATTER =
+            DateTimeFormatter.ofPattern("dd_MM_yyyy");
 
     private final EquipmentService equipmentService;
 
@@ -350,7 +358,7 @@ public class EquipmentController {
             @RequestParam(required = false) ManagementType managementType) {
 
         byte[] csv = equipmentService.exportEquipmentsCsv(categoryId, brandId, keyword, managementType);
-        String filename = "thiet_bi_" + java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")) + ".csv";
+        String filename = "thiet_bi_" + todayForFilename() + ".csv";
 
         return ResponseEntity.ok()
                 .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
@@ -374,10 +382,9 @@ public class EquipmentController {
 
         byte[] csv = equipmentService.exportEquipmentSkusCsv(id, status);
         // Sanitize tên thiết bị để dùng trong filename (giữ lại chữ/số/gạch ngang/gạch dưới)
-        String equipmentName = equipmentService.getEquipmentById(id).getName()
-                .replaceAll("[^a-zA-Z0-9_\\-]", "_");
+        String equipmentName = sanitizeFilenamePart(equipmentService.getEquipmentById(id).getName(), "equipment");
         String filename = "sku_" + equipmentName + "_"
-                + java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")) + ".csv";
+                + todayForFilename() + ".csv";
 
         return ResponseEntity.ok()
                 .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
@@ -435,5 +442,23 @@ public class EquipmentController {
         BulkImportResponse response = equipmentService.importBulk(file, preview);
         String message = preview ? "Bulk import preview generated." : "Bulk import completed.";
         return ResponseEntity.ok(ApiResponse.ok(response, message));
+    }
+
+    private static String todayForFilename() {
+        return LocalDate.now(VIETNAM_ZONE).format(FILENAME_DATE_FORMATTER);
+    }
+
+    private static String sanitizeFilenamePart(String value, String fallback) {
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        String normalized = Normalizer.normalize(
+                        value.replace('Đ', 'D').replace('đ', 'd'),
+                        Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "")
+                .replaceAll("[^a-zA-Z0-9_\\-]+", "_")
+                .replaceAll("_+", "_")
+                .replaceAll("^_+|_+$", "");
+        return normalized.isBlank() ? fallback : normalized;
     }
 }

@@ -1187,6 +1187,21 @@ public class EquipmentServiceImpl implements EquipmentService {
             guideStyle.setBorderLeft(BorderStyle.THIN);
             guideStyle.setBorderRight(BorderStyle.THIN);
 
+            CellStyle instructionTitleStyle = workbook.createCellStyle();
+            instructionTitleStyle.cloneStyleFrom(headerStyle);
+            instructionTitleStyle.setAlignment(HorizontalAlignment.LEFT);
+
+            CellStyle instructionKeyStyle = workbook.createCellStyle();
+            instructionKeyStyle.cloneStyleFrom(newColHeaderStyle);
+            instructionKeyStyle.setAlignment(HorizontalAlignment.LEFT);
+            instructionKeyStyle.setVerticalAlignment(VerticalAlignment.TOP);
+            instructionKeyStyle.setWrapText(true);
+
+            CellStyle instructionTextStyle = workbook.createCellStyle();
+            instructionTextStyle.cloneStyleFrom(exampleStyle);
+            instructionTextStyle.setVerticalAlignment(VerticalAlignment.TOP);
+            instructionTextStyle.setWrapText(true);
+
             // ══════════════════════════════════════════════════
             // ── Header row (Row 0 = Excel row 1) ─ 12 cột A→L ──
             // ══════════════════════════════════════════════════
@@ -1349,8 +1364,49 @@ public class EquipmentServiceImpl implements EquipmentService {
             durValidation.setShowErrorBox(false); // cho ph\u00e9p g\u00f5 \u0111\u00e8 ng\u00e0y c\u1ee5 th\u1ec3 \u1edf c\u1ed9t H
             sheet.addValidationData(durValidation);
 
+            Sheet instructionSheet = workbook.createSheet("Huong dan");
+            instructionSheet.setColumnWidth(0, 6500);
+            instructionSheet.setColumnWidth(1, 16000);
+
+            Row instructionTitleRow = instructionSheet.createRow(0);
+            instructionTitleRow.setHeightInPoints(24);
+            Cell instructionTitleCell = instructionTitleRow.createCell(0);
+            instructionTitleCell.setCellValue("Huong dan nhap kho thiet bi");
+            instructionTitleCell.setCellStyle(instructionTitleStyle);
+
+            Row instructionHeaderRow = instructionSheet.createRow(2);
+            Cell keyHeaderCell = instructionHeaderRow.createCell(0);
+            keyHeaderCell.setCellValue("Noi dung");
+            keyHeaderCell.setCellStyle(newColHeaderStyle);
+            Cell valueHeaderCell = instructionHeaderRow.createCell(1);
+            valueHeaderCell.setCellValue("Huong dan");
+            valueHeaderCell.setCellStyle(newColHeaderStyle);
+
+            String[][] instructionRows = {
+                    {"Sheet du lieu", "Nhap du lieu tai sheet 'Danh sach thiet bi'. Khong doi ten sheet va khong xoa dong header."},
+                    {"Dong bat dau nhap", "Nhap tu dong 3 tro di. Dong 1 la header, dong 2 la ghi chu nhanh theo tung cot."},
+                    {"Cot bat buoc", "Ten thiet bi, Danh muc, Loai quan ly va So luong nhap la bat buoc."},
+                    {"Loai quan ly", "BY_SERIAL: he thong sinh tung ma SKU rieng cho moi thiet bi. BY_QUANTITY: quan ly theo so luong tong cua lo hang."},
+                    {"Danh muc / Thuong hieu", "Danh muc phai trung ten trong he thong. Thuong hieu co the de trong; neu khong tim thay thi bo qua."},
+                    {"Bao hanh", "Ngay bat dau bao hanh dung dinh dang DD/MM/YYYY. Thoi han bao hanh chon trong dropdown. Ngay het bao hanh duoc tu tinh va co the go de neu can."},
+                    {"So hop dong / Nha cung cap", "Cac cot nay khong bat buoc, dung de luu thong tin mua sam va bao hanh cua lo nhap."},
+                    {"Mo ta thiet bi", "Chi dung khi tao thiet bi moi. Neu thiet bi da ton tai, mo ta hien co se duoc giu nguyen."},
+                    {"Kiem tra truoc khi import", "Khong de dong trong xen giua danh sach. Kiem tra so luong nhap phai la so nguyen duong."}
+            };
+            for (int i = 0; i < instructionRows.length; i++) {
+                Row row = instructionSheet.createRow(i + 3);
+                row.setHeightInPoints(42);
+                Cell keyCell = row.createCell(0);
+                keyCell.setCellValue(instructionRows[i][0]);
+                keyCell.setCellStyle(instructionKeyStyle);
+                Cell valueCell = row.createCell(1);
+                valueCell.setCellValue(instructionRows[i][1]);
+                valueCell.setCellStyle(instructionTextStyle);
+            }
+
             // ── Freeze 2 dòng đầu (header + guide) ──
             sheet.createFreezePane(0, 2);
+            workbook.setActiveSheet(0);
 
             workbook.write(out);
             log.info("Generated import template Excel (12 c\u1ed9t A\u2192L)");

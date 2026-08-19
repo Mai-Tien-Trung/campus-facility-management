@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.UUID;
 
 @RestController
@@ -36,6 +37,8 @@ import java.util.UUID;
 public class WarrantyController {
 
     private static final ZoneId VIETNAM_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final DateTimeFormatter FILENAME_DATE_FORMATTER =
+            DateTimeFormatter.ofPattern("dd_MM_yyyy");
 
     private final WarrantyService warrantyService;
 
@@ -96,7 +99,7 @@ public class WarrantyController {
                 viewMode, status, warrantyFrom, warrantyTo, equipmentId, categoryId,
                 brandId, managementType, batchId, supplier, keyword, expiringWithinDays);
         byte[] csv = warrantyService.exportWarranties(filter);
-        String filename = "bao_hanh_" + LocalDate.now(VIETNAM_ZONE) + ".csv";
+        String filename = "bao_hanh_" + LocalDate.now(VIETNAM_ZONE).format(FILENAME_DATE_FORMATTER) + ".csv";
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=" + filename)

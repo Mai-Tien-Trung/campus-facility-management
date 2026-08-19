@@ -77,7 +77,7 @@ public class AdminUserServiceImpl implements AdminUserService {
 
         userRepository.save(user);
 
-        emailService.sendAccountCreated(email, frontendUrl + "/login");
+        emailService.sendAccountCreated(email, loginUrl());
 
         log.info("Created user account: {}", email);
         return toResponse(user);
@@ -142,7 +142,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                         .build();
                 userRepository.save(user);
 
-                emailService.sendAccountCreated(email, frontendUrl + "/login");
+                emailService.sendAccountCreated(email, loginUrl());
 
                 successCount++;
                 log.info("Imported user: {}", email);
@@ -234,7 +234,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         user.setMustChangePassword(true);
         userRepository.save(user);
 
-        emailService.sendPasswordResetByAdmin(user.getEmail(), frontendUrl + "/login");
+        emailService.sendPasswordResetByAdmin(user.getEmail(), loginUrl());
 
         log.info("Reset password for user: {}", user.getEmail());
         return toResponse(user);
@@ -268,6 +268,10 @@ public class AdminUserServiceImpl implements AdminUserService {
     // -------------------------------------------------------
     // HELPER
     // -------------------------------------------------------
+    private String loginUrl() {
+        return frontendUrl.replaceAll("/+$", "") + "/auth/login";
+    }
+
     private UserResponse toResponse(User user) {
         return UserResponse.builder()
                 .id(user.getId().toString())
