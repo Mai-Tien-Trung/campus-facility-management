@@ -166,7 +166,7 @@ class VenueBookingPenaltyServiceImplTest {
         VenueBookingPenalty saved = captor.getValue();
         assertEquals(10, saved.getTokensDeducted()); // penaltyTokens default
         assertEquals(90, user.getCredibilityTokens());
-        assertTrue(saved.getReason().contains("NO_SHOW"));
+        assertTrue(saved.getReason().contains("Vắng mặt"));
         assertTrue(saved.getReason().contains("15 phút"));
         assertTrue(saved.getExpiresAt().isAfter(Instant.now()));
         verify(blacklistService, times(1)).syncBlacklistOnCredibilityChange(USER_ID);

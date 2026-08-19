@@ -85,7 +85,7 @@ public interface BookingExtensionService {
     // can be localised freely.
 
     String CASCADE_REASON_PREFIX = "Tự động từ chối: ";
-    String CASCADE_REASON_NO_SHOW = CASCADE_REASON_PREFIX + "booking đã bị NO_SHOW";
+    String CASCADE_REASON_NO_SHOW = CASCADE_REASON_PREFIX + "booking đã bị vắng mặt";
     String CASCADE_REASON_CHECKOUT = CASCADE_REASON_PREFIX + "booking đã được checkout";
     String CASCADE_REASON_CANCEL = CASCADE_REASON_PREFIX + "booking đã bị hủy";
 }

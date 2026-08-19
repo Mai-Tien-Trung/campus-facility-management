@@ -103,7 +103,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
      * vẫn có thể check-in. Sau khoảng này (mặc định 15 phút) check-in bị đóng
      * lại — booking không thể được check-in nữa. NOTE: giá trị này phải ≤
      * {@code app.booking.late-check-in-threshold-minutes} (mặc định 30) vì
-     * scheduler NO_SHOW sẽ đánh dấu muộn sau đó.
+     * scheduler ghi nhận vắng mặt sẽ đánh dấu muộn sau đó.
      */
     @Value("${app.booking.check-in-window-after-start-minutes:15}")
     private int checkInWindowAfterStartMinutes;
@@ -116,7 +116,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
     private int editWindowHours;
 
     /**
-     * Thời gian trễ check-in tối đa (phút) trước khi bị đánh dấu NO_SHOW.
+     * Thời gian trễ check-in tối đa (phút) trước khi bị ghi nhận vắng mặt.
      */
     @Value("${app.booking.late-check-in-threshold-minutes:30}")
     private int lateCheckInThresholdMinutes;
@@ -533,7 +533,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
 
         // Validate post-start check-in window: once startTime + window passes,
         // check-in is no longer accepted (bookings that overshoot this are left
-        // for the NO_SHOW scheduler to handle at the 30-minute threshold).
+        // for the scheduler ghi nhận vắng mặt to handle at the 30-minute threshold).
         Instant nowInstant = clock.instant();
         Instant postStartCutoff = booking.getStartTime()
                 .plus(checkInWindowAfterStartMinutes, ChronoUnit.MINUTES);
