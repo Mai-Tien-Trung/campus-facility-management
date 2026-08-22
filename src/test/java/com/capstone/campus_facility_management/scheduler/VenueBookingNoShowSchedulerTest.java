@@ -54,6 +54,7 @@ class VenueBookingNoShowSchedulerTest {
         );
         ReflectionTestUtils.setField(scheduler, "lateCheckInThresholdMinutes", 30);
         ReflectionTestUtils.setField(scheduler, "penaltyLateCheckInMinutes", 15);
+        ReflectionTestUtils.setField(scheduler, "penaltyTokens", 10);
     }
 
     private User createUser() {
@@ -119,6 +120,7 @@ class VenueBookingNoShowSchedulerTest {
 
             verify(penaltyService).applyNoShowPenalty(any(), eq(100), anyLong());
             assertTrue(booking.getPenaltyApplied());
+            assertEquals(10, booking.getPenaltyTokens());
         }
 
         @Test

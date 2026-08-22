@@ -2,6 +2,7 @@ package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
 import com.capstone.campus_facility_management.common.enums.VenueCheckInStatus;
+import com.capstone.campus_facility_management.common.enums.VenueCheckoutType;
 import com.capstone.campus_facility_management.common.enums.VenueStatus;
 import com.capstone.campus_facility_management.dto.request.venueBooking.VenueBookingCreateRequest;
 import com.capstone.campus_facility_management.dto.response.venueBooking.VenueBookingResponse;
@@ -46,6 +47,8 @@ import java.util.Map;
 @Slf4j
 public class VenueBookingServiceImpl implements VenueBookingService {
 
+    private static final String MANUAL_CHECKOUT_NOTE = "Người dùng đã chủ động check-out trước khi hết giờ đặt.";
+    private static final String AUTO_CHECKOUT_NOTE = "Hệ thống tự hoàn thành do đã hết giờ đặt.";
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final DateTimeFormatter DATE_TIME_FORMATTER =
             DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy", Locale.forLanguageTag("vi-VN"));
@@ -198,6 +201,42 @@ public class VenueBookingServiceImpl implements VenueBookingService {
             throw new BadRequestException("Only confirmed bookings can be checked out");
         }
 
+        // Check-out chỉ hợp lệ sau khi người dùng đã check-in chủ động.
+        // Không tự check-in tại đây vì có thể bị lợi dụng để lách cửa sổ check-in
+        // và cơ chế tự động đánh dấu vắng mặt.
+        if (booking.getCheckInStatus() != VenueCheckInStatus.CHECKED_IN) {
+            throw new BadRequestException("Booking must be checked in before checkout");
+        }
+
+        Instant now = clock.instant();
+
+        // Check-in có thể thực hiện sớm 30 phút, nhưng check-out chỉ mang
+        // nghĩa trả phòng sớm sau khi thời gian sử dụng đã bắt đầu.
+        // Chặn nhánh này để không thể check-in sớm rồi nhả lịch trước startTime.
+        if (booking.getStartTime() == null) {
+            throw new BadRequestException("Booking start time is required");
+        }
+        if (now.isBefore(booking.getStartTime())) {
+            throw new BadRequestException("Checkout is only allowed after the booking start time");
+        }
+
+        // Quyền sử dụng kết thúc đúng endTime. Nếu scheduler chưa kịp chạy mà
+        // người dùng gọi API sau mốc này, vẫn ghi nhận AUTO tại endTime.
+        if (booking.getEndTime() != null && !now.isBefore(booking.getEndTime())) {
+            booking.setStatus(VenueBookingStatus.COMPLETED);
+            booking.setCheckoutType(VenueCheckoutType.AUTO);
+            booking.setCheckedOutAt(booking.getEndTime());
+            booking.setCheckoutNote(AUTO_CHECKOUT_NOTE);
+
+            VenueBooking saved = venueBookingRepository.save(booking);
+            extensionService.rejectPendingExtensions(bookingId,
+                    BookingExtensionService.CASCADE_REASON_AUTO_COMPLETION);
+
+            VenueBookingResponse response = toResponse(saved);
+            response.setWarningMessage(AUTO_CHECKOUT_NOTE + " Bạn không bị trừ điểm uy tín.");
+            return response;
+        }
+
         // Check if checkout is early
         boolean isEarly = VenueBookingValidator.isCheckoutEarly(booking.getEndTime());
         long earlyMinutes = VenueBookingValidator.getEarlyCheckoutMinutes(booking.getEndTime());
@@ -208,13 +247,11 @@ public class VenueBookingServiceImpl implements VenueBookingService {
             booking.setEarlyCheckoutMinutes((int) earlyMinutes);
         }
 
-        // Auto check-in if not checked in yet (user forgot to check in before checkout)
-        if (booking.getCheckInStatus() == null || booking.getCheckInStatus() == VenueCheckInStatus.NOT_CHECKED_IN) {
-            booking.setCheckInStatus(VenueCheckInStatus.CHECKED_IN);
-        }
-
         // Mark as completed
         booking.setStatus(VenueBookingStatus.COMPLETED);
+        booking.setCheckoutType(VenueCheckoutType.MANUAL);
+        booking.setCheckedOutAt(now);
+        booking.setCheckoutNote(MANUAL_CHECKOUT_NOTE);
 
         VenueBooking saved = venueBookingRepository.save(booking);
 
@@ -228,8 +265,10 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         if (isEarly && earlyMinutes > 0) {
             response.setIsEarlyCheckout(true);
             response.setEarlyCheckoutMinutes(earlyMinutes);
-            response.setWarningMessage("Bạn đã checkout sớm " + earlyMinutes + " phút trước giờ kết thúc dự kiến. " +
-                    "Nếu bạn cần sử dụng phòng lâu hơn, vui lòng liên hệ admin.");
+            response.setWarningMessage("Bạn đã trả phòng sớm " + earlyMinutes
+                    + " phút. Phần lịch còn lại đã được giải phóng; "
+                    + "booking tiếp theo vẫn phải cách thời điểm trả phòng "
+                    + venueBookingProperties.getBufferTimeMinutes() + " phút.");
         }
 
         return response;
@@ -490,12 +529,24 @@ public class VenueBookingServiceImpl implements VenueBookingService {
                 .eventName(booking.getEventName())  // ← ADD THIS LINE
                 .status(booking.getStatus())
                 .checkInStatus(booking.getCheckInStatus())
+                .checkedInAt(booking.getCheckedInAt())
                 .createdAt(booking.getCreatedAt())
                 // Venue info enrich
                 .venueLocation(venue != null ? venue.getLocation() : null)
                 .venueCapacity(venue != null ? venue.getCapacity() : null)
                 .venueImageUrl(firstImageUrl)
                 .venueDescription(venue != null ? venue.getDescription() : null)
+                // Tracking được lưu trên entity nên phải map cho cả list/detail,
+                // không chỉ response ngay sau thao tác check-in/check-out.
+                .isLateCheckIn(Boolean.TRUE.equals(booking.getIsLateCheckIn()))
+                .lateCheckInMinutes(booking.getLateCheckInMinutes() != null
+                        ? booking.getLateCheckInMinutes().longValue() : 0L)
+                .isEarlyCheckout(Boolean.TRUE.equals(booking.getIsEarlyCheckout()))
+                .earlyCheckoutMinutes(booking.getEarlyCheckoutMinutes() != null
+                        ? booking.getEarlyCheckoutMinutes().longValue() : 0L)
+                .checkoutType(booking.getCheckoutType())
+                .checkedOutAt(booking.getCheckedOutAt())
+                .checkoutNote(booking.getCheckoutNote())
                 .build();
     }
 
@@ -555,6 +606,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         }
 
         booking.setCheckInStatus(VenueCheckInStatus.CHECKED_IN);
+        booking.setCheckedInAt(nowInstant);
         VenueBooking saved = venueBookingRepository.save(booking);
 
         VenueBookingResponse response = toResponse(saved);
@@ -564,7 +616,8 @@ public class VenueBookingServiceImpl implements VenueBookingService {
             response.setIsLateCheckIn(true);
             response.setLateCheckInMinutes(lateMinutes);
             response.setWarningMessage("Bạn đã check-in trễ " + lateMinutes + " phút so với giờ bắt đầu sự kiện. " +
-                    "Việc check-in trễ nhiều lần có thể ảnh hưởng đến độ tin cậy của bạn.");
+                    "Check-in vẫn hợp lệ vì còn trong thời hạn " + checkInWindowAfterStartMinutes +
+                    " phút sau giờ bắt đầu.");
         }
 
         return response;

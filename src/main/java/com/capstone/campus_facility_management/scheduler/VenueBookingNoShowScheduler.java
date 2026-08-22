@@ -63,6 +63,10 @@ public class VenueBookingNoShowScheduler {
     @Value("${app.booking.penalty-late-checkin-minutes:15}")
     private int penaltyLateCheckInMinutes;
 
+    /** Số điểm uy tín thực tế bị trừ khi vắng mặt. */
+    @Value("${app.booking.penalty-tokens:10}")
+    private int penaltyTokens;
+
     @Scheduled(cron = "0 */5 * * * *")
     @Transactional
     public void detectNoShows() {
@@ -100,7 +104,7 @@ public class VenueBookingNoShowScheduler {
                             penaltyService.applyNoShowPenalty(
                                     booking.getUser().getId(), booking.getId(), lateMinutes);
                             booking.setPenaltyApplied(true);
-                            booking.setPenaltyTokens(penaltyLateCheckInMinutes);
+                            booking.setPenaltyTokens(penaltyTokens);
                             venueBookingRepository.save(booking);
                             penaltyAppliedCount++;
                             log.info("Penalty applied for NO_SHOW booking {}: late {} minutes",

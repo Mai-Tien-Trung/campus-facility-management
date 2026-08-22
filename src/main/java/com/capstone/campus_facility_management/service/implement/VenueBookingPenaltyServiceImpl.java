@@ -90,7 +90,7 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found with id: " + bookingId));
 
         String reason = String.format(
-                "Vắng mặt: Không check-in trong vòng %d phút sau giờ bắt đầu sự kiện. Booking ID: %d, Sự kiện: %s",
+                "NO_SHOW: Không check-in trong thời gian cho phép. Ghi nhận sau %d phút. Booking ID: %d, Sự kiện: %s",
                 lateMinutes, bookingId, booking.getEventName()
         );
 

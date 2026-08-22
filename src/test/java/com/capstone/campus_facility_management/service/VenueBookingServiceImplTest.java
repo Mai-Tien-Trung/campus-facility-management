@@ -2,6 +2,7 @@ package com.capstone.campus_facility_management.service;
 
 import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
 import com.capstone.campus_facility_management.common.enums.VenueCheckInStatus;
+import com.capstone.campus_facility_management.common.enums.VenueCheckoutType;
 import com.capstone.campus_facility_management.common.enums.VenueStatus;
 import com.capstone.campus_facility_management.config.VenueBookingProperties;
 import com.capstone.campus_facility_management.dto.request.venueBooking.VenueBookingCreateRequest;
@@ -286,13 +287,71 @@ class VenueBookingServiceImplTest {
         @Test
         @DisplayName("should checkout successfully")
         void checkout_success() {
+            testBooking.setCheckInStatus(VenueCheckInStatus.CHECKED_IN);
+            testBooking.setStartTime(clock.instant().minusSeconds(30 * 60));
+            testBooking.setEndTime(clock.instant().plusSeconds(90 * 60));
             when(venueBookingRepository.findById(100)).thenReturn(Optional.of(testBooking));
             when(venueBookingRepository.save(any())).thenReturn(testBooking);
 
             VenueBookingResponse response = service.checkoutBooking("user@test.com", 100);
 
             assertNotNull(response);
+            assertEquals(VenueBookingStatus.COMPLETED, testBooking.getStatus());
+            assertEquals(VenueCheckoutType.MANUAL, testBooking.getCheckoutType());
+            assertEquals(clock.instant(), testBooking.getCheckedOutAt());
             verify(extensionService).rejectPendingExtensions(100, BookingExtensionService.CASCADE_REASON_CHECKOUT);
+        }
+
+        @Test
+        @DisplayName("should record automatic completion when checkout is called after end time")
+        void checkout_afterEndTimeRecordsAutoCompletion() {
+            testBooking.setCheckInStatus(VenueCheckInStatus.CHECKED_IN);
+            testBooking.setStartTime(clock.instant().minusSeconds(2 * 60 * 60));
+            testBooking.setEndTime(clock.instant().minusSeconds(60));
+            when(venueBookingRepository.findById(100)).thenReturn(Optional.of(testBooking));
+            when(venueBookingRepository.save(any())).thenReturn(testBooking);
+
+            VenueBookingResponse response = service.checkoutBooking("user@test.com", 100);
+
+            assertEquals(VenueBookingStatus.COMPLETED, testBooking.getStatus());
+            assertEquals(VenueCheckoutType.AUTO, testBooking.getCheckoutType());
+            assertEquals(testBooking.getEndTime(), testBooking.getCheckedOutAt());
+            assertEquals("Hệ thống tự hoàn thành do đã hết giờ đặt.", testBooking.getCheckoutNote());
+            assertTrue(response.getWarningMessage().contains("không bị trừ điểm uy tín"));
+            verify(extensionService).rejectPendingExtensions(
+                    100, BookingExtensionService.CASCADE_REASON_AUTO_COMPLETION);
+        }
+
+        @Test
+        @DisplayName("should require check-in before checkout")
+        void checkout_notCheckedIn() {
+            when(venueBookingRepository.findById(100)).thenReturn(Optional.of(testBooking));
+
+            BadRequestException exception = assertThrows(BadRequestException.class,
+                    () -> service.checkoutBooking("user@test.com", 100));
+
+            assertEquals("Booking must be checked in before checkout", exception.getMessage());
+            assertEquals(VenueCheckInStatus.NOT_CHECKED_IN, testBooking.getCheckInStatus());
+            assertEquals(VenueBookingStatus.CONFIRMED, testBooking.getStatus());
+            verify(venueBookingRepository, never()).save(any());
+            verify(extensionService, never()).rejectPendingExtensions(anyInt(), anyString());
+        }
+
+        @Test
+        @DisplayName("should reject checkout before booking start time")
+        void checkout_beforeStartTime() {
+            testBooking.setCheckInStatus(VenueCheckInStatus.CHECKED_IN);
+            when(venueBookingRepository.findById(100)).thenReturn(Optional.of(testBooking));
+
+            BadRequestException exception = assertThrows(BadRequestException.class,
+                    () -> service.checkoutBooking("user@test.com", 100));
+
+            assertEquals("Checkout is only allowed after the booking start time", exception.getMessage());
+            assertEquals(VenueBookingStatus.CONFIRMED, testBooking.getStatus());
+            assertNull(testBooking.getCheckoutType());
+            assertNull(testBooking.getCheckedOutAt());
+            verify(venueBookingRepository, never()).save(any());
+            verify(extensionService, never()).rejectPendingExtensions(anyInt(), anyString());
         }
 
         @Test

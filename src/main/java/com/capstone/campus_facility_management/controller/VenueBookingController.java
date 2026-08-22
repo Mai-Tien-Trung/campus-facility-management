@@ -75,7 +75,7 @@ public class VenueBookingController {
     /**
      * Checkout sảnh.
      * Actor: User
-     * Description: User checkout để có thể kết thúc sớm lịch đặt sãnh
+     * Description: User chỉ được checkout sau khi đã check-in; hệ thống vẫn ghi nhận nếu trả sảnh sớm.
      */
     @PostMapping("/{id}/check-out")
     @PreAuthorize("isAuthenticated()")

@@ -8,6 +8,7 @@ import java.time.Instant;
 
 import com.capstone.campus_facility_management.common.enums.VenueBookingStatus;
 import com.capstone.campus_facility_management.common.enums.VenueCheckInStatus;
+import com.capstone.campus_facility_management.common.enums.VenueCheckoutType;
 
 @Getter
 @Setter
@@ -53,6 +54,10 @@ public class VenueBooking {
     @Column(name = "check_in_status", length = 50)
     private VenueCheckInStatus checkInStatus;
 
+    /** Thời điểm người dùng check-in thực tế, dùng để dựng lịch sử đơn chính xác. */
+    @Column(name = "checked_in_at")
+    private Instant checkedInAt;
+
     // ─── Late/Early tracking ─────────────────────────────────────────────────
     @Column(name = "is_late_check_in")
     @ColumnDefault("false")
@@ -69,6 +74,21 @@ public class VenueBooking {
     @Column(name = "early_checkout_minutes")
     @ColumnDefault("0")
     private Integer earlyCheckoutMinutes = 0;
+
+    // ─── Completion tracking ─────────────────────────────────────────────────
+    @Enumerated(EnumType.STRING)
+    @Column(name = "checkout_type", length = 20)
+    private VenueCheckoutType checkoutType;
+
+    /**
+     * Thời điểm hoàn thành theo nghiệp vụ. Với AUTO, giá trị luôn là endTime
+     * thay vì thời điểm scheduler chạy để không làm sai lịch sử sử dụng phòng.
+     */
+    @Column(name = "checked_out_at")
+    private Instant checkedOutAt;
+
+    @Column(name = "checkout_note", length = 500)
+    private String checkoutNote;
 
     // ─── Penalty tracking ────────────────────────────────────────────────────
     @Column(name = "penalty_applied")

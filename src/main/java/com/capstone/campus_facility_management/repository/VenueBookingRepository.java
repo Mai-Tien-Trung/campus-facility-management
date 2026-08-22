@@ -23,13 +23,22 @@ public interface VenueBookingRepository extends JpaRepository<VenueBooking, Inte
     @Query("select count(vb) from VenueBooking vb where vb.createdAt >= :since")
     long countCreatedSince(@Param("since") Instant since);
 
+    /**
+     * Xung đột dùng mốc kết thúc hiệu lực: check-out thủ công
+     * nhả phòng tại checkedOutAt; các trường hợp khác giữ endTime.
+     */
     @Query("""
                 select case when count(vb) > 0 then true else false end
                 from VenueBooking vb
                 where vb.venue.id = :venueId
                   and vb.status <> com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CANCELLED
                   and vb.startTime < :endTime
-                  and vb.endTime > :startTime
+                  and case
+                        when vb.checkoutType = com.capstone.campus_facility_management.common.enums.VenueCheckoutType.MANUAL
+                             and vb.checkedOutAt is not null
+                        then vb.checkedOutAt
+                        else vb.endTime
+                      end > :startTime
             """)
     boolean existsOverlappingBooking(
             @Param("venueId") Integer venueId,
@@ -63,6 +72,21 @@ public interface VenueBookingRepository extends JpaRepository<VenueBooking, Inte
             """)
     List<VenueBooking> findPotentialNoShows(@Param("noShowCutoff") Instant noShowCutoff);
 
+    /**
+     * Booking đã check-in nhưng chưa được người dùng trả phòng khi hết endTime.
+     * Scheduler dùng danh sách này để tự chuyển sang COMPLETED, không áp dụng phạt.
+     */
+    @Query("""
+                select vb
+                from VenueBooking vb
+                where vb.status = com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CONFIRMED
+                  and vb.checkInStatus = com.capstone.campus_facility_management.common.enums.VenueCheckInStatus.CHECKED_IN
+                  and vb.endTime is not null
+                  and vb.endTime <= :now
+                order by vb.endTime asc
+            """)
+    List<VenueBooking> findBookingsReadyForAutoCompletion(@Param("now") Instant now);
+
 
 
     @Query("""
@@ -72,12 +96,19 @@ public interface VenueBookingRepository extends JpaRepository<VenueBooking, Inte
             """)
     List<VenueBooking> findAllBookings();
 
+    /** Cùng quy tắc mốc kết thúc hiệu lực với truy vấn overlap phía trên. */
     @Query("""
             select vb
             from VenueBooking vb
             where vb.venue.id = :venueId
               and vb.status <> com.capstone.campus_facility_management.common.enums.VenueBookingStatus.CANCELLED
-              and (vb.startTime < :endTime and vb.endTime > :startTime)
+              and vb.startTime < :endTime
+              and case
+                    when vb.checkoutType = com.capstone.campus_facility_management.common.enums.VenueCheckoutType.MANUAL
+                         and vb.checkedOutAt is not null
+                    then vb.checkedOutAt
+                    else vb.endTime
+                  end > :startTime
             order by vb.startTime asc
         """)
     List<VenueBooking> findBookingsNearTimeSlot(
