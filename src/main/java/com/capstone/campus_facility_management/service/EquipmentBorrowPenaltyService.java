@@ -20,7 +20,8 @@ public interface EquipmentBorrowPenaltyService {
 
     /**
      * Apply a penalty for equipment borrow violation (e.g., NOT_COLLECTED).
-     * Deducts tokens immediately; tokens will be restored when penalty expires.
+     * Deducts tokens immediately; tokens are restored only after an admin
+     * explicitly restores the corresponding penalty.
      */
     void applyPenalty(User user, BorrowRequest borrowRequest, int tokensToDeduct, String reason, Instant expiresAt);
 

@@ -27,6 +27,7 @@ import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.BorrowExtensionService;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import com.capstone.campus_facility_management.service.BorrowRequestHistoryService;
+import com.capstone.campus_facility_management.service.UserBlacklistService;
 import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -57,6 +58,7 @@ public class BorrowExtensionServiceImpl implements BorrowExtensionService {
     private final BorrowNotificationService borrowNotificationService;
     private final BorrowRequestHistoryService borrowRequestHistoryService;
     private final BorrowInventoryHelper inventoryHelper;
+    private final UserBlacklistService blacklistService;
 
     /** Trạng thái đơn mượn có ảnh hưởng tới tồn kho trong khung gia hạn. */
     private static final List<BorrowStatus> OVERLAP_STATUSES = List.of(
@@ -69,6 +71,7 @@ public class BorrowExtensionServiceImpl implements BorrowExtensionService {
     @Override
     @Transactional
     public BorrowExtensionResponse submitExtension(UUID borrowRequestId, UUID userId, BorrowExtensionRequestDto dto) {
+        blacklistService.checkNotBlacklisted(userId, "gửi yêu cầu gia hạn mượn thiết bị");
         BorrowRequest borrow = loadOwnedBorrow(borrowRequestId, userId);
         OffsetDateTime newReturnDate = validateBasics(borrow, dto);
 
@@ -97,6 +100,7 @@ public class BorrowExtensionServiceImpl implements BorrowExtensionService {
     @Override
     @Transactional(readOnly = true)
     public BorrowExtensionResponse previewExtension(UUID borrowRequestId, UUID userId, BorrowExtensionRequestDto dto) {
+        blacklistService.checkNotBlacklisted(userId, "xem trước yêu cầu gia hạn mượn thiết bị");
         BorrowRequest borrow = loadOwnedBorrow(borrowRequestId, userId);
         OffsetDateTime newReturnDate = validateBasics(borrow, dto);
         OffsetDateTime originalReturnDate = borrow.getExpectedReturnDate();
@@ -197,6 +201,8 @@ public class BorrowExtensionServiceImpl implements BorrowExtensionService {
             throw new BadRequestException("Yêu cầu gia hạn này đã được xử lý.");
         }
         BorrowRequest borrow = ext.getBorrowRequest();
+        blacklistService.checkNotBlacklisted(
+                borrow.getRequesterId(), "duyệt gia hạn mượn thiết bị");
         OffsetDateTime previousReturn = borrow.getExpectedReturnDate();
         borrow.setExpectedReturnDate(ext.getNewReturnDate());
         borrowRequestRepository.save(borrow);
@@ -422,6 +428,13 @@ public class BorrowExtensionServiceImpl implements BorrowExtensionService {
         // Extension only valid while borrow is still out.
         if (borrow.getStatus() != BorrowStatus.BORROWED) {
             rejectExtensionInternal(extension, "Đơn mượn không còn ở trạng thái đang mượn.");
+            return;
+        }
+        try {
+            blacklistService.checkNotBlacklisted(
+                    borrow.getRequesterId(), "tự động duyệt gia hạn mượn thiết bị");
+        } catch (BadRequestException ex) {
+            rejectExtensionInternal(extension, ex.getMessage());
             return;
         }
         if (!extension.getNewReturnDate().isAfter(OffsetDateTime.now())) {

@@ -11,8 +11,6 @@ import org.springframework.context.annotation.Configuration;
 @Setter
 public class VenueBookingProperties {
     
-    private int operatingStartHour = 6;
-    private int operatingEndHour = 18;
     private int bufferTimeMinutes = 15;
     /**
      * Time-slot increment (minutes). User-supplied start/end minutes must be

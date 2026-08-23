@@ -156,7 +156,7 @@ class VenueBookingServiceImplTest {
             assertEquals("Room A1-301", response.getVenueName());
             assertEquals("user@test.com", response.getEmail());
             assertEquals(VenueBookingStatus.CONFIRMED, response.getStatus());
-            verify(blacklistService).checkNotBlacklisted(testUser.getId());
+            verify(blacklistService).checkNotBlacklisted(testUser.getId(), "tạo đặt sảnh mới");
         }
 
         @Test

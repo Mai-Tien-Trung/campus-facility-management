@@ -7,6 +7,7 @@ import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import com.capstone.campus_facility_management.service.BorrowRequestHistoryService;
+import com.capstone.campus_facility_management.service.UserBlacklistService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -32,6 +33,7 @@ public class BorrowDraftPromotionScheduler {
     private final BorrowTimingProperties borrowTiming;
     private final com.capstone.campus_facility_management.service.BorrowExtensionService borrowExtensionService;
     private final BorrowRequestHistoryService borrowRequestHistoryService;
+    private final UserBlacklistService blacklistService;
 
     /** Chạy mỗi 5 phút. */
     @Scheduled(cron = "0 */5 * * * *")
@@ -46,6 +48,16 @@ public class BorrowDraftPromotionScheduler {
             }
 
             for (BorrowRequest request : expired) {
+                try {
+                    blacklistService.checkNotBlacklisted(
+                            request.getRequesterId(), "gửi đơn mượn thiết bị cho Admin duyệt");
+                } catch (RuntimeException ex) {
+                    // Giữ DRAFT để người dùng vẫn có thể tự hủy; tuyệt đối không
+                    // đẩy đơn bị hạn chế sang hàng chờ duyệt.
+                    log.info("Skip DRAFT promotion for restricted requester {}: {}",
+                            request.getRequesterId(), ex.getMessage());
+                    continue;
+                }
                 BorrowStatus previous = request.getStatus();
                 request.setStatus(BorrowStatus.PENDING);
                 borrowRequestRepository.save(request);

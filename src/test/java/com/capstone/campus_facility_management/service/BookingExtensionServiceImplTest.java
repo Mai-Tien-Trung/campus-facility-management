@@ -41,6 +41,7 @@ class BookingExtensionServiceImplTest {
     @Mock private BookingExtensionRequestRepository extensionRepository;
     @Mock private VenueBookingRepository bookingRepository;
     @Mock private VenueBookingProperties venueBookingProperties;
+    @Mock private UserBlacklistService blacklistService;
 
     private BookingExtensionServiceImpl service;
     private Clock fixedClock;
@@ -130,7 +131,8 @@ class BookingExtensionServiceImplTest {
         Instant fixedNow = Instant.parse("2026-07-20T09:30:00Z"); // endTime 10:00 - 30 min
         fixedClock = Clock.fixed(fixedNow, ZoneOffset.UTC);
 
-        service = new BookingExtensionServiceImpl(extensionRepository, bookingRepository, venueBookingProperties, fixedClock);
+        service = new BookingExtensionServiceImpl(
+                extensionRepository, bookingRepository, venueBookingProperties, fixedClock, blacklistService);
 
         userId = UUID.randomUUID();
         bookingId = 1;
@@ -219,7 +221,6 @@ class BookingExtensionServiceImplTest {
         }
 
         // S11 – max APPROVED extensions.
-        // newEndTime=11:00 UTC = 18:00 Asia/Saigon → within operating hours (18:00 inclusive).
         @Test
         void submit_blocksWhenMaxApprovedExtensionsReached() {
             when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
@@ -454,34 +455,6 @@ class BookingExtensionServiceImplTest {
                     "Expected message to contain 'after' but got: " + ex.getMessage());
         }
 
-        // S10 — operating hours violation (VenueBookingValidator throws)
-        @Test
-        void submit_blocksWhenOutsideOperatingHours() {
-            // Create a booking with endTime at 10:00 UTC (17:00 Asia/Saigon)
-            VenueBooking eveningBooking = booking(bookingId,
-                    VenueBookingStatus.CONFIRMED, VenueCheckInStatus.CHECKED_IN,
-                    Instant.parse("2026-07-20T08:00:00Z"),
-                    Instant.parse("2026-07-20T10:00:00Z")); // 17:00 Asia/Saigon
-
-            // Set clock to 09:30 UTC
-            Clock opHoursClock = Clock.fixed(Instant.parse("2026-07-20T09:30:00Z"), ZoneOffset.UTC);
-            BookingExtensionServiceImpl opHoursService =
-                    new BookingExtensionServiceImpl(extensionRepository, bookingRepository, venueBookingProperties, opHoursClock);
-
-            when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(eveningBooking));
-            when(extensionRepository.existsByBookingIdAndStatus(any(), any())).thenReturn(false);
-
-            // newEndTime = 14:00 UTC (21:00 Asia/Saigon) - exceeds operating hours (18:00)
-            // 14:00 UTC - 10:00 UTC = 4h = exactly maxExtensionHours, passes S9
-            // But 21:00 Asia/Saigon exceeds 18:00 closing -> S10 fires
-            BadRequestException ex = assertThrows(BadRequestException.class,
-                    () -> opHoursService.submitExtensionRequest(userId, bookingId,
-                            dto(OffsetDateTime.parse("2026-07-20T14:00:00Z"))));
-
-            // 14:00 UTC = 21:00 Asia/Saigon (21 > 18, so rejected)
-            assertTrue(ex.getMessage().contains("must end at or before"),
-                    "Expected 'must end at or before' but got: " + ex.getMessage());
-        }
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -497,7 +470,8 @@ class BookingExtensionServiceImplTest {
         void approve_blocksWhenNewEndTimeAlreadyInThePast() {
             Clock pastClock = Clock.fixed(Instant.parse("2026-07-22T00:00:00Z"), ZoneOffset.UTC);
             BookingExtensionServiceImpl lateService =
-                    new BookingExtensionServiceImpl(extensionRepository, bookingRepository, venueBookingProperties, pastClock);
+                    new BookingExtensionServiceImpl(
+                            extensionRepository, bookingRepository, venueBookingProperties, pastClock, blacklistService);
 
             VenueBooking pastBooking = booking(bookingId,
                     VenueBookingStatus.CONFIRMED, VenueCheckInStatus.CHECKED_IN,
@@ -716,7 +690,8 @@ class BookingExtensionServiceImplTest {
 
             Clock graceClock = Clock.fixed(Instant.parse("2026-07-20T08:20:00Z"), ZoneOffset.UTC);
             BookingExtensionServiceImpl graceService =
-                    new BookingExtensionServiceImpl(extensionRepository, bookingRepository, venueBookingProperties, graceClock);
+                    new BookingExtensionServiceImpl(
+                            extensionRepository, bookingRepository, venueBookingProperties, graceClock, blacklistService);
 
             when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(notCheckedInBooking));
             when(extensionRepository.existsByBookingIdAndStatus(any(), any())).thenReturn(false);
@@ -736,7 +711,8 @@ class BookingExtensionServiceImplTest {
         void submit_allowsWithinGracePeriod() {
             Clock graceClock = Clock.fixed(Instant.parse("2026-07-20T08:05:00Z"), ZoneOffset.UTC);
             BookingExtensionServiceImpl graceService =
-                    new BookingExtensionServiceImpl(extensionRepository, bookingRepository, venueBookingProperties, graceClock);
+                    new BookingExtensionServiceImpl(
+                            extensionRepository, bookingRepository, venueBookingProperties, graceClock, blacklistService);
 
             when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
             when(extensionRepository.existsByBookingIdAndStatus(any(), any())).thenReturn(false);

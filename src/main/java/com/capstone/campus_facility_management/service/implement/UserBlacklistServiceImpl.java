@@ -45,11 +45,21 @@ public class UserBlacklistServiceImpl implements UserBlacklistService {
 
     @Override
     public void checkNotBlacklisted(UUID userId) {
+        checkNotBlacklisted(userId, "thực hiện thao tác này");
+    }
+
+    @Override
+    public void checkNotBlacklisted(UUID userId, String actionLabel) {
         blacklistRepository.findActiveBlacklistByUserId(userId, Instant.now())
                 .ifPresent(blacklist -> {
+                    String action = actionLabel == null || actionLabel.isBlank()
+                            ? "thực hiện thao tác này"
+                            : actionLabel.trim();
                     throw new BadRequestException(
-                            "Tài khoản của bạn đã bị chặn do vi phạm nghiêm trọng. " +
-                            "Vui lòng liên hệ quản trị viên để được hỗ trợ."
+                            "Không thể " + action + " vì tài khoản đang nằm trong danh sách hạn chế. "
+                                    + "Quyền đặt sảnh, mượn thiết bị và gia hạn đang bị tạm khóa. "
+                                    + "Bạn vẫn có thể xem, hủy đơn cũ và hoàn tất việc trả tài sản. "
+                                    + "Vui lòng liên hệ Admin nếu cần làm rõ."
                     );
                 });
     }

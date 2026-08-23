@@ -28,6 +28,7 @@ import com.capstone.campus_facility_management.repository.BorrowRequestRepositor
 import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
 import com.capstone.campus_facility_management.service.AssetHandoverService;
+import com.capstone.campus_facility_management.service.UserBlacklistService;
 import com.capstone.campus_facility_management.service.BorrowerIncidentService;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import com.capstone.campus_facility_management.service.BorrowRequestHistoryService;
@@ -61,6 +62,7 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
     private final BorrowInventoryHelper inventoryHelper;
     private final BorrowerIncidentService borrowerIncidentService;
     private final BorrowRequestHistoryService borrowRequestHistoryService;
+    private final UserBlacklistService blacklistService;
 
     /** Result of transferring units from A → B before warehouse replacement. */
     private record HandoverTransferResult(int goodHeld, int shortage) {}
@@ -73,6 +75,8 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
     @Transactional
     public AssetHandoverResponse createHandover(UUID borrowRequestId, UUID requesterId,
                                                  CreateHandoverRequest req) {
+        blacklistService.checkNotBlacklisted(
+                requesterId, "tạo yêu cầu bàn giao thiết bị mới");
         BorrowRequest fromBorrow = borrowRequestRepository.findById(borrowRequestId)
                 .orElseThrow(() -> new ResourceNotFoundException("Borrow request not found: " + borrowRequestId));
 
@@ -282,6 +286,10 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
         }
 
         if (req.isAccepted()) {
+            // Nhận bàn giao đồng nghĩa bắt đầu quyền sử dụng thiết bị. Người bị
+            // hạn chế vẫn được từ chối yêu cầu để không bị mắc kẹt trong luồng.
+            blacklistService.checkNotBlacklisted(
+                    requesterId, "chấp nhận bàn giao và bắt đầu sử dụng thiết bị");
             processAccept(handover, requesterId, req);
         } else {
             processReject(handover, requesterId, req.getRejectReason());

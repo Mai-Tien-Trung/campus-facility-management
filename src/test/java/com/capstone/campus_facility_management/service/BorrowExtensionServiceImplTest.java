@@ -52,6 +52,7 @@ class BorrowExtensionServiceImplTest {
     @Mock private BorrowNotificationService borrowNotificationService;
     @Mock private BorrowRequestHistoryService borrowRequestHistoryService;
     @Mock private BorrowInventoryHelper inventoryHelper;
+    @Mock private UserBlacklistService blacklistService;
 
     private BorrowExtensionServiceImpl service;
 
@@ -67,7 +68,7 @@ class BorrowExtensionServiceImplTest {
                 extensionRepository, blockerRepository, conflictRepository,
                 borrowRequestRepository, detailRepository, userRepository,
                 timing, borrowNotificationService, borrowRequestHistoryService,
-                inventoryHelper);
+                inventoryHelper, blacklistService);
 
         userId = UUID.randomUUID();
         borrowId = UUID.randomUUID();

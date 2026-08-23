@@ -101,7 +101,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
         equipmentBorrowPenaltyService.checkBorrowEligibility(requesterId);
         
         // Check if user is blacklisted
-        blacklistService.checkNotBlacklisted(requesterId);
+        blacklistService.checkNotBlacklisted(requesterId, "tạo yêu cầu mượn thiết bị mới");
 
         // DRAFT: chiếm slot theo thời gian ngay khi tạo (tính vào overlappingDemand).
         // KHÔNG lock kho vật lý (availableQuantity / SKU) — chỉ admin confirm mới lock.
@@ -164,6 +164,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     @Override
     @Transactional
     public BorrowResponse updateBorrowRequest(UUID id, BorrowUpdateRequest request, UUID requesterId) {
+        blacklistService.checkNotBlacklisted(requesterId, "chỉnh sửa đơn mượn thiết bị");
         BorrowRequest borrowRequest = findOwnedDraftRequest(id, requesterId);
         validateBorrowDates(request);
 
@@ -210,6 +211,7 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     @Override
     @Transactional
     public BorrowResponse submitDraftRequest(UUID id, UUID requesterId) {
+        blacklistService.checkNotBlacklisted(requesterId, "gửi đơn mượn thiết bị cho Admin duyệt");
         BorrowRequest request = borrowRequestRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Borrow request not found: " + id));
 

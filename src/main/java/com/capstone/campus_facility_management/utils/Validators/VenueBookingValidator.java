@@ -56,14 +56,6 @@ public final class VenueBookingValidator {
         properties = props;
     }
 
-    private static int getOperatingStartHour() {
-        return properties != null ? properties.getOperatingStartHour() : 6;
-    }
-
-    private static int getOperatingEndHour() {
-        return properties != null ? properties.getOperatingEndHour() : 18;
-    }
-
     private static long getBufferTimeMinutes() {
         return properties != null ? properties.getBufferTimeMinutes() : 15;
     }
@@ -159,26 +151,6 @@ public final class VenueBookingValidator {
             sb.append(m < 10 ? "0" + m : String.valueOf(m));
         }
         return sb.toString();
-    }
-
-    public static void validateWithinOperatingHours(Instant startTime, Instant endTime) {
-        int startHour = getOperatingStartHour();
-        int endHour = getOperatingEndHour();
-        
-        LocalDateTime startLocal = LocalDateTime.ofInstant(startTime, DEFAULT_ZONE);
-        LocalDateTime endLocal = LocalDateTime.ofInstant(endTime, DEFAULT_ZONE);
-
-        if (startLocal.getHour() < startHour || startLocal.getHour() >= endHour) {
-            throw new BadRequestException(
-                    "Booking must start between " + startHour + ":00 AM and before " + endHour + ":00 PM"
-            );
-        }
-
-        if (endLocal.getHour() > endHour ||
-                (endLocal.getHour() == endHour &&
-                        (endLocal.getMinute() > 0 || endLocal.getSecond() > 0 || endLocal.getNano() > 0))) {
-            throw new BadRequestException("Booking must end at or before " + endHour + ":00 PM");
-        }
     }
 
     public static void validateOwnership(VenueBooking booking, String email, String action) {

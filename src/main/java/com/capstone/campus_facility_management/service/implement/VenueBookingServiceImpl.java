@@ -134,7 +134,6 @@ public class VenueBookingServiceImpl implements VenueBookingService {
 
         VenueBookingValidator.validateCreateRequest(request);
         VenueBookingValidator.validateTimeRange(request.getStartTime(), request.getEndTime());
-        VenueBookingValidator.validateWithinOperatingHours(request.getStartTime(), request.getEndTime());
         VenueBookingValidator.validateNoOverlap(request.getStartTime(), request.getEndTime(), request.getVenueId(), venueBookingRepository);
         VenueBookingValidator.validateBufferBetweenBookings(request.getStartTime(), request.getEndTime(), request.getVenueId(), venueBookingRepository);
 
@@ -142,7 +141,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
                 .orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + email));
 
         // Check if user is blacklisted
-        blacklistService.checkNotBlacklisted(user.getId());
+        blacklistService.checkNotBlacklisted(user.getId(), "tạo đặt sảnh mới");
 
         Venue venue = venueRepository.findById(request.getVenueId())
                 .orElseThrow(() -> new ResourceNotFoundException("Venue not found with id: " + request.getVenueId()));
@@ -569,6 +568,10 @@ public class VenueBookingServiceImpl implements VenueBookingService {
             throw new AccessDeniedException("You are not allowed to check in this booking");
         }
 
+        // Booking chưa bắt đầu sử dụng tài nguyên: blacklist phát sinh sau khi
+        // đặt vẫn phải được kiểm tra lại tại cửa check-in.
+        blacklistService.checkNotBlacklisted(booking.getUser().getId(), "check-in và bắt đầu sử dụng sảnh");
+
         // Only confirmed bookings can be checked in
         if (booking.getStatus() != VenueBookingStatus.CONFIRMED) {
             throw new BadRequestException("Only confirmed bookings can be checked in");
@@ -666,6 +669,8 @@ public class VenueBookingServiceImpl implements VenueBookingService {
             throw new AccessDeniedException("You are not allowed to update this booking");
         }
 
+        blacklistService.checkNotBlacklisted(booking.getUser().getId(), "chỉnh sửa đặt sảnh");
+
         // Only CONFIRMED bookings can be updated
         if (booking.getStatus() != VenueBookingStatus.CONFIRMED) {
             throw new BadRequestException("Only confirmed bookings can be updated");
@@ -707,7 +712,6 @@ public class VenueBookingServiceImpl implements VenueBookingService {
                 throw new BadRequestException("Both startTime and endTime are required when changing time");
             }
             VenueBookingValidator.validateTimeRange(newStartTime, newEndTime);
-            VenueBookingValidator.validateWithinOperatingHours(newStartTime, newEndTime);
         }
 
         // Validate venue and check for overlaps if time or venue changed

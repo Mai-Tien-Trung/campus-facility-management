@@ -36,6 +36,7 @@ import com.capstone.campus_facility_management.service.BorrowerIncidentService;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import com.capstone.campus_facility_management.service.BorrowOverdueService;
 import com.capstone.campus_facility_management.service.BorrowRequestHistoryService;
+import com.capstone.campus_facility_management.service.UserBlacklistService;
 import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -77,6 +78,7 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
     private final BorrowOverdueService borrowOverdueService;
     private final BorrowerIncidentService borrowerIncidentService;
     private final BorrowRequestHistoryService borrowRequestHistoryService;
+    private final UserBlacklistService blacklistService;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Admin — lấy tất cả đơn mượn
@@ -152,6 +154,8 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
             throw new BadRequestException("Only lecturer accounts can be set as requester.");
         }
 
+        blacklistService.checkNotBlacklisted(requester.getId(), "tạo và bàn giao đơn mượn khẩn cấp");
+
         BorrowRequest borrowRequest = BorrowRequest.builder()
                 .requesterId(requester.getId())
                 .status(BorrowStatus.BORROWED)
@@ -193,6 +197,9 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                     "Only PENDING requests can have items confirmed. Current status: "
                             + borrowRequest.getStatus());
         }
+
+        blacklistService.checkNotBlacklisted(
+                borrowRequest.getRequesterId(), "duyệt đơn mượn thiết bị");
 
         BorrowRequestDetail detail = findDetail(borrowRequest, detailId);
 
@@ -261,6 +268,8 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
 
         boolean collected = Boolean.TRUE.equals(request.getCollected());
         if (collected) {
+            blacklistService.checkNotBlacklisted(
+                    borrowRequest.getRequesterId(), "bàn giao thiết bị");
             borrowOverdueService.validateWarehouseHandover(requestId);
         }
         finalizeHandover(borrowRequest, collected, request.getAdminNote());

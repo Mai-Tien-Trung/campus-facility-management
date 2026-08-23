@@ -70,8 +70,6 @@ class VenueBookingValidatorTest {
 
     private VenueBookingProperties createMockProperties() {
         VenueBookingProperties props = new VenueBookingProperties();
-        props.setOperatingStartHour(6);   // 06:00 Asia/Saigon
-        props.setOperatingEndHour(18);    // 18:00 Asia/Saigon
         props.setBufferTimeMinutes(15);
         props.setTimeSlotIncrementMinutes(5);
         return props;
@@ -199,6 +197,19 @@ class VenueBookingValidatorTest {
                             atAsiaSaigon(2026, 7, 20, 10, 5),
                             atAsiaSaigon(2026, 7, 20, 10, 10)));
         }
+
+        @Test
+        void validateTimeRange_acceptsAnyHourOfDay() {
+            assertDoesNotThrow(() ->
+                    VenueBookingValidator.validateTimeRange(
+                            atAsiaSaigon(2026, 7, 21, 0, 0),
+                            atAsiaSaigon(2026, 7, 21, 5, 0)));
+
+            assertDoesNotThrow(() ->
+                    VenueBookingValidator.validateTimeRange(
+                            atAsiaSaigon(2026, 7, 21, 21, 0),
+                            atAsiaSaigon(2026, 7, 22, 0, 0)));
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -265,71 +276,6 @@ class VenueBookingValidatorTest {
                             atAsiaSaigon(2026, 7, 20, 11, 7)));
             assertTrue(ex.getMessage().contains("5-minute increment"),
                     "Expected '5-minute increment' but got: " + ex.getMessage());
-        }
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // validateWithinOperatingHours
-    // ─────────────────────────────────────────────────────────────────────────
-
-    @Nested
-    class ValidateWithinOperatingHours {
-
-        @Test
-        void validateWithinOperatingHours_acceptsWithinHours() {
-            // 10:00 to 12:00 Asia/Saigon (within 6-18)
-            assertDoesNotThrow(() ->
-                    VenueBookingValidator.validateWithinOperatingHours(
-                            atAsiaSaigon(2026, 7, 20, 10, 0),
-                            atAsiaSaigon(2026, 7, 20, 12, 0)));
-        }
-
-        @Test
-        void validateWithinOperatingHours_rejectsBeforeStartHour() {
-            // 05:00 Asia/Saigon is before 6:00
-            BadRequestException ex = assertThrows(BadRequestException.class,
-                    () -> VenueBookingValidator.validateWithinOperatingHours(
-                            atAsiaSaigon(2026, 7, 20, 5, 0),
-                            atAsiaSaigon(2026, 7, 20, 10, 0)));
-            assertTrue(ex.getMessage().contains("6:00"));
-        }
-
-        @Test
-        void validateWithinOperatingHours_rejectsAfterEndHour() {
-            // 19:00 Asia/Saigon is after 18:00
-            BadRequestException ex = assertThrows(BadRequestException.class,
-                    () -> VenueBookingValidator.validateWithinOperatingHours(
-                            atAsiaSaigon(2026, 7, 20, 10, 0),
-                            atAsiaSaigon(2026, 7, 20, 19, 0)));
-            assertTrue(ex.getMessage().contains("18:00"));
-        }
-
-        @Test
-        void validateWithinOperatingHours_acceptsAtStartBoundary() {
-            // 06:00 Asia/Saigon is at the start hour - should pass
-            assertDoesNotThrow(() ->
-                    VenueBookingValidator.validateWithinOperatingHours(
-                            atAsiaSaigon(2026, 7, 20, 6, 0),
-                            atAsiaSaigon(2026, 7, 20, 10, 0)));
-        }
-
-        @Test
-        void validateWithinOperatingHours_acceptsAtEndBoundary() {
-            // 17:00 Asia/Saigon is within hours
-            assertDoesNotThrow(() ->
-                    VenueBookingValidator.validateWithinOperatingHours(
-                            atAsiaSaigon(2026, 7, 20, 10, 0),
-                            atAsiaSaigon(2026, 7, 20, 17, 0)));
-        }
-
-        @Test
-        void validateWithinOperatingHours_rejectsEndExactlyAtClosingWithMinutes() {
-            // 18:15 Asia/Saigon has minutes > 0, so rejected
-            BadRequestException ex = assertThrows(BadRequestException.class,
-                    () -> VenueBookingValidator.validateWithinOperatingHours(
-                            atAsiaSaigon(2026, 7, 20, 12, 0),
-                            atAsiaSaigon(2026, 7, 20, 18, 15)));
-            assertTrue(ex.getMessage().contains("18:00"));
         }
     }
 

@@ -53,9 +53,10 @@ public class EquipmentBorrowPenaltyServiceImpl implements EquipmentBorrowPenalty
 
         if (activePenaltyTokens != null && activePenaltyTokens >= maxPenaltyTokensToBlock) {
             throw new BadRequestException(
-                    String.format("Bạn không thể tạo đơn mượn mới do có quá nhiều vi phạm chưa hết hạn. "
-                                    + "Vui lòng liên hệ quản trị viên hoặc đợi %d ngày để điểm tín nhiệm được khôi phục.",
-                            penaltyValidityDays));
+                    "Bạn không thể tạo đơn mượn mới vì đang có quá nhiều điểm vi phạm. "
+                            + "Điểm không tự khôi phục theo thời gian. Vui lòng liên hệ Admin để được xem xét từng vi phạm; "
+                            + "điểm chỉ được cộng lại khi Admin chấp nhận khôi phục."
+            );
         }
     }
 

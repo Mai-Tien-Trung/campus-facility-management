@@ -17,7 +17,8 @@ public interface VenueBookingPenaltyService {
 
     /**
      * Apply a penalty to a user for venue booking misbehavior.
-     * Deducts tokens immediately; tokens will be restored when penalty expires.
+     * Deducts tokens immediately; tokens are restored only after an admin
+     * explicitly restores the corresponding penalty.
      */
     void applyPenalty(User user, VenueBooking venueBooking, int tokensToDeduct, String reason, Instant expiresAt);
 

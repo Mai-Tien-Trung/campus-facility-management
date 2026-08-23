@@ -13,6 +13,7 @@ import com.capstone.campus_facility_management.exception.ResourceNotFoundExcepti
 import com.capstone.campus_facility_management.repository.BookingExtensionRequestRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
 import com.capstone.campus_facility_management.service.BookingExtensionService;
+import com.capstone.campus_facility_management.service.UserBlacklistService;
 import com.capstone.campus_facility_management.utils.Validators.VenueBookingValidator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
@@ -34,6 +35,7 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
     private final VenueBookingRepository bookingRepository;
     private final VenueBookingProperties venueBookingProperties;
     private final Clock clock;
+    private final UserBlacklistService blacklistService;
 
     /**
      * Lombok-generated constructor for Spring DI; kept explicit so the
@@ -43,11 +45,13 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
             BookingExtensionRequestRepository extensionRepository,
             VenueBookingRepository bookingRepository,
             VenueBookingProperties venueBookingProperties,
-            Clock clock) {
+            Clock clock,
+            UserBlacklistService blacklistService) {
         this.extensionRepository = extensionRepository;
         this.bookingRepository = bookingRepository;
         this.venueBookingProperties = venueBookingProperties;
         this.clock = clock;
+        this.blacklistService = blacklistService;
     }
 
     @Override
@@ -60,6 +64,8 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
         if (booking.getUser() == null || !booking.getUser().getId().equals(userId)) {
             throw new BadRequestException("You can only request extension for your own booking");
         }
+
+        blacklistService.checkNotBlacklisted(userId, "gửi yêu cầu gia hạn đặt sảnh");
 
         // S2: Booking must be CONFIRMED
         if (booking.getStatus() != VenueBookingStatus.CONFIRMED) {
@@ -121,9 +127,8 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
                             + " hours beyond the current end time");
         }
 
-        // S10: Must be within operating hours
+        // S10: Khoảng gia hạn vẫn phải đúng thứ tự thời gian và mốc phút hợp lệ.
         VenueBookingValidator.validateExtensionTimeRange(startTimeInstant, newEndTimeInstant);
-        VenueBookingValidator.validateWithinOperatingHours(startTimeInstant, newEndTimeInstant);
 
         // S11: Max number of APPROVED extensions per booking
         int maxExtensions = venueBookingProperties.getMaxExtensionsPerBooking();
@@ -173,6 +178,8 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
 
         if (approve) {
             VenueBooking booking = extension.getBooking();
+            blacklistService.checkNotBlacklisted(
+                    booking.getUser().getId(), "duyệt gia hạn đặt sảnh");
             OffsetDateTime newEndTime = extension.getNewEndTime();
             Instant newEndTimeInstant = newEndTime.toInstant();
 

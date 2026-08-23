@@ -16,6 +16,12 @@ public interface UserBlacklistService {
     void checkNotBlacklisted(UUID userId);
 
     /**
+     * Check blacklist với thông báo theo đúng thao tác đang thực hiện để FE có
+     * thể giải thích rõ nguyên nhân và hướng dẫn người dùng liên hệ Admin.
+     */
+    void checkNotBlacklisted(UUID userId, String actionLabel);
+
+    /**
      * Add a user to the blacklist.
      */
     BlacklistResponse blacklistUser(UUID userId, UUID adminId, String reason, OffsetDateTime expiresAt);
