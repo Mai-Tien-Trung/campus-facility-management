@@ -8,22 +8,29 @@ import com.sendgrid.Request;
 import com.sendgrid.Response;
 import com.sendgrid.SendGrid;
 import com.sendgrid.helpers.mail.Mail;
+import com.sendgrid.helpers.mail.objects.Attachments;
 import com.sendgrid.helpers.mail.objects.Content;
 import com.sendgrid.helpers.mail.objects.Email;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
 
+import java.io.InputStream;
+import java.util.Base64;
 import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class EmailServiceImpl implements EmailService {
+
+    private static final String FPT_UNIVERSITY_LOGO_CID = "fpt-university-logo";
+    private static final String FPT_UNIVERSITY_LOGO_PATH = "static/email-assets/fpt-university-logo.png";
 
     private final SendGrid sendGrid;
     private final TemplateEngine templateEngine;
@@ -173,6 +180,7 @@ public class EmailServiceImpl implements EmailService {
                 new Email(toEmail),
                 new Content("text/html", htmlBody)
         );
+        addInlineLogoIfReferenced(mail, htmlBody);
 
         Request request = new Request();
         request.setMethod(Method.POST);
@@ -186,6 +194,23 @@ public class EmailServiceImpl implements EmailService {
                     "SendGrid responded with status " + response.getStatusCode()
                     + ": " + response.getBody()
             );
+        }
+    }
+
+    private void addInlineLogoIfReferenced(Mail mail, String htmlBody) throws Exception {
+        if (htmlBody == null || !htmlBody.contains("cid:" + FPT_UNIVERSITY_LOGO_CID)) {
+            return;
+        }
+
+        ClassPathResource logoResource = new ClassPathResource(FPT_UNIVERSITY_LOGO_PATH);
+        try (InputStream inputStream = logoResource.getInputStream()) {
+            Attachments logo = new Attachments();
+            logo.setContent(Base64.getEncoder().encodeToString(inputStream.readAllBytes()));
+            logo.setType("image/png");
+            logo.setFilename("fpt-university-logo.png");
+            logo.setDisposition("inline");
+            logo.setContentId(FPT_UNIVERSITY_LOGO_CID);
+            mail.addAttachments(logo);
         }
     }
 }

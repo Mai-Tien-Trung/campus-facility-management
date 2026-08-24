@@ -41,6 +41,7 @@ public class SecurityConfig {
             // Chỉ trả về số đếm, không có thông tin định danh nào.
             "/api/v1/public/**",
             "/avatars/**",           // ảnh avatar mặc định — FE tải không cần token
+            "/email-assets/**",
             "/swagger-ui/**",
             "/swagger-ui.html",
             "/api-docs/**",
