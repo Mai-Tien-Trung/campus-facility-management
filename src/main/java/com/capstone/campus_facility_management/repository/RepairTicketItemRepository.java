@@ -33,8 +33,11 @@ public interface RepairTicketItemRepository extends JpaRepository<RepairTicketIt
             JOIN RepairTicket t ON t.id = i.ticketId
             WHERE i.equipmentId IN :equipmentIds
               AND i.managementType = com.capstone.campus_facility_management.common.enums.ManagementType.BY_QUANTITY
-              AND t.status = com.capstone.campus_facility_management.common.enums.RepairTicketStatus.OPEN
+              AND t.status IN (
+                  com.capstone.campus_facility_management.common.enums.RepairTicketStatus.OPEN,
+                  com.capstone.campus_facility_management.common.enums.RepairTicketStatus.IN_REPAIR
+              )
             """)
-    List<UUID> findQuantityEquipmentIdsOnOpenTickets(
+    List<UUID> findQuantityEquipmentIdsOnActiveTickets(
             @Param("equipmentIds") Collection<UUID> equipmentIds);
 }

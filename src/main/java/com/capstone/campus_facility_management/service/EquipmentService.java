@@ -12,6 +12,8 @@ import com.capstone.campus_facility_management.dto.response.ImportStockResponse;
 import com.capstone.campus_facility_management.dto.response.InventoryStatsResponse;
 import com.capstone.campus_facility_management.dto.response.BulkImportResponse;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
+import com.capstone.campus_facility_management.common.enums.RepairItemResult;
+import com.capstone.campus_facility_management.common.enums.SkuLogSource;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -137,6 +139,34 @@ public interface EquipmentService {
      * Dùng Pessimistic Lock để tránh race condition.
      */
     EquipmentSkuResponse updateSkuStatus(UUID itemId, UpdateSkuStatusRequest request);
+
+    /**
+     * Chuyển trạng thái SKU theo matrix kho — dùng nội bộ (repair flow, scheduler, …).
+     * Admin API {@link #updateSkuStatus} gọi method này với {@code ADMIN_STATUS_UPDATE}.
+     */
+    void applyWarehouseSkuStatus(
+            UUID skuId,
+            SkuStatus to,
+            SkuLogSource source,
+            UUID changedBy,
+            String notes);
+
+    /**
+     * Ghi kết quả sửa chữa cho thiết bị BY_QUANTITY — REPAIRED tăng available,
+     * UNREPAIRABLE tăng forSaleQuantity (total không đổi).
+     */
+    void applyQuantityRepairResult(
+            UUID equipmentId,
+            int quantity,
+            RepairItemResult result,
+            UUID changedBy,
+            String notes);
+
+    /** FOR_SALE → DISPOSED + giảm totalQuantity 1 (BY_SERIAL). */
+    void liquidateForSaleSku(UUID skuId, UUID adminId, String notes);
+
+    /** Giảm forSaleQuantity và totalQuantity (BY_QUANTITY). */
+    void liquidateForSaleQuantity(UUID equipmentId, int quantity, UUID adminId, String notes);
 
     /**
      * API #21 — Xuất danh sách SKU để in nhãn.

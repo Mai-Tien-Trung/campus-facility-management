@@ -3,11 +3,14 @@ package com.capstone.campus_facility_management.controller;
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.config.JwtAuthFilter;
+import com.capstone.campus_facility_management.dto.request.borrow.BorrowConfirmDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowDisapproveDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.ResolveShortageDetailRequest;
 import com.capstone.campus_facility_management.dto.response.borrow.ResolveShortageResponse;
 import com.capstone.campus_facility_management.dto.request.borrow.ConfirmHandoverRequest;
+import com.capstone.campus_facility_management.dto.request.borrow.DeductBorrowDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.UrgentBorrowRequest;
+import com.capstone.campus_facility_management.dto.response.borrow.AvailableSkuResponse;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.ConfirmReturnDetailRequest;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowRequestHistoryResponse;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
@@ -28,6 +31,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -99,6 +103,17 @@ public class BorrowAdminRequestController {
     }
 
     /**
+     * Danh sách nơi lấy đã từng dùng (DISTINCT) — gợi ý khi admin duyệt dòng.
+     * Không liên quan inventory. Đặt trước /{requestId} để tránh bị bắt làm UUID.
+     */
+    @GetMapping("/pickup-locations")
+    public ResponseEntity<ApiResponse<List<String>>> listPickupLocations() {
+        return ResponseEntity.ok(ApiResponse.ok(
+                borrowRequestService.listPickupLocations(),
+                "Pickup locations retrieved successfully."));
+    }
+
+    /**
      * Chi tiết một đơn mượn theo ID (admin only).
      */
     @GetMapping("/{requestId}")
@@ -164,8 +179,41 @@ public class BorrowAdminRequestController {
     }
 
     /**
+     * Lấy danh sách serial khả dụng trong khung giờ của dòng thiết bị để admin chọn trừ kho.
+     * Chỉ áp dụng cho thiết bị BY_SERIAL; trả về empty list cho BY_QUANTITY.
+     *
+     * @param requestId UUID của đơn mượn (phải ở trạng thái PENDING)
+     * @param detailId  UUID của dòng thiết bị
+     */
+    @GetMapping("/{requestId}/items/{detailId}/available-skus")
+    public ResponseEntity<ApiResponse<List<AvailableSkuResponse>>> getAvailableSkusForDeduct(
+            @PathVariable UUID requestId,
+            @PathVariable UUID detailId) {
+
+        List<AvailableSkuResponse> result =
+                borrowRequestService.getAvailableSkusForDeduct(requestId, detailId);
+        return ResponseEntity.ok(ApiResponse.ok(result, "Available SKUs retrieved."));
+    }
+
+    /**
+     * Giảm số lượng trên dòng trước khi duyệt (tuỳ chọn, chỉ đơn thường PENDING).
+     * <p>Không trừ tồn kho, không gán serial. Serial vẫn auto-pick lúc duyệt.
+     * Ghi chú hiển thị cho user và admin.</p>
+     */
+    @PatchMapping("/{requestId}/items/{detailId}/deduct")
+    public ResponseEntity<ApiResponse<BorrowResponse>> deductBorrowDetail(
+            @PathVariable UUID requestId,
+            @PathVariable UUID detailId,
+            @Valid @RequestBody DeductBorrowDetailRequest request) {
+
+        BorrowResponse result = borrowRequestService.deductBorrowDetail(requestId, detailId, request);
+        return ResponseEntity.ok(ApiResponse.ok(result, "Đã trừ số lượng trên đơn thành công."));
+    }
+
+    /**
      * Xác nhận một dòng thiết bị cụ thể trong đơn mượn (admin only).
      * Khi tất cả dòng đều có quyết định và ít nhất 1 confirmed → APPROVED.
+     * Body bắt buộc {@code pickupLocation} (nơi giáo viên đến lấy).
      *
      * @param requestId UUID của đơn mượn
      * @param detailId  UUID của dòng thiết bị
@@ -173,9 +221,10 @@ public class BorrowAdminRequestController {
     @PatchMapping("/{requestId}/items/{detailId}/confirm")
     public ResponseEntity<ApiResponse<BorrowResponse>> confirmBorrowDetail(
             @PathVariable UUID requestId,
-            @PathVariable UUID detailId) {
+            @PathVariable UUID detailId,
+            @Valid @RequestBody BorrowConfirmDetailRequest request) {
 
-        BorrowResponse result = borrowRequestService.confirmBorrowDetail(requestId, detailId);
+        BorrowResponse result = borrowRequestService.confirmBorrowDetail(requestId, detailId, request);
         return ResponseEntity.ok(ApiResponse.ok(result, "Equipment line confirmed successfully."));
     }
 
@@ -197,10 +246,12 @@ public class BorrowAdminRequestController {
     public ResponseEntity<ApiResponse<BorrowResponse>> confirmReturnDetail(
             @PathVariable UUID requestId,
             @PathVariable UUID detailId,
-            @Valid @RequestBody(required = false) ConfirmReturnDetailRequest request) {
+            @Valid @RequestBody(required = false) ConfirmReturnDetailRequest request,
+            HttpServletRequest httpRequest) {
 
         ConfirmReturnDetailRequest payload = request != null ? request : new ConfirmReturnDetailRequest();
-        BorrowResponse result = borrowRequestService.confirmReturnDetail(requestId, detailId, payload);
+        BorrowResponse result = borrowRequestService.confirmReturnDetail(
+                requestId, detailId, payload, resolveAdminId(httpRequest));
         return ResponseEntity.ok(ApiResponse.ok(result, "Equipment return confirmed successfully."));
     }
 

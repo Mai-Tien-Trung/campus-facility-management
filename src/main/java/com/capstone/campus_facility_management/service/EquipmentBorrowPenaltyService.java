@@ -19,7 +19,7 @@ public interface EquipmentBorrowPenaltyService {
     void checkBorrowEligibility(UUID userId);
 
     /**
-     * Apply a penalty for equipment borrow violation (e.g., NOT_COLLECTED).
+     * Apply a penalty for equipment borrow violation (e.g., NOT_COLLECTED, OVERDUE).
      * Deducts tokens immediately; tokens are restored only after an admin
      * explicitly restores the corresponding penalty.
      */
@@ -27,8 +27,16 @@ public interface EquipmentBorrowPenaltyService {
 
     /**
      * Apply penalty for NOT_COLLECTED equipment request.
+     * No-op if an unrestored NOT_COLLECTED penalty already exists for this request.
      */
     void applyNotCollectedPenalty(UUID userId, UUID borrowRequestId);
+
+    /**
+     * Apply penalty when a borrowed request is marked OVERDUE
+     * (past expectedReturnDate without return).
+     * No-op if an unrestored OVERDUE penalty already exists for this request.
+     */
+    void applyOverduePenalty(UUID userId, UUID borrowRequestId);
 
     /**
      * Get the user's current effective credibility tokens.

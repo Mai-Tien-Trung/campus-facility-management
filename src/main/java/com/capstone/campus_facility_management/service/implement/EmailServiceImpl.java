@@ -34,6 +34,9 @@ public class EmailServiceImpl implements EmailService {
     @Value("${sendgrid.from-name}")
     private String fromName;
 
+    @Value("${app.email.logo-url:https://res.cloudinary.com/osu0pgzx/image/upload/v1787478741/img-80773955-2b94-4cf9-b5b8-4fe2c47c5151_2.png}")
+    private String emailLogoUrl;
+
     // -------------------------------------------------------
     // GỬI EMAIL TẠO TÀI KHOẢN
     // -------------------------------------------------------
@@ -42,6 +45,7 @@ public class EmailServiceImpl implements EmailService {
     public void sendAccountCreated(String toEmail, String loginUrl) {
         try {
             Context ctx = new Context();
+            enrichContext(ctx);
             ctx.setVariable("recipientEmail", toEmail);
             ctx.setVariable("loginUrl", loginUrl);
             ctx.setVariable("defaultPassword", "1");
@@ -64,6 +68,7 @@ public class EmailServiceImpl implements EmailService {
     public void sendPasswordResetByAdmin(String toEmail, String loginUrl) {
         try {
             Context ctx = new Context();
+            enrichContext(ctx);
             ctx.setVariable("recipientEmail", toEmail);
             ctx.setVariable("loginUrl", loginUrl);
             ctx.setVariable("defaultPassword", "1");
@@ -85,6 +90,7 @@ public class EmailServiceImpl implements EmailService {
     public void sendPasswordResetLink(String toEmail, String resetUrl) {
         try {
             Context ctx = new Context();
+            enrichContext(ctx);
             ctx.setVariable("recipientEmail", toEmail);
             ctx.setVariable("resetUrl", resetUrl);
 
@@ -109,11 +115,7 @@ public class EmailServiceImpl implements EmailService {
             return;
         }
         try {
-            Context ctx = new Context();
-            if (model != null) {
-                model.forEach(ctx::setVariable);
-            }
-            ctx.setVariable("recipientEmail", toEmail);
+            Context ctx = buildContext(toEmail, model);
 
             String htmlBody = templateEngine.process(type.getTemplateName(), ctx);
             send(toEmail, type.getSubject(), htmlBody);
@@ -136,11 +138,7 @@ public class EmailServiceImpl implements EmailService {
             return;
         }
         try {
-            Context ctx = new Context();
-            if (model != null) {
-                model.forEach(ctx::setVariable);
-            }
-            ctx.setVariable("recipientEmail", toEmail);
+            Context ctx = buildContext(toEmail, model);
 
             String htmlBody = templateEngine.process(type.getTemplateName(), ctx);
             send(toEmail, type.getSubject(), htmlBody);
@@ -149,6 +147,20 @@ public class EmailServiceImpl implements EmailService {
         } catch (Exception e) {
             log.error("[Email] sendVenueBookingEmail({}) → {} [FAILED]: {}", type, toEmail, e.getMessage());
         }
+    }
+
+    private Context buildContext(String toEmail, Map<String, Object> model) {
+        Context ctx = new Context();
+        enrichContext(ctx);
+        if (model != null) {
+            model.forEach(ctx::setVariable);
+        }
+        ctx.setVariable("recipientEmail", toEmail);
+        return ctx;
+    }
+
+    private void enrichContext(Context ctx) {
+        ctx.setVariable("logoUrl", emailLogoUrl);
     }
 
     // -------------------------------------------------------

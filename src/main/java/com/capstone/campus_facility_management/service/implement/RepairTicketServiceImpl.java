@@ -1,10 +1,16 @@
 package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.ManagementType;
+import com.capstone.campus_facility_management.common.enums.RepairItemResult;
+import com.capstone.campus_facility_management.common.enums.RepairLineStatus;
+import com.capstone.campus_facility_management.common.enums.RepairTicketPriority;
 import com.capstone.campus_facility_management.common.enums.RepairTicketStatus;
+import com.capstone.campus_facility_management.common.enums.RepairVendorType;
+import com.capstone.campus_facility_management.common.enums.SkuLogSource;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import com.capstone.campus_facility_management.dto.request.repair.AddRepairTicketItemsRequest;
 import com.capstone.campus_facility_management.dto.request.repair.CreateRepairTicketRequest;
+import com.capstone.campus_facility_management.dto.request.repair.UpdateRepairTicketItemResultRequest;
 import com.capstone.campus_facility_management.dto.request.repair.UpdateRepairTicketRequest;
 import com.capstone.campus_facility_management.dto.response.repair.EligibleRepairItemResponse;
 import com.capstone.campus_facility_management.dto.response.repair.RepairTicketItemResponse;
@@ -20,6 +26,7 @@ import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
 import com.capstone.campus_facility_management.repository.RepairTicketItemRepository;
 import com.capstone.campus_facility_management.repository.RepairTicketRepository;
+import com.capstone.campus_facility_management.service.EquipmentService;
 import com.capstone.campus_facility_management.service.RepairTicketService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -57,19 +64,56 @@ public class RepairTicketServiceImpl implements RepairTicketService {
     private final RepairTicketItemRepository repairTicketItemRepository;
     private final EquipmentSkuRepository equipmentSkuRepository;
     private final EquipmentRepository equipmentRepository;
+    private final EquipmentService equipmentService;
 
     @Override
     public RepairTicketResponse createTicket(CreateRepairTicketRequest request, UUID adminId) {
+        RepairTicketPriority priority = request.getPriority() != null
+                ? request.getPriority()
+                : RepairTicketPriority.NORMAL;
+        RepairVendorType vendorType = request.getVendorType() != null
+                ? request.getVendorType()
+                : RepairVendorType.INTERNAL;
+        String vendorName = blankToNull(request.getVendorName());
+        if (vendorType == RepairVendorType.EXTERNAL && vendorName == null) {
+            throw new BadRequestException("Vui lòng nhập tên đơn vị sửa khi chọn sửa ngoài.");
+        }
+
+        OffsetDateTime expectedStart = request.getExpectedStartAt() != null
+                ? request.getExpectedStartAt()
+                : OffsetDateTime.now();
+
         RepairTicket ticket = RepairTicket.builder()
                 .ticketCode(generateUniqueTicketCode())
                 .title(request.getTitle().trim())
                 .notes(blankToNull(request.getNotes()))
+                .priority(priority)
+                .location(blankToNull(request.getLocation()))
+                .expectedStartAt(expectedStart)
+                .vendorType(vendorType)
+                .vendorName(vendorName)
                 .status(RepairTicketStatus.OPEN)
                 .createdBy(adminId)
                 .build();
 
         RepairTicket saved = repairTicketRepository.save(ticket);
-        return toResponse(saved, List.of(), 0);
+
+        List<UUID> skuIds = dedupePreserveOrder(request.getSkuIds());
+        Map<UUID, Integer> quantityByEquipment = mergeQuantityItems(request.getQuantityItems());
+        if (!skuIds.isEmpty() || !quantityByEquipment.isEmpty()) {
+            List<RepairTicketItem> toSave = new ArrayList<>();
+            if (!skuIds.isEmpty()) {
+                toSave.addAll(buildSerialItems(saved.getId(), skuIds));
+            }
+            if (!quantityByEquipment.isEmpty()) {
+                toSave.addAll(buildQuantityItems(saved.getId(), quantityByEquipment));
+            }
+            repairTicketItemRepository.saveAll(toSave);
+        }
+
+        List<RepairTicketItem> items =
+                repairTicketItemRepository.findByTicketIdOrderByCreatedAtAsc(saved.getId());
+        return toResponse(saved, toItemResponses(items), items.size());
     }
 
     @Override
@@ -161,6 +205,26 @@ public class RepairTicketServiceImpl implements RepairTicketService {
 
         ticket.setTitle(request.getTitle().trim());
         ticket.setNotes(blankToNull(request.getNotes()));
+        if (request.getPriority() != null) {
+            ticket.setPriority(request.getPriority());
+        }
+        if (request.getLocation() != null) {
+            ticket.setLocation(blankToNull(request.getLocation()));
+        }
+        if (request.getExpectedStartAt() != null) {
+            ticket.setExpectedStartAt(request.getExpectedStartAt());
+        }
+        if (request.getVendorType() != null) {
+            ticket.setVendorType(request.getVendorType());
+        }
+        if (request.getVendorName() != null || request.getVendorType() != null) {
+            String vendorName = blankToNull(request.getVendorName());
+            RepairVendorType vendorType = ticket.getVendorType();
+            if (vendorType == RepairVendorType.EXTERNAL && vendorName == null) {
+                throw new BadRequestException("Vui lòng nhập tên đơn vị sửa khi chọn sửa ngoài.");
+            }
+            ticket.setVendorName(vendorName);
+        }
 
         List<RepairTicketItem> items =
                 repairTicketItemRepository.findByTicketIdOrderByCreatedAtAsc(ticketId);
@@ -174,7 +238,183 @@ public class RepairTicketServiceImpl implements RepairTicketService {
         ticket.setDeletedAt(OffsetDateTime.now());
     }
 
+    @Override
+    public RepairTicketResponse startRepair(UUID ticketId, UUID adminId) {
+        RepairTicket ticket = findTicketOrThrow(ticketId);
+        if (ticket.getStatus() != RepairTicketStatus.OPEN) {
+            throw new BadRequestException(
+                    "Chỉ được bắt đầu sửa chữa khi phiếu OPEN. Status hiện tại: " + ticket.getStatus());
+        }
+
+        List<RepairTicketItem> items =
+                repairTicketItemRepository.findByTicketIdOrderByCreatedAtAsc(ticketId);
+        if (items.isEmpty()) {
+            throw new BadRequestException("Phiếu chưa có thiết bị — không thể bắt đầu sửa chữa.");
+        }
+
+        Map<UUID, Equipment> equipmentById = loadEquipmentsForItems(items);
+
+        for (RepairTicketItem item : items) {
+            if (item.getManagementType() == ManagementType.BY_SERIAL) {
+                startRepairSerialItem(item, adminId);
+            } else {
+                validateQuantityItemStillEligible(item, equipmentById.get(item.getEquipmentId()));
+            }
+            item.setLineStatus(RepairLineStatus.IN_REPAIR);
+        }
+
+        ticket.setStatus(RepairTicketStatus.IN_REPAIR);
+        return toResponse(ticket, toItemResponses(items), items.size());
+    }
+
+    @Override
+    public RepairTicketResponse updateRepairItemResult(
+            UUID ticketId,
+            UUID itemId,
+            UpdateRepairTicketItemResultRequest request,
+            UUID adminId) {
+
+        RepairTicket ticket = findTicketOrThrow(ticketId);
+        if (ticket.getStatus() != RepairTicketStatus.IN_REPAIR) {
+            throw new BadRequestException(
+                    "Chỉ được ghi kết quả khi phiếu IN_REPAIR. Status hiện tại: " + ticket.getStatus());
+        }
+
+        RepairTicketItem item = repairTicketItemRepository.findByIdAndTicketId(itemId, ticketId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy item " + itemId + " trong phiếu " + ticketId));
+
+        if (item.getLineStatus() == RepairLineStatus.REPAIRED
+                || item.getLineStatus() == RepairLineStatus.UNREPAIRABLE) {
+            throw new ConflictException("Dòng đã có kết quả — không thể ghi lại.");
+        }
+        if (item.getLineStatus() != RepairLineStatus.IN_REPAIR) {
+            throw new BadRequestException(
+                    "Dòng chưa ở trạng thái IN_REPAIR. lineStatus hiện tại: " + item.getLineStatus());
+        }
+
+        RepairLineStatus lineStatus = request.getResult() == RepairItemResult.REPAIRED
+                ? RepairLineStatus.REPAIRED
+                : RepairLineStatus.UNREPAIRABLE;
+
+        if (item.getManagementType() == ManagementType.BY_SERIAL) {
+            resolveSerialItemResult(item, request, adminId);
+        } else if (item.getManagementType() == ManagementType.BY_QUANTITY) {
+            equipmentService.applyQuantityRepairResult(
+                    item.getEquipmentId(),
+                    item.getQuantity(),
+                    request.getResult(),
+                    adminId,
+                    blankToNull(request.getRepairNote()));
+        } else {
+            throw new BadRequestException("Loại quản lý không hỗ trợ ghi kết quả.");
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        item.setLineStatus(lineStatus);
+        item.setRepairNote(blankToNull(request.getRepairNote()));
+        item.setResolvedBy(adminId);
+        item.setResolvedAt(now);
+
+        List<RepairTicketItem> allItems =
+                repairTicketItemRepository.findByTicketIdOrderByCreatedAtAsc(ticketId);
+        if (allItems.stream().allMatch(this::isTerminalLineStatus)) {
+            ticket.setStatus(RepairTicketStatus.CLOSED);
+            ticket.setClosedAt(now);
+        }
+
+        return toResponse(ticket, toItemResponses(allItems), allItems.size());
+    }
+
+    private void resolveSerialItemResult(
+            RepairTicketItem item,
+            UpdateRepairTicketItemResultRequest request,
+            UUID adminId) {
+
+        if (item.getSkuId() == null) {
+            throw new BadRequestException("Dòng BY_SERIAL thiếu skuId.");
+        }
+
+        EquipmentSku sku = equipmentSkuRepository.findById(item.getSkuId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy SKU: " + item.getSkuId()));
+        if (sku.getStatus() != SkuStatus.MAINTENANCE) {
+            throw new ConflictException(
+                    "SKU " + item.getSkuCode() + " không còn MAINTENANCE (hiện tại: "
+                            + sku.getStatus() + ").");
+        }
+
+        SkuStatus targetStatus;
+        SkuLogSource logSource;
+        if (request.getResult() == RepairItemResult.REPAIRED) {
+            targetStatus = SkuStatus.AVAILABLE;
+            logSource = SkuLogSource.REPAIR_RESOLVED;
+        } else {
+            targetStatus = SkuStatus.FOR_SALE;
+            logSource = SkuLogSource.REPAIR_UNREPAIRABLE;
+        }
+
+        equipmentService.applyWarehouseSkuStatus(
+                item.getSkuId(),
+                targetStatus,
+                logSource,
+                adminId,
+                blankToNull(request.getRepairNote()));
+    }
+
     // ── add helpers ──────────────────────────────────────────────────────────
+
+    private void startRepairSerialItem(RepairTicketItem item, UUID adminId) {
+        EquipmentSku sku = equipmentSkuRepository.findById(item.getSkuId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy SKU: " + item.getSkuId()));
+        if (sku.getStatus() != SkuStatus.DAMAGED) {
+            throw new ConflictException(
+                    "SKU " + item.getSkuCode() + " không còn DAMAGED (hiện tại: "
+                            + sku.getStatus() + ").");
+        }
+        equipmentService.applyWarehouseSkuStatus(
+                item.getSkuId(),
+                SkuStatus.MAINTENANCE,
+                SkuLogSource.REPAIR_STARTED,
+                adminId,
+                "Bắt đầu sửa chữa — phiếu " + item.getTicketId());
+    }
+
+    private void validateQuantityItemStillEligible(RepairTicketItem item, Equipment equipment) {
+        if (equipment == null) {
+            throw new ResourceNotFoundException(
+                    "Không tìm thấy thiết bị: " + item.getEquipmentId());
+        }
+        int repairablePool = computeRepairablePool(equipment);
+        if (item.getQuantity() > repairablePool) {
+            throw new ConflictException(
+                    "Thiết bị " + equipment.getName()
+                            + " không còn đủ đơn vị trong pool sửa chữa (cần "
+                            + item.getQuantity() + ", còn " + repairablePool + ").");
+        }
+    }
+
+    private static int computeRepairablePool(Equipment equipment) {
+        return EquipmentServiceImpl.computeRepairablePool(equipment);
+    }
+
+    private Map<UUID, Equipment> loadEquipmentsForItems(List<RepairTicketItem> items) {
+        Set<UUID> equipmentIds = items.stream()
+                .filter(i -> i.getManagementType() == ManagementType.BY_QUANTITY)
+                .map(RepairTicketItem::getEquipmentId)
+                .collect(Collectors.toSet());
+        if (equipmentIds.isEmpty()) {
+            return Map.of();
+        }
+        return equipmentRepository.findAllById(equipmentIds).stream()
+                .collect(Collectors.toMap(Equipment::getId, Function.identity()));
+    }
+
+    private boolean isTerminalLineStatus(RepairTicketItem item) {
+        return item.getLineStatus() == RepairLineStatus.REPAIRED
+                || item.getLineStatus() == RepairLineStatus.UNREPAIRABLE;
+    }
 
     private List<RepairTicketItem> buildSerialItems(UUID ticketId, List<UUID> skuIds) {
         List<EquipmentSku> skus = equipmentSkuRepository.findAllById(skuIds);
@@ -243,19 +483,20 @@ public class RepairTicketServiceImpl implements RepairTicketService {
                 throw new BadRequestException(
                         "Số lượng phải >= 1 cho thiết bị " + equipment.getName() + ".");
             }
-            int damagedQty = equipment.getTotalQuantity() - equipment.getAvailableQuantity();
-            if (qty > damagedQty) {
+            int repairablePool = computeRepairablePool(equipment);
+            if (qty > repairablePool) {
                 throw new BadRequestException(
-                        "Số lượng vượt quá số đơn vị hỏng/mất của " + equipment.getName()
-                                + " (tối đa " + damagedQty + ").");
+                        "Số lượng vượt quá pool sửa chữa của " + equipment.getName()
+                                + " (tối đa " + repairablePool + ").");
             }
         }
 
         List<UUID> alreadyOnTicket =
-                repairTicketItemRepository.findQuantityEquipmentIdsOnOpenTickets(equipmentIds);
+                repairTicketItemRepository.findQuantityEquipmentIdsOnActiveTickets(equipmentIds);
         if (!alreadyOnTicket.isEmpty()) {
             throw new ConflictException(
-                    "Thiết bị BY_QUANTITY đã thuộc phiếu sửa chữa OPEN: " + alreadyOnTicket);
+                    "Thiết bị BY_QUANTITY đã thuộc phiếu sửa chữa OPEN/IN_REPAIR: "
+                            + alreadyOnTicket);
         }
 
         List<RepairTicketItem> items = new ArrayList<>(equipmentIds.size());
@@ -365,10 +606,16 @@ public class RepairTicketServiceImpl implements RepairTicketService {
                 .ticketCode(ticket.getTicketCode())
                 .title(ticket.getTitle())
                 .notes(ticket.getNotes())
+                .priority(ticket.getPriority())
+                .location(ticket.getLocation())
+                .expectedStartAt(ticket.getExpectedStartAt())
+                .vendorType(ticket.getVendorType())
+                .vendorName(ticket.getVendorName())
                 .status(ticket.getStatus())
                 .createdBy(ticket.getCreatedBy())
                 .createdAt(ticket.getCreatedAt())
                 .updatedAt(ticket.getUpdatedAt())
+                .closedAt(ticket.getClosedAt())
                 .itemCount(itemCount)
                 .items(items)
                 .build();
@@ -381,11 +628,25 @@ public class RepairTicketServiceImpl implements RepairTicketService {
         Set<UUID> equipmentIds = items.stream()
                 .map(RepairTicketItem::getEquipmentId)
                 .collect(Collectors.toSet());
-        Map<UUID, String> equipmentNames = equipmentRepository.findAllById(equipmentIds).stream()
+        List<Equipment> equipments = equipmentRepository.findAllById(equipmentIds);
+        Map<UUID, Equipment> equipmentById = equipments.stream()
+                .collect(Collectors.toMap(Equipment::getId, Function.identity()));
+        Map<UUID, String> equipmentNames = equipments.stream()
                 .collect(Collectors.toMap(Equipment::getId, Equipment::getName));
 
+        Set<UUID> skuIds = items.stream()
+                .map(RepairTicketItem::getSkuId)
+                .filter(id -> id != null)
+                .collect(Collectors.toSet());
+        Map<UUID, SkuStatus> skuStatusById = skuIds.isEmpty()
+                ? Map.of()
+                : equipmentSkuRepository.findAllById(skuIds).stream()
+                        .collect(Collectors.toMap(EquipmentSku::getId, EquipmentSku::getStatus));
+
         return items.stream()
-                .map(item -> RepairTicketItemResponse.builder()
+                .map(item -> {
+                    Equipment equipment = equipmentById.get(item.getEquipmentId());
+                    return RepairTicketItemResponse.builder()
                         .id(item.getId())
                         .ticketId(item.getTicketId())
                         .equipmentId(item.getEquipmentId())
@@ -394,8 +655,24 @@ public class RepairTicketServiceImpl implements RepairTicketService {
                         .skuId(item.getSkuId())
                         .skuCode(item.getSkuCode())
                         .quantity(item.getQuantity())
+                        .lineStatus(item.getLineStatus())
+                        .repairNote(item.getRepairNote())
+                        .resolvedBy(item.getResolvedBy())
+                        .resolvedAt(item.getResolvedAt())
+                        .skuStatus(item.getSkuId() != null
+                                ? skuStatusById.get(item.getSkuId())
+                                : null)
+                        .equipmentAvailableQuantity(
+                                equipment != null && item.getManagementType() == ManagementType.BY_QUANTITY
+                                        ? equipment.getAvailableQuantity()
+                                        : null)
+                        .equipmentForSaleQuantity(
+                                equipment != null && item.getManagementType() == ManagementType.BY_QUANTITY
+                                        ? equipment.getForSaleQuantity()
+                                        : null)
                         .createdAt(item.getCreatedAt())
-                        .build())
+                        .build();
+                })
                 .toList();
     }
 
@@ -412,14 +689,14 @@ public class RepairTicketServiceImpl implements RepairTicketService {
     }
 
     private EligibleRepairItemResponse toEligibleQuantityResponse(Equipment equipment) {
-        int damaged = equipment.getTotalQuantity() - equipment.getAvailableQuantity();
+        int repairablePool = computeRepairablePool(equipment);
         return EligibleRepairItemResponse.builder()
                 .managementType(ManagementType.BY_QUANTITY)
                 .equipmentId(equipment.getId())
                 .equipmentName(equipment.getName())
                 .totalQuantity(equipment.getTotalQuantity())
                 .availableQuantity(equipment.getAvailableQuantity())
-                .maxQuantity(Math.max(0, damaged))
+                .maxQuantity(Math.max(0, repairablePool))
                 .build();
     }
 }

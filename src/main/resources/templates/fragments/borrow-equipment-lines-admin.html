@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<body>
+<div th:fragment="table"
+     th:if="${equipmentLines != null and !equipmentLines.isEmpty()}"
+     class="card" style="margin-bottom: 24px;">
+  <div class="card-title">Danh sách thiết bị</div>
+  <table style="width:100%; border-collapse:collapse; font-size:14px;">
+    <thead>
+      <tr style="border-bottom:1px solid #e2e8f0;">
+        <th style="text-align:left; padding:8px 0; color:#64748b; font-weight:600;">Thiết bị</th>
+        <th style="text-align:center; padding:8px 0; color:#64748b; font-weight:600; width:72px;">SL</th>
+        <th th:if="${showLineNotes}" style="text-align:left; padding:8px 0; color:#64748b; font-weight:600;">Ghi chú</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr th:each="line : ${equipmentLines}" style="border-bottom:1px solid #e2e8f0;">
+        <td style="padding:8px 0; color:#1e293b; font-weight:600;" th:text="${line.name}">Máy chiếu</td>
+        <td style="padding:8px 0; text-align:center; color:#1e293b; font-weight:600;" th:text="${line.quantity}">2</td>
+        <td th:if="${showLineNotes}" style="padding:8px 0; color:#475569; line-height:1.6;"
+            th:text="${#strings.isEmpty(line.note) ? '—' : line.note}">—</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+</body>
+</html>

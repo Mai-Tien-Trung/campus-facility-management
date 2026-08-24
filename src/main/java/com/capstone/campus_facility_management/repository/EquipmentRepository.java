@@ -13,6 +13,9 @@ import org.springframework.stereotype.Repository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -83,18 +86,22 @@ public interface EquipmentRepository extends JpaRepository<Equipment, UUID>,
 
     /**
      * BY_QUANTITY đủ điều kiện gắn phiếu sửa:
-     * có đơn vị hỏng/mất (total - available > 0), chưa nằm trên phiếu OPEN.
+     * có đơn vị trong pool sửa chữa (total - available - for_sale > 0),
+     * chưa nằm trên phiếu OPEN/IN_REPAIR.
      */
     @Query(
             value = """
             SELECT e FROM Equipment e
             WHERE e.deletedAt IS NULL
               AND e.managementType = com.capstone.campus_facility_management.common.enums.ManagementType.BY_QUANTITY
-              AND (e.totalQuantity - e.availableQuantity) > 0
+              AND (e.totalQuantity - e.availableQuantity - e.forSaleQuantity) > 0
               AND e.id NOT IN (
                   SELECT i.equipmentId FROM RepairTicketItem i
                   JOIN RepairTicket t ON t.id = i.ticketId
-                  WHERE t.status = com.capstone.campus_facility_management.common.enums.RepairTicketStatus.OPEN
+                  WHERE t.status IN (
+                      com.capstone.campus_facility_management.common.enums.RepairTicketStatus.OPEN,
+                      com.capstone.campus_facility_management.common.enums.RepairTicketStatus.IN_REPAIR
+                  )
                     AND i.managementType = com.capstone.campus_facility_management.common.enums.ManagementType.BY_QUANTITY
               )
               AND (:keyword IS NULL OR :keyword = ''
@@ -105,11 +112,14 @@ public interface EquipmentRepository extends JpaRepository<Equipment, UUID>,
             SELECT COUNT(e) FROM Equipment e
             WHERE e.deletedAt IS NULL
               AND e.managementType = com.capstone.campus_facility_management.common.enums.ManagementType.BY_QUANTITY
-              AND (e.totalQuantity - e.availableQuantity) > 0
+              AND (e.totalQuantity - e.availableQuantity - e.forSaleQuantity) > 0
               AND e.id NOT IN (
                   SELECT i.equipmentId FROM RepairTicketItem i
                   JOIN RepairTicket t ON t.id = i.ticketId
-                  WHERE t.status = com.capstone.campus_facility_management.common.enums.RepairTicketStatus.OPEN
+                  WHERE t.status IN (
+                      com.capstone.campus_facility_management.common.enums.RepairTicketStatus.OPEN,
+                      com.capstone.campus_facility_management.common.enums.RepairTicketStatus.IN_REPAIR
+                  )
                     AND i.managementType = com.capstone.campus_facility_management.common.enums.ManagementType.BY_QUANTITY
               )
               AND (:keyword IS NULL OR :keyword = ''
@@ -120,4 +130,83 @@ public interface EquipmentRepository extends JpaRepository<Equipment, UUID>,
             @Param("keyword") String keyword,
             Pageable pageable
     );
+
+    @Query(
+            value = """
+            SELECT e FROM Equipment e
+            WHERE e.deletedAt IS NULL
+              AND e.managementType = com.capstone.campus_facility_management.common.enums.ManagementType.BY_QUANTITY
+              AND e.forSaleQuantity > 0
+              AND e.id NOT IN (
+                  SELECT i.equipmentId FROM SaleTicketItem i
+                  JOIN SaleTicket t ON t.id = i.ticketId
+                  WHERE t.status = com.capstone.campus_facility_management.common.enums.SaleTicketStatus.OPEN
+                    AND i.managementType = com.capstone.campus_facility_management.common.enums.ManagementType.BY_QUANTITY
+              )
+              AND (:keyword IS NULL OR :keyword = ''
+                   OR LOWER(e.name) LIKE LOWER(CONCAT('%', :keyword, '%')))
+            ORDER BY e.name ASC
+            """,
+            countQuery = """
+            SELECT COUNT(e) FROM Equipment e
+            WHERE e.deletedAt IS NULL
+              AND e.managementType = com.capstone.campus_facility_management.common.enums.ManagementType.BY_QUANTITY
+              AND e.forSaleQuantity > 0
+              AND e.id NOT IN (
+                  SELECT i.equipmentId FROM SaleTicketItem i
+                  JOIN SaleTicket t ON t.id = i.ticketId
+                  WHERE t.status = com.capstone.campus_facility_management.common.enums.SaleTicketStatus.OPEN
+                    AND i.managementType = com.capstone.campus_facility_management.common.enums.ManagementType.BY_QUANTITY
+              )
+              AND (:keyword IS NULL OR :keyword = ''
+                   OR LOWER(e.name) LIKE LOWER(CONCAT('%', :keyword, '%')))
+            """
+    )
+    Page<Equipment> findEligibleQuantityForSale(
+            @Param("keyword") String keyword,
+            Pageable pageable
+    );
+
+    @Query(
+            value = """
+            SELECT e FROM Equipment e
+            WHERE e.deletedAt IS NULL
+              AND e.managementType = com.capstone.campus_facility_management.common.enums.ManagementType.BY_QUANTITY
+              AND e.forSaleQuantity > 0
+              AND e.id NOT IN (
+                  SELECT i.equipmentId FROM SaleTicketItem i
+                  JOIN SaleTicket t ON t.id = i.ticketId
+                  WHERE t.status = com.capstone.campus_facility_management.common.enums.SaleTicketStatus.OPEN
+                    AND i.managementType = com.capstone.campus_facility_management.common.enums.ManagementType.BY_QUANTITY
+              )
+              AND (:keyword IS NULL OR :keyword = ''
+                   OR LOWER(e.name) LIKE LOWER(CONCAT('%', :keyword, '%')))
+            ORDER BY e.name ASC
+            """,
+            countQuery = """
+            SELECT COUNT(e) FROM Equipment e
+            WHERE e.deletedAt IS NULL
+              AND e.managementType = com.capstone.campus_facility_management.common.enums.ManagementType.BY_QUANTITY
+              AND e.forSaleQuantity > 0
+              AND e.id NOT IN (
+                  SELECT i.equipmentId FROM SaleTicketItem i
+                  JOIN SaleTicket t ON t.id = i.ticketId
+                  WHERE t.status = com.capstone.campus_facility_management.common.enums.SaleTicketStatus.OPEN
+                    AND i.managementType = com.capstone.campus_facility_management.common.enums.ManagementType.BY_QUANTITY
+              )
+              AND (:keyword IS NULL OR :keyword = ''
+                   OR LOWER(e.name) LIKE LOWER(CONCAT('%', :keyword, '%')))
+            """
+    )
+    Page<Equipment> findPendingQuantityForLiquidation(
+            @Param("keyword") String keyword,
+            Pageable pageable
+    );
+
+    @Query("""
+            SELECT COALESCE(SUM(e.forSaleQuantity), 0)
+            FROM Equipment e
+            WHERE e.deletedAt IS NULL
+            """)
+    long sumForSaleQuantity();
 }

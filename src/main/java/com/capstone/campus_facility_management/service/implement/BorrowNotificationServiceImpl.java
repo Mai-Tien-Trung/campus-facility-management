@@ -25,6 +25,7 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
@@ -32,6 +33,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 
 @Service
 @RequiredArgsConstructor
@@ -108,7 +110,7 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
     @Override
     public void onReturnSubmitted(BorrowRequest request) {
         BorrowEmailType type = BorrowEmailType.ADMIN_RETURN_SUBMITTED;
-        Map<String, Object> model = baseAdminModel(request);
+        Map<String, Object> model = baseAdminModel(request, EquipmentNoteMode.RETURN);
         model.put("actualReturnDate", formatDate(request.getActualReturnDate()));
         broadcastAdminEmail(type, request, model);
         deferInApp(type, () -> inAppNotificationService.notifyAdmins(type, request));
@@ -280,7 +282,7 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
     public void onHandoverShortage(BorrowRequest toBorrow, BorrowRequestDetail toDetail,
                                    int unmetQuantity, String equipmentName) {
         BorrowEmailType type = BorrowEmailType.ADMIN_HANDOVER_SHORTAGE;
-        Map<String, Object> model = baseAdminModel(toBorrow);
+        Map<String, Object> model = baseAdminModel(toBorrow, EquipmentNoteMode.REDUCTION);
         model.put("equipmentName", equipmentName);
         model.put("unmetQuantity", unmetQuantity);
         model.put("heldQuantity", toDetail.getOutstandingQuantity());
@@ -309,7 +311,7 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
     public void onQuantityAutoReduced(BorrowRequest request, BorrowRequestDetail detail,
                                       int unmet, int originalQty, int reducedTo, String equipmentName) {
         BorrowEmailType type = BorrowEmailType.USER_QUANTITY_REDUCED;
-        Map<String, Object> model = baseUserModel(request);
+        Map<String, Object> model = baseUserModel(request, EquipmentNoteMode.REDUCTION);
         model.put("equipmentName", equipmentName);
         model.put("unmetQuantity", unmet);
         model.put("originalQuantity", originalQty);
@@ -464,18 +466,35 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
     // Template model helpers
     // ─────────────────────────────────────────────────────────────────────────
 
+    private enum EquipmentNoteMode {
+        NONE,
+        DISAPPROVE,
+        RETURN,
+        REDUCTION,
+        REQUEST_ADMIN
+    }
+
     private Map<String, Object> baseAdminModel(BorrowRequest request) {
+        return baseAdminModel(request, EquipmentNoteMode.NONE);
+    }
+
+    private Map<String, Object> baseAdminModel(BorrowRequest request, EquipmentNoteMode noteMode) {
         Map<String, Object> model = baseModel(request);
         model.put("requesterDisplay", resolveRequesterDisplay(request));
-        model.put("itemCount", request.getDetails().size() + " thiết bị");
+        putEquipmentLines(model, request, noteMode);
         model.put("actionUrl", frontendUrl + "/admin/borrow-requests");
         return model;
     }
 
     private Map<String, Object> baseUserModel(BorrowRequest request) {
+        return baseUserModel(request, EquipmentNoteMode.NONE);
+    }
+
+    private Map<String, Object> baseUserModel(BorrowRequest request, EquipmentNoteMode noteMode) {
         Map<String, Object> model = baseModel(request);
         model.put("greeting", greetingFor(request));
         model.put("actionUrl", frontendUrl + "/user/borrows/" + request.getId());
+        putEquipmentLines(model, request, noteMode);
         return model;
     }
 
@@ -484,15 +503,51 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
     }
 
     private Map<String, Object> userRejectedModel(BorrowRequest request) {
-        Map<String, Object> model = baseUserModel(request);
+        Map<String, Object> model = baseUserModel(request, EquipmentNoteMode.DISAPPROVE);
         model.put("rejectReason", resolveRejectReason(request));
         return model;
     }
 
     private Map<String, Object> userReturnedModel(BorrowRequest request) {
-        Map<String, Object> model = baseUserModel(request);
+        Map<String, Object> model = baseUserModel(request, EquipmentNoteMode.RETURN);
         model.put("actualReturnDate", formatDate(request.getActualReturnDate()));
         return model;
+    }
+
+    private void putEquipmentLines(Map<String, Object> model, BorrowRequest request, EquipmentNoteMode mode) {
+        List<Map<String, Object>> lines = buildEquipmentLines(request, mode);
+        model.put("equipmentLines", lines);
+        model.put("showLineNotes", lines.stream()
+                .anyMatch(line -> {
+                    Object note = line.get("note");
+                    return note != null && !note.toString().isBlank();
+                }));
+    }
+
+    private List<Map<String, Object>> buildEquipmentLines(BorrowRequest request, EquipmentNoteMode mode) {
+        String requestAdminNote = mode == EquipmentNoteMode.REQUEST_ADMIN
+                ? nullSafe(request.getAdminNote())
+                : "";
+        Function<BorrowRequestDetail, String> noteResolver = switch (mode) {
+            case DISAPPROVE -> d -> d.isDisapprovedByAdmin() ? nullSafe(d.getDisapproveNote()) : "";
+            case RETURN -> d -> nullSafe(d.getReturnNote());
+            case REDUCTION -> d -> nullSafe(d.getQuantityReductionNote());
+            case REQUEST_ADMIN -> d -> requestAdminNote;
+            case NONE -> d -> "";
+        };
+
+        List<Map<String, Object>> lines = new ArrayList<>();
+        for (BorrowRequestDetail detail : request.getDetails()) {
+            Map<String, Object> line = new HashMap<>();
+            line.put("name", detail.getEquipment() != null
+                    ? nullSafe(detail.getEquipment().getName())
+                    : "Thiết bị");
+            line.put("quantity", detail.getRequestedQuantity());
+            line.put("note", noteResolver.apply(detail));
+            line.put("pickupLocation", nullSafe(detail.getPickupLocation()));
+            lines.add(line);
+        }
+        return lines;
     }
 
     private Map<String, Object> extensionUserModel(BorrowExtensionRequest extension,

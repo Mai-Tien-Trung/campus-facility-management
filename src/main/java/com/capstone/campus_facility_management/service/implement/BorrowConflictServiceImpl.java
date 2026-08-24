@@ -2,6 +2,7 @@ package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
+import com.capstone.campus_facility_management.dto.request.borrow.BorrowConfirmDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowDisapproveDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.ResolveConflictRequest;
 import com.capstone.campus_facility_management.dto.response.borrow.ConflictGroupResponse;
@@ -217,7 +218,9 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
         BorrowDisapproveDetailRequest disapprovePayload = new BorrowDisapproveDetailRequest();
         disapprovePayload.setNote(request.getRejectNote().trim());
 
+        BorrowConfirmDetailRequest confirmPayload = null;
         if (!approveIds.isEmpty()) {
+            confirmPayload = requireConfirmPayload(request);
             validateApproveQuantities(approveIds, disapproveIds);
         }
 
@@ -237,7 +240,8 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
 
         for (UUID detailId : approveIds) {
             BorrowRequestDetail detail = findUndecidedDetail(detailId);
-            borrowAdminService.confirmBorrowDetail(detail.getBorrowRequest().getId(), detailId);
+            borrowAdminService.confirmBorrowDetail(
+                    detail.getBorrowRequest().getId(), detailId, confirmPayload);
             approved++;
         }
 
@@ -262,10 +266,15 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
         BorrowDisapproveDetailRequest disapprovePayload = new BorrowDisapproveDetailRequest();
         disapprovePayload.setNote(note);
 
+        BorrowConfirmDetailRequest confirmPayload = approveIds.isEmpty()
+                ? null
+                : requireConfirmPayload(request);
+
         // Approve winning PENDING lines (only meaningful when rejecting the extension).
         for (UUID detailId : approveIds) {
             BorrowRequestDetail detail = findUndecidedDetail(detailId);
-            borrowAdminService.confirmBorrowDetail(detail.getBorrowRequest().getId(), detailId);
+            borrowAdminService.confirmBorrowDetail(
+                    detail.getBorrowRequest().getId(), detailId, confirmPayload);
         }
         // Disapprove losing PENDING lines.
         for (UUID detailId : disapproveIds) {
@@ -413,6 +422,20 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
                 .requestedQuantity(detail.getRequestedQuantity())
                 .createdAt(req.getCreatedAt())
                 .build();
+    }
+
+    private BorrowConfirmDetailRequest requireConfirmPayload(ResolveConflictRequest request) {
+        String pickup = request.getPickupLocation() != null ? request.getPickupLocation().trim() : "";
+        if (pickup.isEmpty()) {
+            throw new BadRequestException(
+                    "Vui lòng nhập nơi lấy thiết bị khi duyệt dòng trong xung đột.");
+        }
+        if (pickup.length() > 200) {
+            throw new BadRequestException("Nơi lấy thiết bị tối đa 200 ký tự.");
+        }
+        BorrowConfirmDetailRequest payload = new BorrowConfirmDetailRequest();
+        payload.setPickupLocation(pickup);
+        return payload;
     }
 
     private BorrowRequestDetail findUndecidedDetail(UUID detailId) {

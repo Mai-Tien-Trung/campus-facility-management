@@ -6,6 +6,7 @@ import com.capstone.campus_facility_management.repository.projection.WarrantySum
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.QueryHint;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
@@ -113,7 +114,7 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
 
     /**
      * Đếm số SKU "có thể sử dụng được" của một thiết bị BY_SERIAL.
-     * Loại trừ DAMAGED, LOST, MAINTENANCE — những trạng thái này không thể bàn giao cho người mượn.
+     * Loại trừ DAMAGED, LOST, MAINTENANCE, FOR_SALE, DISPOSED — không thể bàn giao cho người mượn.
      * Dùng để tính {@code remainingInWindow} chính xác hơn {@code totalQuantity} (vốn có thể
      * chứa các SKU đã hỏng/mất từ trước khi có cơ chế trừ totalQuantity).
      */
@@ -124,7 +125,9 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
               AND s.status NOT IN (
                   com.capstone.campus_facility_management.common.enums.SkuStatus.DAMAGED,
                   com.capstone.campus_facility_management.common.enums.SkuStatus.LOST,
-                  com.capstone.campus_facility_management.common.enums.SkuStatus.MAINTENANCE
+                  com.capstone.campus_facility_management.common.enums.SkuStatus.MAINTENANCE,
+                  com.capstone.campus_facility_management.common.enums.SkuStatus.FOR_SALE,
+                  com.capstone.campus_facility_management.common.enums.SkuStatus.DISPOSED
               )
             """)
     long countUsableSkusByEquipmentId(@Param("equipmentId") UUID equipmentId);
@@ -242,7 +245,7 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
             JOIN equipment e ON e.id = s.equipment_id
             WHERE s.equipment_id = :equipmentId
               AND e.deleted_at IS NULL
-              AND s.status NOT IN ('DAMAGED', 'LOST', 'MAINTENANCE')
+              AND s.status NOT IN ('DAMAGED', 'LOST', 'MAINTENANCE', 'FOR_SALE', 'DISPOSED')
               AND NOT EXISTS (
                 SELECT 1 FROM borrow_items bi
                 JOIN borrow_request_lines brl ON brl.id = bi.borrow_request_detail_id
@@ -267,6 +270,41 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
             @Param("borrowDate") java.time.OffsetDateTime borrowDate,
             @Param("returnDate") java.time.OffsetDateTime returnDate,
             Pageable pageable
+    );
+
+    /**
+     * Same window filter as {@link #findTopNSkuIdsWithNoOverlappingReservation} but no pagination —
+     * used to list serials for admin to pick before deduct/approve.
+     */
+    @Query(value = """
+            SELECT s.id FROM equipment_skus s
+            JOIN equipment e ON e.id = s.equipment_id
+            WHERE s.equipment_id = :equipmentId
+              AND e.deleted_at IS NULL
+              AND s.status NOT IN ('DAMAGED', 'LOST', 'MAINTENANCE', 'FOR_SALE', 'DISPOSED')
+              AND NOT EXISTS (
+                SELECT 1 FROM borrow_items bi
+                JOIN borrow_request_lines brl ON brl.id = bi.borrow_request_detail_id
+                JOIN borrow_requests br ON br.id = brl.request_id
+                WHERE bi.sku_id = s.id
+                  AND bi.deleted_at IS NULL
+                  AND brl.deleted_at IS NULL
+                  AND br.deleted_at IS NULL
+                  AND br.status IN ('PENDING', 'APPROVED', 'BORROWED', 'RETURNING')
+                  AND brl.confirmed_by_admin = true
+                  AND brl.disapproved_by_admin = false
+                  AND bi.return_confirmed_by_admin = false
+                  AND date_trunc('minute', br.borrow_date)
+                      < date_trunc('minute', CAST(:returnDate AS timestamptz))
+                  AND date_trunc('minute', br.expected_return_date)
+                      > date_trunc('minute', CAST(:borrowDate AS timestamptz))
+              )
+            ORDER BY s.created_at ASC
+            """, nativeQuery = true)
+    List<UUID> findSkuIdsWithNoOverlappingReservation(
+            @Param("equipmentId") UUID equipmentId,
+            @Param("borrowDate") java.time.OffsetDateTime borrowDate,
+            @Param("returnDate") java.time.OffsetDateTime returnDate
     );
 
     /**
@@ -446,6 +484,78 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
             """
     )
     Page<EquipmentSku> findEligibleDamagedForRepair(
+            @Param("keyword") String keyword,
+            Pageable pageable
+    );
+
+    @Query(
+            value = """
+            SELECT s FROM EquipmentSku s
+            JOIN s.equipment e
+            WHERE e.deletedAt IS NULL
+              AND s.status = com.capstone.campus_facility_management.common.enums.SkuStatus.FOR_SALE
+              AND s.id NOT IN (
+                  SELECT i.skuId FROM SaleTicketItem i
+                  JOIN SaleTicket t ON t.id = i.ticketId
+                  WHERE t.status = com.capstone.campus_facility_management.common.enums.SaleTicketStatus.OPEN
+              )
+              AND (:keyword IS NULL OR :keyword = ''
+                   OR LOWER(s.skuCode) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                   OR LOWER(e.name) LIKE LOWER(CONCAT('%', :keyword, '%')))
+            ORDER BY s.skuCode ASC
+            """,
+            countQuery = """
+            SELECT COUNT(s) FROM EquipmentSku s
+            JOIN s.equipment e
+            WHERE e.deletedAt IS NULL
+              AND s.status = com.capstone.campus_facility_management.common.enums.SkuStatus.FOR_SALE
+              AND s.id NOT IN (
+                  SELECT i.skuId FROM SaleTicketItem i
+                  JOIN SaleTicket t ON t.id = i.ticketId
+                  WHERE t.status = com.capstone.campus_facility_management.common.enums.SaleTicketStatus.OPEN
+              )
+              AND (:keyword IS NULL OR :keyword = ''
+                   OR LOWER(s.skuCode) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                   OR LOWER(e.name) LIKE LOWER(CONCAT('%', :keyword, '%')))
+            """
+    )
+    Page<EquipmentSku> findEligibleForSaleSerial(
+            @Param("keyword") String keyword,
+            Pageable pageable
+    );
+
+    @Query(
+            value = """
+            SELECT s FROM EquipmentSku s
+            JOIN s.equipment e
+            WHERE e.deletedAt IS NULL
+              AND s.status = com.capstone.campus_facility_management.common.enums.SkuStatus.FOR_SALE
+              AND s.id NOT IN (
+                  SELECT i.skuId FROM SaleTicketItem i
+                  JOIN SaleTicket t ON t.id = i.ticketId
+                  WHERE t.status = com.capstone.campus_facility_management.common.enums.SaleTicketStatus.OPEN
+              )
+              AND (:keyword IS NULL OR :keyword = ''
+                   OR LOWER(s.skuCode) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                   OR LOWER(e.name) LIKE LOWER(CONCAT('%', :keyword, '%')))
+            ORDER BY s.skuCode ASC
+            """,
+            countQuery = """
+            SELECT COUNT(s) FROM EquipmentSku s
+            JOIN s.equipment e
+            WHERE e.deletedAt IS NULL
+              AND s.status = com.capstone.campus_facility_management.common.enums.SkuStatus.FOR_SALE
+              AND s.id NOT IN (
+                  SELECT i.skuId FROM SaleTicketItem i
+                  JOIN SaleTicket t ON t.id = i.ticketId
+                  WHERE t.status = com.capstone.campus_facility_management.common.enums.SaleTicketStatus.OPEN
+              )
+              AND (:keyword IS NULL OR :keyword = ''
+                   OR LOWER(s.skuCode) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                   OR LOWER(e.name) LIKE LOWER(CONCAT('%', :keyword, '%')))
+            """
+    )
+    Page<EquipmentSku> findPendingSerialForLiquidation(
             @Param("keyword") String keyword,
             Pageable pageable
     );

@@ -29,7 +29,8 @@ public class QuantityInventoryStrategy implements InventoryReservationStrategy {
 
     @Override
     public void releaseDetail(BorrowRequestDetail detail, Equipment equipment) {
-        // BY_QUANTITY: slot reservation only — approve did not reduce availableQuantity.
+        // BY_QUANTITY: slot reservation only — availableQuantity is never reduced before handover.
+        // Nothing to restore on disapprove or NOT_COLLECTED.
     }
 
     @Override

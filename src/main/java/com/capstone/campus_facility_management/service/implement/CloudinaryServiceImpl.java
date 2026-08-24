@@ -34,7 +34,7 @@ public class CloudinaryServiceImpl implements CloudinaryService {
             return url;
         } catch (IOException e) {
             log.error("Cloudinary upload failed", e);
-            throw new RuntimeException("Upload ảnh thất bại: " + e.getMessage(), e);
+            throw new IllegalArgumentException("Upload ảnh lên Cloudinary thất bại. Vui lòng thử lại.");
         }
     }
 
@@ -77,13 +77,31 @@ public class CloudinaryServiceImpl implements CloudinaryService {
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("File không được để trống.");
         }
-        String contentType = file.getContentType();
-        if (contentType == null || !contentType.startsWith("image/")) {
+        if (!isImageFile(file)) {
             throw new IllegalArgumentException("Chỉ chấp nhận file ảnh (image/*).");
         }
         // Giới hạn 20 MB
         if (file.getSize() > 20 * 1024 * 1024) {
             throw new IllegalArgumentException("Kích thước ảnh không được vượt quá 20 MB.");
         }
+    }
+
+    /**
+     * Phone camera uploads often arrive as {@code application/octet-stream}
+     * or with a missing Content-Type. Accept those when the filename is an image.
+     */
+    private static boolean isImageFile(MultipartFile file) {
+        String contentType = file.getContentType();
+        if (contentType != null && contentType.startsWith("image/")) {
+            return true;
+        }
+        String name = file.getOriginalFilename();
+        if (name == null || !name.contains(".")) {
+            return false;
+        }
+        String ext = name.substring(name.lastIndexOf('.') + 1).toLowerCase();
+        return ext.equals("jpg") || ext.equals("jpeg") || ext.equals("png")
+                || ext.equals("webp") || ext.equals("gif")
+                || ext.equals("heic") || ext.equals("heif");
     }
 }

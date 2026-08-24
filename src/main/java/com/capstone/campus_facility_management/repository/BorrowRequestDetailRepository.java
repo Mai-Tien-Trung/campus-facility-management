@@ -309,4 +309,18 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
               AND d.outstandingQuantity > 0
             """)
     int sumPhysicallyOutstandingQuantity(@Param("equipmentId") UUID equipmentId);
+
+    /**
+     * Danh sách nơi lấy đã từng lưu trên dòng đơn (DISTINCT, không phân biệt hoa thường khi gom).
+     * Chỉ dùng để gợi ý UI — không phải master inventory.
+     */
+    @Query(value = """
+            SELECT DISTINCT ON (LOWER(TRIM(d.pickup_location))) TRIM(d.pickup_location)
+            FROM borrow_request_lines d
+            WHERE d.pickup_location IS NOT NULL
+              AND TRIM(d.pickup_location) <> ''
+              AND d.deleted_at IS NULL
+            ORDER BY LOWER(TRIM(d.pickup_location)), TRIM(d.pickup_location)
+            """, nativeQuery = true)
+    List<String> findDistinctPickupLocations();
 }

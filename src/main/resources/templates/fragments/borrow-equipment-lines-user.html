@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<body>
+<th:block th:fragment="rows">
+  <tr th:if="${equipmentLines != null and !equipmentLines.isEmpty()}">
+    <td style="padding:16px 38px 8px 38px;">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+             style="background:#f8fafc; border:1px solid #d8e1ec; border-radius:14px;">
+        <tr>
+          <td style="padding:14px 20px 8px 20px; font-size:11px; color:#667085; font-weight:800;
+                     text-transform:uppercase; letter-spacing:1px;">
+            Danh sách thiết bị
+          </td>
+        </tr>
+        <tr th:each="line, stat : ${equipmentLines}"
+            th:style="${stat.last} ? 'border-top:1px solid #d8e1ec;' : 'border-top:1px solid #d8e1ec;'">
+          <td style="padding:12px 20px;">
+            <div style="color:#172033; font-size:15px; font-weight:700;"
+                 th:text="${line.name + ' × ' + line.quantity}">Máy chiếu × 2</div>
+            <div th:if="${line.pickupLocation != null and !#strings.isEmpty(line.pickupLocation)}"
+                 style="margin-top:6px; color:#0f766e; font-size:13px; line-height:1.6;">
+              Lấy tại: <span th:text="${line.pickupLocation}">Kho tầng 1</span>
+            </div>
+            <div th:if="${showLineNotes and line.note != null and !#strings.isEmpty(line.note)}"
+                 style="margin-top:6px; color:#667085; font-size:13px; line-height:1.6;"
+                 th:text="${line.note}">Ghi chú</div>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</th:block>
+</body>
+</html>

@@ -49,6 +49,11 @@ public class Equipment extends BaseEntity {
     @Builder.Default
     private int availableQuantity = 0;
 
+    /** BY_QUANTITY: đơn vị chờ bán/thanh lý sau khi không sửa được */
+    @Column(name = "for_sale_quantity", nullable = false)
+    @Builder.Default
+    private int forSaleQuantity = 0;
+
     /**
      * Soft delete — null = đang hoạt động.
      * @SQLRestriction("deleted_at IS NULL") tự động filter các query JPA thông thường.

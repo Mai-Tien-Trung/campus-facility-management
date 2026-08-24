@@ -74,6 +74,11 @@ public class BorrowRequestMapper {
                 .equipmentName(detail.getEquipment() != null ? detail.getEquipment().getName() : null)
                 .managementType(detail.getEquipment() != null ? detail.getEquipment().getManagementType() : null)
                 .requestedQuantity(detail.getRequestedQuantity())
+                .totalQuantity(detail.getEquipment() != null ? detail.getEquipment().getTotalQuantity() : 0)
+                .availableQuantity(detail.getEquipment() != null ? detail.getEquipment().getAvailableQuantity() : 0)
+                .inventoryDeducted(detail.isInventoryDeducted())
+                .deductedQuantity(detail.getDeductedQuantity())
+                .excludedSkuIds(detail.getExcludedSkuIds() != null ? detail.getExcludedSkuIds() : List.of())
                 .outstandingQuantity(detail.effectiveOutstandingQuantity())
                 .confirmedByAdmin(detail.isConfirmedByAdmin())
                 .disapprovedByAdmin(detail.isDisapprovedByAdmin())
@@ -93,6 +98,7 @@ public class BorrowRequestMapper {
                 .lecturerQuantityBreakdown(lecturerBreakdownRows)
                 .originalRequestedQuantity(detail.getOriginalRequestedQuantity())
                 .quantityReductionNote(detail.getQuantityReductionNote())
+                .pickupLocation(detail.getPickupLocation())
                 .build();
     }
 

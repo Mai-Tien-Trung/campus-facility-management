@@ -1,40 +1,61 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org">
+<html lang="vi" xmlns:th="http://www.thymeleaf.org">
 <head>
-  <meta charset="UTF-8">
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <meta name="color-scheme" content="light"/>
   <title>Cảnh báo tài khoản</title>
 </head>
-<body style="font-family: Arial, sans-serif; max-width:600px; margin:0 auto; padding:24px; color:#222;">
-  <div style="background:#fff3e0; border-left:4px solid #c62828; padding:16px 20px; margin-bottom:20px;">
-    <h2 style="color:#c62828; margin:0 0 8px 0;">Cảnh báo tài khoản bị hạn chế</h2>
-    <p style="margin:0; color:#666;">Điểm uy tín hiện tại:
-      <strong th:text="${currentCredits}">0</strong>/100
-    </p>
-  </div>
-
-  <p>Xin chào <span th:text="${recipientEmail}">user</span>,</p>
-  <p>
-    Tài khoản của bạn hiện đang nằm trong <strong>danh sách hạn chế</strong> do điểm uy tín
-    (credibility tokens) đã giảm xuống dưới ngưỡng cho phép. Trong thời gian bị hạn chế,
-    bạn có thể không thể đặt sân hoặc tạo đơn mượn thiết bị mới.
-  </p>
-
-  <div th:if="${customMessage}"
-       style="margin:20px 0; padding:16px 20px; background:#fffde7; border:1px solid #ffe082; border-radius:4px;">
-    <p style="margin:0 0 8px 0;"><strong>Thông báo từ quản trị viên:</strong></p>
-    <p style="margin:0; white-space:pre-wrap;" th:text="${customMessage}"></p>
-  </div>
-
-  <p>
-    Để được hỗ trợ hoặc khiếu nại, vui lòng liên hệ phòng quản trị cơ sở vật chất
-    của trường. Điểm uy tín có thể được khôi phục bởi quản trị viên khi bạn đã giải
-    quyết các vi phạm trước đó.
-  </p>
-
-  <hr style="border:none; border-top:1px solid #eee; margin:24px 0;">
-  <p style="font-size:12px; color:#888;">
-    Email tự động từ hệ thống Campus Facility Management.
-    Vui lòng không phản hồi trực tiếp email này.
-  </p>
+<body style="margin:0; padding:0; background:#edf2f7; font-family:Arial, Helvetica, sans-serif; color:#172033;">
+<div th:replace="~{fragments/gmail-lecturer :: layout('Cảnh báo', 'Tài khoản bị hạn chế', 'Điểm uy tín của bạn đã xuống dưới ngưỡng cho phép.', ~{::inner})}">
+  <th:block th:fragment="inner">
+    <tr>
+      <td style="padding:28px 38px 8px 38px;">
+        <p style="margin:0 0 12px 0; color:#172033; font-size:16px; line-height:1.7;">
+          Xin chào <span th:text="${recipientEmail}">user</span>,
+        </p>
+        <p style="margin:0; color:#4a5568; font-size:15px; line-height:1.8;">
+          Tài khoản của bạn hiện đang nằm trong <strong>danh sách hạn chế</strong> do điểm uy tín
+          đã giảm xuống dưới ngưỡng cho phép. Trong thời gian bị hạn chế, bạn có thể không thể
+          đặt sân hoặc tạo đơn mượn thiết bị mới.
+        </p>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:16px 38px 16px 38px;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+               style="background:#fef2f2; border-left:5px solid #dc2626; border-radius:12px;">
+          <tr>
+            <td style="padding:16px 18px; color:#7f1d1d; font-size:14px; line-height:1.7;">
+              <strong>Điểm uy tín hiện tại:</strong>
+              <span th:text="${currentCredits}">0</span>/100
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+    <tr th:if="${customMessage != null and !#strings.isEmpty(customMessage)}">
+      <td style="padding:0 38px 16px 38px;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+               style="background:#fff7ed; border-left:5px solid #f36f21; border-radius:12px;">
+          <tr>
+            <td style="padding:16px 18px; color:#7c2d12; font-size:14px; line-height:1.7;">
+              <strong>Thông báo từ quản trị viên:</strong><br/>
+              <span style="white-space:pre-wrap;" th:text="${customMessage}"></span>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:0 38px 28px 38px;">
+        <p style="margin:0; color:#4a5568; font-size:15px; line-height:1.8;">
+          Để được hỗ trợ hoặc khiếu nại, vui lòng liên hệ phòng quản trị cơ sở vật chất của trường.
+          Điểm uy tín có thể được khôi phục bởi quản trị viên khi bạn đã giải quyết các vi phạm trước đó.
+        </p>
+      </td>
+    </tr>
+  </th:block>
+</div>
 </body>
 </html>

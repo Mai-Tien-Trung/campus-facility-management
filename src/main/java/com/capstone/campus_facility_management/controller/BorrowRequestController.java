@@ -27,10 +27,11 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.multipart.MultipartHttpServletRequest;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-
 import java.util.UUID;
 
 @RestController
@@ -204,12 +205,27 @@ public class BorrowRequestController {
     public ResponseEntity<ApiResponse<BorrowResponse>> returnEquipment(
             @PathVariable UUID id,
             @RequestPart("request") @Valid ReturnEquipmentRequest request,
-            @RequestParam Map<String, MultipartFile> allFiles,
-            HttpServletRequest httpRequest) {
+            MultipartHttpServletRequest multipartRequest) {
 
-        UUID requesterId = resolveRequesterId(httpRequest);
-        BorrowResponse result = borrowRequestService.returnEquipment(id, requesterId, request, allFiles);
+        UUID requesterId = resolveRequesterId(multipartRequest);
+        BorrowResponse result = borrowRequestService.returnEquipment(
+                id, requesterId, request, extractReturnImages(multipartRequest));
         return ResponseEntity.ok(ApiResponse.ok(result, "Return request submitted successfully."));
+    }
+
+    /**
+     * Collects {@code image_<detailId>} parts from the multipart request.
+     * {@code @RequestParam Map<String, MultipartFile>} does not reliably bind
+     * dynamically named file parts when mixed with {@code @RequestPart} JSON.
+     */
+    private static Map<String, MultipartFile> extractReturnImages(MultipartHttpServletRequest request) {
+        Map<String, MultipartFile> files = new LinkedHashMap<>();
+        request.getFileMap().forEach((name, file) -> {
+            if (name != null && name.startsWith("image_") && file != null && !file.isEmpty()) {
+                files.put(name, file);
+            }
+        });
+        return files;
     }
 
     // ── POST /api/v1/borrow-requests/{id}/extension ──────────────────────────

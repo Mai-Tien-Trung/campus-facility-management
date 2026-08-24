@@ -56,7 +56,7 @@ public class CredibilityController {
     }
 
     /**
-     * Get user's equipment borrow penalties (NOT_COLLECTED violations).
+     * Get user's equipment borrow penalties (NOT_COLLECTED / OVERDUE violations).
      */
     @GetMapping("/{userId}/penalties/equipment-borrow")
     @PreAuthorize("isAuthenticated()")

@@ -286,11 +286,13 @@ public class BorrowUserServiceImpl implements BorrowUserService {
                                 + ". Vui lòng chờ xác nhận trước khi nộp trả thêm.");
             }
 
-            String imageKey = "image_" + item.getDetailId();
-            MultipartFile imageFile = imageFiles != null ? imageFiles.get(imageKey) : null;
+            MultipartFile imageFile = resolveReturnImage(imageFiles, item.getDetailId());
             if (imageFile != null && !imageFile.isEmpty()) {
                 String imageUrl = cloudinaryService.uploadFile(imageFile, "borrow-returns");
                 detail.setReturnImageUrl(imageUrl);
+            } else if (imageFiles != null && !imageFiles.isEmpty()) {
+                log.warn("No return image bound for detail {} (received keys: {})",
+                        item.getDetailId(), imageFiles.keySet());
             }
 
             detail.setReturnNote(item.getNote());
@@ -461,6 +463,29 @@ public class BorrowUserServiceImpl implements BorrowUserService {
         }
 
         return request;
+    }
+
+    private static MultipartFile resolveReturnImage(Map<String, MultipartFile> imageFiles, UUID detailId) {
+        if (imageFiles == null || imageFiles.isEmpty() || detailId == null) {
+            return null;
+        }
+        String expectedKey = "image_" + detailId;
+        MultipartFile exact = imageFiles.get(expectedKey);
+        if (exact != null && !exact.isEmpty()) {
+            return exact;
+        }
+        String expectedSuffix = detailId.toString();
+        for (Map.Entry<String, MultipartFile> entry : imageFiles.entrySet()) {
+            String key = entry.getKey();
+            MultipartFile file = entry.getValue();
+            if (file == null || file.isEmpty() || key == null) {
+                continue;
+            }
+            if (key.equalsIgnoreCase(expectedKey) || key.endsWith(expectedSuffix)) {
+                return file;
+            }
+        }
+        return null;
     }
 
 }

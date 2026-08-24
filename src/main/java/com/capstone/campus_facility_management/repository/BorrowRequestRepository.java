@@ -252,4 +252,6 @@ public interface BorrowRequestRepository extends JpaRepository<BorrowRequest, UU
             ORDER BY r.overdueAt ASC
             """)
     List<BorrowRequest> findAllOverdue();
+
+    long countByStatus(BorrowStatus status);
 }

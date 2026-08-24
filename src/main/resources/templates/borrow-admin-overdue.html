@@ -33,7 +33,7 @@
 <body>
 <div class="wrapper">
   <div class="header">
-    <div class="header-icon">🚨</div>
+    <div th:replace="~{fragments/email-logo-admin :: header-logo}"></div>
     <h1>Đơn mượn quá hạn trả</h1>
     <p>Campus Facility Management — FPT Education</p>
   </div>
@@ -71,6 +71,8 @@
         <span class="row-value"><span class="badge">OVERDUE</span></span>
       </div>
     </div>
+
+    <div th:replace="~{fragments/borrow-equipment-lines-admin :: table}"></div>
 
     <div class="alert">
       <span class="alert-icon">⚠️</span>

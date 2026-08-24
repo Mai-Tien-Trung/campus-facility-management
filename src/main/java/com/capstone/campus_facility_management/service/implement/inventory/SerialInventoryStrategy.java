@@ -14,7 +14,6 @@ import com.capstone.campus_facility_management.repository.EquipmentSkuRepository
 import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import java.time.OffsetDateTime;
@@ -40,7 +39,12 @@ public class SerialInventoryStrategy implements InventoryReservationStrategy {
     @Override
     public void reserveOnConfirm(BorrowRequestDetail detail, Equipment equipment,
                                  OffsetDateTime borrowDate, OffsetDateTime returnDate, int qty) {
-        List<EquipmentSku> candidates = findAndLockSkus(equipment.getId(), borrowDate, returnDate, qty);
+        if (detail.getAssignedSkus() != null && !detail.getAssignedSkus().isEmpty()) {
+            log.info("BY_SERIAL confirm skipped FIFO — SKUs already assigned: detail={}", detail.getId());
+            return;
+        }
+        List<EquipmentSku> candidates = findAndLockSkus(
+                equipment.getId(), borrowDate, returnDate, qty, detail.getExcludedSkuIds());
 
         if (candidates.size() < qty) {
             throw new ConflictException(
@@ -81,7 +85,8 @@ public class SerialInventoryStrategy implements InventoryReservationStrategy {
                 released++;
             }
         }
-        // availableQuantity restored on return (GOOD), not on disapprove — approve never reduced it.
+        // availableQuantity is never reduced before handover — nothing to restore here.
+        log.info("BY_SERIAL releaseDetail: equipment={}, released={}", equipment.getId(), released);
     }
 
     @Override
@@ -147,8 +152,26 @@ public class SerialInventoryStrategy implements InventoryReservationStrategy {
                                               OffsetDateTime borrowDate,
                                               OffsetDateTime returnDate,
                                               int quantity) {
-        List<UUID> skuIds = skuRepository.findTopNSkuIdsWithNoOverlappingReservation(
-                equipmentId, borrowDate, returnDate, PageRequest.of(0, quantity));
+        return findAndLockSkus(equipmentId, borrowDate, returnDate, quantity, List.of());
+    }
+
+    /**
+     * Same FIFO window query as approve; skips {@code excludeIds} then takes the first {@code quantity}.
+     */
+    public List<EquipmentSku> findAndLockSkus(UUID equipmentId,
+                                              OffsetDateTime borrowDate,
+                                              OffsetDateTime returnDate,
+                                              int quantity,
+                                              List<UUID> excludeIds) {
+        List<UUID> pool = skuRepository.findSkuIdsWithNoOverlappingReservation(
+                equipmentId, borrowDate, returnDate);
+        java.util.Set<UUID> excluded = excludeIds == null
+                ? java.util.Set.of()
+                : new java.util.HashSet<>(excludeIds);
+        List<UUID> skuIds = pool.stream()
+                .filter(id -> !excluded.contains(id))
+                .limit(quantity)
+                .toList();
         if (skuIds.isEmpty()) {
             return List.of();
         }

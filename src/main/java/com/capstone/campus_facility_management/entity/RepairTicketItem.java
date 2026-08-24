@@ -1,19 +1,14 @@
 package com.capstone.campus_facility_management.entity;
 
 import com.capstone.campus_facility_management.common.enums.ManagementType;
+import com.capstone.campus_facility_management.common.enums.RepairLineStatus;
 import com.capstone.campus_facility_management.entity.base.BaseEntity;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.time.OffsetDateTime;
 import java.util.UUID;
 
-/**
- * Dòng thiết bị trên phiếu sửa chữa.
- * <ul>
- *   <li>{@link ManagementType#BY_SERIAL}: {@code skuId}/{@code skuCode} bắt buộc, {@code quantity = 1}</li>
- *   <li>{@link ManagementType#BY_QUANTITY}: không có SKU, {@code quantity >= 1}</li>
- * </ul>
- */
 @Entity
 @Table(name = "repair_ticket_items")
 @Getter
@@ -33,16 +28,27 @@ public class RepairTicketItem extends BaseEntity {
     @Column(name = "management_type", nullable = false, length = 15, updatable = false)
     private ManagementType managementType;
 
-    /** NULL với BY_QUANTITY. */
     @Column(name = "sku_id", updatable = false)
     private UUID skuId;
 
-    /** Cache mã SKU — NULL với BY_QUANTITY. */
     @Column(name = "sku_code", length = 50, updatable = false)
     private String skuCode;
 
-    /** Luôn 1 với BY_SERIAL; số lượng với BY_QUANTITY. */
     @Column(nullable = false, updatable = false)
     @Builder.Default
     private int quantity = 1;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "line_status", nullable = false, length = 20)
+    @Builder.Default
+    private RepairLineStatus lineStatus = RepairLineStatus.PENDING;
+
+    @Column(name = "repair_note", columnDefinition = "TEXT")
+    private String repairNote;
+
+    @Column(name = "resolved_by")
+    private UUID resolvedBy;
+
+    @Column(name = "resolved_at")
+    private OffsetDateTime resolvedAt;
 }

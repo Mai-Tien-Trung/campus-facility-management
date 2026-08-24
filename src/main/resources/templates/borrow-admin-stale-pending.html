@@ -30,7 +30,7 @@
 <body>
 <div class="wrapper">
   <div class="header">
-    <div class="header-icon">⏰</div>
+    <div th:replace="~{fragments/email-logo-admin :: header-logo}"></div>
     <h1>Nhắc nhở: đơn mượn chưa được duyệt</h1>
     <p>Campus Facility Management — FPT Education</p>
   </div>
@@ -65,6 +65,8 @@
         <span class="row-value" th:text="${expectedBorrowDate}">02/06/2026 09:00</span>
       </div>
     </div>
+
+    <div th:replace="~{fragments/borrow-equipment-lines-admin :: table}"></div>
 
     <div class="btn-wrap">
       <a th:href="${actionUrl}" class="btn">Mở đơn mượn →</a>

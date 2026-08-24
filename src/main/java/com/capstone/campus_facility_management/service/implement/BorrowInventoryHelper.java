@@ -4,6 +4,7 @@ import com.capstone.campus_facility_management.common.enums.BorrowRequestHistory
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.common.enums.ItemCondition;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
+import com.capstone.campus_facility_management.common.enums.SkuLogSource;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.QuantityBreakdownRequest;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.SkuConditionRequest;
@@ -24,6 +25,7 @@ import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import com.capstone.campus_facility_management.service.BorrowRequestHistoryService;
+import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
 import com.capstone.campus_facility_management.service.implement.inventory.InventoryReservationStrategy;
 import com.capstone.campus_facility_management.service.implement.inventory.SerialInventoryStrategy;
 import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
@@ -38,6 +40,7 @@ import org.springframework.stereotype.Component;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -52,7 +55,7 @@ import java.util.stream.Collectors;
      *
      * <p>Reservation capacity and SKU assignment follow a <strong>time-slot</strong> model:
      * availability = {@code usableCapacity - sumOverlappingDemand(window)}.
-     * Usable capacity excludes DAMAGED/LOST (and MAINTENANCE for BY_SERIAL).
+     * Usable capacity excludes DAMAGED/LOST/MAINTENANCE/FOR_SALE/DISPOSED (BY_SERIAL via SKU status).
      * Demand includes OVERDUE/RETURNING (held until returned; effective end extends to now).
      *
      * <p>Type-specific inventory operations (reserve, release, return, mark-borrowed) are
@@ -74,6 +77,7 @@ public class BorrowInventoryHelper {
     private final BorrowRequestHistoryService borrowRequestHistoryService;
     private final EquipmentRepository equipmentRepository;
     private final EquipmentSkuRepository skuRepository;
+    private final EquipmentSkuLogService skuLogService;
     private final List<InventoryReservationStrategy> strategies;
 
     @PersistenceContext
@@ -219,7 +223,8 @@ public class BorrowInventoryHelper {
 
     /**
      * Gán reservation theo time-slot khi admin xác nhận một dòng thiết bị PENDING.
-     * Delegates type-specific logic to the appropriate {@link InventoryReservationStrategy}.
+     * Luôn auto-pick serial (FIFO) theo {@code requestedQuantity} hiện tại
+     * (đã giảm nếu admin trừ số lượng trước đó). Không trừ tồn kho vật lý.
      *
      * @throws ConflictException nếu không đủ slot trong khung giờ
      */
@@ -243,6 +248,109 @@ public class BorrowInventoryHelper {
 
         strategyFor(locked).reserveOnConfirm(detail, locked, borrowDate, returnDate, qty);
         equipmentRepository.save(locked);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Optional pre-approve inventory deduction (normal requests only)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Trả về danh sách serial khả dụng trong khung giờ của đơn để admin chọn khi trừ kho.
+     * Chỉ áp dụng cho thiết bị BY_SERIAL; trả về empty list cho BY_QUANTITY hoặc đơn không hợp lệ.
+     *
+     * @param detail dòng thiết bị cần tra
+     */
+    public List<com.capstone.campus_facility_management.dto.response.borrow.AvailableSkuResponse>
+    getAvailableSkusForDeduct(BorrowRequestDetail detail) {
+        Equipment equipment = detail.getEquipment();
+        if (equipment.getManagementType() != ManagementType.BY_SERIAL) {
+            return List.of();
+        }
+        BorrowRequest request = detail.getBorrowRequest();
+        OffsetDateTime borrowDate = BorrowTimeWindowUtil.truncateToMinute(request.getExpectedBorrowDate());
+        OffsetDateTime returnDate = BorrowTimeWindowUtil.truncateToMinute(request.getExpectedReturnDate());
+
+        List<UUID> ids = skuRepository.findSkuIdsWithNoOverlappingReservation(
+                equipment.getId(), borrowDate, returnDate);
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        // findByIdIn uses PESSIMISTIC_WRITE — cannot run inside the read-only list transaction.
+        Map<UUID, EquipmentSku> byId = skuRepository.findAllById(ids).stream()
+                .collect(Collectors.toMap(EquipmentSku::getId, s -> s));
+        return ids.stream()
+                .map(byId::get)
+                .filter(sku -> sku != null)
+                .map(sku -> com.capstone.campus_facility_management.dto.response.borrow.AvailableSkuResponse
+                        .builder()
+                        .skuId(sku.getId())
+                        .skuCode(sku.getSkuCode())
+                        .build())
+                .toList();
+    }
+
+    /**
+     * Trừ số lượng trên dòng trước khi duyệt. Không trừ kho, không gán serial.
+     *
+     * @param detail     dòng thiết bị
+     * @param deductQty  số lượng muốn trừ (7 − 4 → 4)
+     * @param skuIds     serial loại khỏi FIFO — bắt buộc BY_SERIAL, size = deductQty
+     * @return số lượng còn lại trên dòng
+     */
+    public int deductDetailInventory(BorrowRequestDetail detail, Integer deductQty, List<UUID> skuIds) {
+        if (deductQty == null || deductQty < 1) {
+            throw new BadRequestException("Số lượng trừ phải ít nhất 1.");
+        }
+        int original = detail.getRequestedQuantity();
+        if (deductQty >= original) {
+            throw new BadRequestException(
+                    "Số lượng trừ (" + deductQty
+                            + ") phải nhỏ hơn số lượng yêu cầu (" + original + ").");
+        }
+        int remainingQty = original - deductQty;
+
+        String serialNote = "";
+        if (detail.getEquipment().getManagementType() == ManagementType.BY_SERIAL) {
+            if (skuIds == null || skuIds.size() != deductQty) {
+                throw new BadRequestException(
+                        "Vui lòng chọn đúng " + deductQty + " serial để trừ trên đơn.");
+            }
+            List<UUID> availableIds = skuRepository.findSkuIdsWithNoOverlappingReservation(
+                    detail.getEquipment().getId(),
+                    BorrowTimeWindowUtil.truncateToMinute(detail.getBorrowRequest().getExpectedBorrowDate()),
+                    BorrowTimeWindowUtil.truncateToMinute(detail.getBorrowRequest().getExpectedReturnDate()));
+            for (UUID id : skuIds) {
+                if (!availableIds.contains(id)) {
+                    throw new ConflictException(
+                            "Serial " + id + " không khả dụng trong khung giờ yêu cầu.");
+                }
+            }
+            detail.setExcludedSkuIds(new ArrayList<>(skuIds));
+            List<String> codes = skuRepository.findAllById(skuIds).stream()
+                    .map(EquipmentSku::getSkuCode)
+                    .toList();
+            if (!codes.isEmpty()) {
+                serialNote = " Serial đã loại: " + String.join(", ", codes) + ".";
+            }
+        }
+
+        applyLineQuantityReduction(detail, remainingQty, deductQty, serialNote);
+        log.info("Borrow line deducted: detail={}, cut={}, remaining={}",
+                detail.getId(), deductQty, remainingQty);
+        return remainingQty;
+    }
+
+    private void applyLineQuantityReduction(BorrowRequestDetail detail, int remainingQty,
+                                            int cut, String extraNote) {
+        int original = remainingQty + cut;
+        if (detail.getOriginalRequestedQuantity() == null) {
+            detail.setOriginalRequestedQuantity(original);
+        }
+        detail.setRequestedQuantity(remainingQty);
+        detail.setOutstandingQuantity(remainingQty);
+        detail.setQuantityReductionNote(String.format(
+                "Admin đã trừ bớt số lượng trên đơn: giảm %d thiết bị (từ %d xuống %d).%s",
+                cut, original, remainingQty, extraNote == null ? "" : extraNote));
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -483,9 +591,40 @@ public class BorrowInventoryHelper {
             return;
         }
         Equipment equipment = detail.getEquipment();
+        Map<UUID, SkuStatus> prevStatuses = new HashMap<>();
+        if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
+            for (BorrowDetailSku ds : detail.getAssignedSkus()) {
+                EquipmentSku sku = ds.getEquipmentSku();
+                if (sku != null) {
+                    prevStatuses.put(sku.getId(), sku.getStatus());
+                }
+            }
+        }
+
         strategyFor(equipment).markBorrowed(detail, equipment);
         equipmentRepository.save(equipment);
         detail.setHandoverConfirmedByAdmin(true);
+
+        if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
+            BorrowRequest request = detail.getBorrowRequest();
+            for (BorrowDetailSku ds : detail.getAssignedSkus()) {
+                EquipmentSku sku = ds.getEquipmentSku();
+                if (sku == null) {
+                    continue;
+                }
+                SkuStatus from = prevStatuses.getOrDefault(sku.getId(), SkuStatus.RESERVED);
+                SkuStatus to = sku.getStatus();
+                if (from != to) {
+                    skuLogService.logStatusChange(
+                            sku,
+                            from,
+                            to,
+                            null,
+                            SkuLogSource.BORROW_APPROVE,
+                            "Bàn giao thiết bị — đơn mượn " + request.getId());
+                }
+            }
+        }
     }
 
     /**

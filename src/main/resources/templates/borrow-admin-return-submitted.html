@@ -30,7 +30,7 @@
 <body>
 <div class="wrapper">
   <div class="header">
-    <div class="header-icon">📦</div>
+    <div th:replace="~{fragments/email-logo-admin :: header-logo}"></div>
     <h1>Đơn trả thiết bị chờ xác nhận</h1>
     <p>Campus Facility Management — FPT Education</p>
   </div>
@@ -64,11 +64,9 @@
         <span class="row-label">Trả thực tế</span>
         <span class="row-value" th:text="${actualReturnDate}">04/06/2026 16:45</span>
       </div>
-      <div class="row">
-        <span class="row-label">Số lượng dòng</span>
-        <span class="row-value" th:text="${itemCount}">3 thiết bị</span>
-      </div>
     </div>
+
+    <div th:replace="~{fragments/borrow-equipment-lines-admin :: table}"></div>
 
     <div class="btn-wrap">
       <a th:href="${actionUrl}" class="btn">Mở danh sách đơn mượn →</a>

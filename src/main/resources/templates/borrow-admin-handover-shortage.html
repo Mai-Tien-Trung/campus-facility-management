@@ -32,7 +32,7 @@
 <body>
 <div class="wrapper">
   <div class="header">
-    <div class="header-icon">⚠️</div>
+    <div th:replace="~{fragments/email-logo-admin :: header-logo}"></div>
     <h1>Thiếu hàng sau bàn giao</h1>
     <p>Campus Facility Management — FPT Education</p>
   </div>
@@ -70,6 +70,8 @@
         <span class="row-value" th:text="${expectedReturnDate}">04/06/2026 17:00</span>
       </div>
     </div>
+
+    <div th:replace="~{fragments/borrow-equipment-lines-admin :: table}"></div>
 
     <div class="card">
       <div class="card-title">Thông tin cắt giảm</div>

@@ -37,4 +37,10 @@ public class ResolveConflictRequest {
      * {@code false} = từ chối gia hạn (có thể duyệt dòng PENDING thắng). Bỏ qua nếu {@code conflictId} null.
      */
     private Boolean approveExtension;
+
+    /**
+     * Nơi lấy thiết bị áp dụng cho mọi dòng được duyệt trong lần resolve này.
+     * Bắt buộc khi {@code approveDetailIds} không rỗng. Chỉ text hiển thị — không đụng inventory.
+     */
+    private String pickupLocation;
 }

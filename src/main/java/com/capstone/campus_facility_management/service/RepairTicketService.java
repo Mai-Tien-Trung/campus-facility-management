@@ -4,6 +4,7 @@ import com.capstone.campus_facility_management.common.enums.ManagementType;
 import com.capstone.campus_facility_management.dto.request.repair.AddRepairTicketItemsRequest;
 import com.capstone.campus_facility_management.dto.request.repair.CreateRepairTicketRequest;
 import com.capstone.campus_facility_management.dto.request.repair.UpdateRepairTicketRequest;
+import com.capstone.campus_facility_management.dto.request.repair.UpdateRepairTicketItemResultRequest;
 import com.capstone.campus_facility_management.dto.response.repair.EligibleRepairItemResponse;
 import com.capstone.campus_facility_management.dto.response.repair.RepairTicketResponse;
 import org.springframework.data.domain.Page;
@@ -39,4 +40,14 @@ public interface RepairTicketService {
 
     /** Soft-delete phiếu — chỉ khi phiếu OPEN. */
     void deleteTicket(UUID ticketId);
+
+    /** OPEN → IN_REPAIR: serial DAMAGED→MAINTENANCE; quantity validate-only. */
+    RepairTicketResponse startRepair(UUID ticketId, UUID adminId);
+
+    /** Ghi kết quả sửa chữa cho một dòng BY_SERIAL — auto-close khi đủ. */
+    RepairTicketResponse updateRepairItemResult(
+            UUID ticketId,
+            UUID itemId,
+            UpdateRepairTicketItemResultRequest request,
+            UUID adminId);
 }

@@ -1,7 +1,9 @@
 package com.capstone.campus_facility_management.service.implement;
 
+import com.capstone.campus_facility_management.common.enums.ItemCondition;
 import com.capstone.campus_facility_management.common.enums.SkuLogSource;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
+import com.capstone.campus_facility_management.dto.response.SkuBorrowContextRow;
 import com.capstone.campus_facility_management.dto.response.SkuLogResponse;
 import com.capstone.campus_facility_management.entity.EquipmentSku;
 import com.capstone.campus_facility_management.entity.EquipmentSkuLog;
@@ -18,15 +20,35 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class EquipmentSkuLogServiceImpl implements EquipmentSkuLogService {
+
+    private static final Duration LOG_DEDUP_WINDOW = Duration.ofMinutes(10);
+
+    private static final Pattern UUID_IN_NOTES = Pattern.compile(
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+    );
 
     private final EquipmentSkuLogRepository skuLogRepository;
     private final EquipmentSkuRepository    skuRepository;
@@ -34,30 +56,50 @@ public class EquipmentSkuLogServiceImpl implements EquipmentSkuLogService {
     private final UserRepository            userRepository;
     private final BorrowDetailSkuRepository borrowDetailSkuRepository;
 
-    /** Source nào liên quan đến mượn đồ — dùng để quyết định resolve borrowerName */
     private static final Set<SkuLogSource> BORROW_SOURCES = EnumSet.of(
             SkuLogSource.BORROW_LOCK,
             SkuLogSource.BORROW_APPROVE,
             SkuLogSource.BORROW_RETURN,
             SkuLogSource.BORROW_DAMAGED,
-            SkuLogSource.BORROW_CANCEL
+            SkuLogSource.BORROW_CANCEL,
+            SkuLogSource.BORROW_RETURN_SUBMITTED
     );
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // logStatusChange — ghi log trong cùng transaction cha (REQUIRED)
-    // ─────────────────────────────────────────────────────────────────────────
-    /**
-     * Chạy trong transaction cha (REQUIRED — default).
-     *
-     * REQUIRES_NEW bị loại bỏ vì gây FK violation:
-     *   tx B (REQUIRES_NEW) commit trước tx A → equipment_sku_logs.sku_id trỏ vào
-     *   một SKU chưa tồn tại trong equipment_skus (tx A chưa commit) → PostgreSQL
-     *   reject foreign key constraint ngay tại bước commit của tx B.
-     *
-     * Với REQUIRED: log được ghi cùng transaction với SKU → cùng commit một lần,
-     * FK constraint luôn thỏa mãn. Nếu tx cha rollback, log cũng rollback — đúng
-     * semantic vì log chỉ có giá trị khi SKU thực sự được tạo/thay đổi thành công.
-     */
+    private static final Set<SkuLogSource> RETURN_SOURCES = EnumSet.of(
+            SkuLogSource.BORROW_RETURN,
+            SkuLogSource.BORROW_DAMAGED
+    );
+
+    /** Khởi tạo → đặt giữ → … → thanh lý. Dùng khi cùng thời điểm. */
+    private static final Map<SkuLogSource, Integer> LIFECYCLE_RANK = lifecycleRank();
+
+    private static Map<SkuLogSource, Integer> lifecycleRank() {
+        Map<SkuLogSource, Integer> rank = new EnumMap<>(SkuLogSource.class);
+        int i = 0;
+        rank.put(SkuLogSource.STOCK_IMPORT, i++);
+        rank.put(SkuLogSource.ADMIN_STATUS_UPDATE, i++);
+        rank.put(SkuLogSource.BORROW_LOCK, i++);
+        rank.put(SkuLogSource.BORROW_APPROVE, i++);
+        rank.put(SkuLogSource.ASSET_HANDOVER, i++);
+        rank.put(SkuLogSource.BORROW_RETURN_SUBMITTED, i++);
+        rank.put(SkuLogSource.BORROW_RETURN, i++);
+        rank.put(SkuLogSource.BORROW_DAMAGED, i++);
+        rank.put(SkuLogSource.BORROW_CANCEL, i++);
+        rank.put(SkuLogSource.AUDIT_LOST, i++);
+        rank.put(SkuLogSource.REPAIR_STARTED, i++);
+        rank.put(SkuLogSource.REPAIR_RESOLVED, i++);
+        rank.put(SkuLogSource.REPAIR_UNREPAIRABLE, i++);
+        rank.put(SkuLogSource.LIQUIDATION_SOLD, i++);
+        rank.put(SkuLogSource.AUTO_DISPOSED, i);
+        return Map.copyOf(rank);
+    }
+
+    private static void sortLifecycleAscending(List<SkuLogResponse> logs) {
+        logs.sort(Comparator
+                .comparing(SkuLogResponse::getCreatedAt)
+                .thenComparingInt(log -> LIFECYCLE_RANK.getOrDefault(log.getSource(), 99)));
+    }
+
     @Override
     @Transactional
     public void logStatusChange(EquipmentSku sku,
@@ -79,57 +121,233 @@ public class EquipmentSkuLogServiceImpl implements EquipmentSkuLogService {
         log.debug("SKU log: [{}] {} → {} ({})", sku.getSkuCode(), from, to, source);
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // API #25 — Lịch sử 1 SKU
-    // ─────────────────────────────────────────────────────────────────────────
     @Override
     @Transactional(readOnly = true)
     public List<SkuLogResponse> getLogsBySku(UUID skuId) {
-        // Validate SKU tồn tại
-        if (!skuRepository.existsById(skuId)) {
-            throw new ResourceNotFoundException("SKU not found: " + skuId);
-        }
-        return skuLogRepository.findBySkuId(skuId)
-                .stream()
-                .map(this::toResponse)
-                .toList();
+        EquipmentSku sku = skuRepository.findByIdWithActiveEquipment(skuId)
+                .orElseThrow(() -> new ResourceNotFoundException("SKU not found: " + skuId));
+
+        List<EquipmentSkuLog> logs = skuLogRepository.findBySkuId(skuId);
+        Map<UUID, List<SkuBorrowContextRow>> contextsBySku = loadBorrowContexts(List.of(skuId));
+        List<SkuBorrowContextRow> contexts = contextsBySku.getOrDefault(skuId, List.of());
+
+        return buildMergedTimeline(sku.getId(), sku.getSkuCode(), logs, contexts);
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // API #26 — Lịch sử toàn bộ SKU của 1 thiết bị
-    // ─────────────────────────────────────────────────────────────────────────
     @Override
     @Transactional(readOnly = true)
     public List<SkuLogResponse> getLogsByEquipment(UUID equipmentId) {
-        // Validate equipment tồn tại và chưa bị soft delete
         equipmentRepository.findById(equipmentId)
                 .filter(e -> e.getDeletedAt() == null)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Equipment not found: " + equipmentId));
 
-        return skuLogRepository.findByEquipmentId(equipmentId)
-                .stream()
-                .map(this::toResponse)
-                .toList();
+        List<EquipmentSku> skus = skuRepository.findByEquipmentIdAndStatus(equipmentId, null);
+        List<EquipmentSkuLog> logs = skuLogRepository.findByEquipmentId(equipmentId);
+
+        Map<UUID, String> skuCodes = new LinkedHashMap<>();
+        for (EquipmentSku sku : skus) {
+            skuCodes.put(sku.getId(), sku.getSkuCode());
+        }
+        for (EquipmentSkuLog log : logs) {
+            skuCodes.putIfAbsent(log.getSku().getId(), log.getSku().getSkuCode());
+        }
+
+        List<UUID> skuIds = List.copyOf(skuCodes.keySet());
+        Map<UUID, List<SkuBorrowContextRow>> contextsBySku = loadBorrowContexts(skuIds);
+        Map<UUID, List<EquipmentSkuLog>> logsBySku = logs.stream()
+                .collect(Collectors.groupingBy(l -> l.getSku().getId()));
+
+        List<SkuLogResponse> merged = new ArrayList<>();
+        for (Map.Entry<UUID, String> entry : skuCodes.entrySet()) {
+            UUID skuId = entry.getKey();
+            merged.addAll(buildMergedTimeline(
+                    skuId,
+                    entry.getValue(),
+                    logsBySku.getOrDefault(skuId, List.of()),
+                    contextsBySku.getOrDefault(skuId, List.of())));
+        }
+
+        sortLifecycleAscending(merged);
+        return merged;
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // Helper — map entity → DTO
-    // ─────────────────────────────────────────────────────────────────────────
-    private SkuLogResponse toResponse(EquipmentSkuLog log) {
-        // Resolve changedByName từ UUID Admin
+    private List<SkuLogResponse> buildMergedTimeline(UUID skuId,
+                                                     String skuCode,
+                                                     List<EquipmentSkuLog> logs,
+                                                     List<SkuBorrowContextRow> contexts) {
+        List<SkuLogResponse> persisted = logs.stream()
+                .map(log -> toResponse(log, contexts))
+                .toList();
+
+        List<SkuLogResponse> synthetic = buildSyntheticBorrowEvents(skuId, skuCode, persisted, contexts);
+
+        List<SkuLogResponse> merged = new ArrayList<>(persisted.size() + synthetic.size());
+        merged.addAll(persisted);
+        merged.addAll(synthetic);
+        sortLifecycleAscending(merged);
+        return merged;
+    }
+
+    private List<SkuLogResponse> buildSyntheticBorrowEvents(UUID skuId,
+                                                            String skuCode,
+                                                            List<SkuLogResponse> persisted,
+                                                            List<SkuBorrowContextRow> contexts) {
+        List<SkuLogResponse> synthetic = new ArrayList<>();
+
+        for (SkuBorrowContextRow ctx : contexts) {
+            // Bàn giao / gán serial vào đơn mượn
+            if (ctx.isHandoverConfirmedByAdmin()) {
+                OffsetDateTime handoverAt = ctx.getExpectedBorrowDate() != null
+                        ? ctx.getExpectedBorrowDate()
+                        : ctx.getAssignmentCreatedAt();
+                if (!hasNearbyLog(persisted, SkuLogSource.BORROW_APPROVE, handoverAt)) {
+                    synthetic.add(buildSyntheticEvent(
+                            skuId, skuCode, ctx, SkuLogSource.BORROW_APPROVE,
+                            SkuStatus.RESERVED, SkuStatus.BORROWED, handoverAt,
+                            null,
+                            "Bàn giao thiết bị cho người mượn (từ hồ sơ đơn mượn)"));
+                }
+            }
+
+            // Người mượn nộp trả (đang chờ admin)
+            if (ctx.getReturnSubmittedAt() != null && !ctx.isReturnConfirmedByAdmin()) {
+                OffsetDateTime submittedAt = ctx.getReturnSubmittedAt();
+                if (!hasNearbyLog(persisted, SkuLogSource.BORROW_RETURN_SUBMITTED, submittedAt)) {
+                    ItemCondition reported = ctx.getLecturerReturnCondition() != null
+                            ? ctx.getLecturerReturnCondition()
+                            : ctx.getReturnCondition();
+                    synthetic.add(buildSyntheticEvent(
+                            skuId, skuCode, ctx, SkuLogSource.BORROW_RETURN_SUBMITTED,
+                            SkuStatus.BORROWED, SkuStatus.BORROWED, submittedAt,
+                            reported,
+                            "Người mượn nộp trả thiết bị (chờ admin xác nhận)"));
+                }
+            }
+
+            // Admin đã xác nhận trả
+            if (ctx.isReturnConfirmedByAdmin()) {
+                OffsetDateTime confirmedAt = ctx.getAssignmentUpdatedAt();
+                ItemCondition cond = ctx.getReturnCondition() != null
+                        ? ctx.getReturnCondition()
+                        : ctx.getLecturerReturnCondition();
+                SkuLogSource source = isDamagedOrLost(cond)
+                        ? SkuLogSource.BORROW_DAMAGED
+                        : SkuLogSource.BORROW_RETURN;
+                SkuStatus toStatus = resolveReturnTargetStatus(cond);
+
+                if (!hasNearbyLog(persisted, source, confirmedAt)) {
+                    synthetic.add(buildSyntheticEvent(
+                            skuId, skuCode, ctx, source,
+                            SkuStatus.BORROWED, toStatus, confirmedAt,
+                            cond,
+                            "Admin xác nhận trả thiết bị (từ hồ sơ đơn mượn)"));
+                }
+            }
+        }
+
+        return synthetic;
+    }
+
+    private SkuLogResponse buildSyntheticEvent(UUID skuId,
+                                               String skuCode,
+                                               SkuBorrowContextRow ctx,
+                                               SkuLogSource source,
+                                               SkuStatus fromStatus,
+                                               SkuStatus toStatus,
+                                               OffsetDateTime at,
+                                               ItemCondition returnCondition,
+                                               String notes) {
+        String returnConfirmedByName = RETURN_SOURCES.contains(source) ? null : null;
+        if (RETURN_SOURCES.contains(source)) {
+            // Synthetic confirm — admin name unknown historically
+            returnConfirmedByName = null;
+        }
+
+        return SkuLogResponse.builder()
+                .id(deriveSyntheticId(skuId, ctx.getBorrowRequestId(), source, at))
+                .skuId(skuId)
+                .skuCode(skuCode)
+                .fromStatus(fromStatus)
+                .toStatus(toStatus)
+                .source(source)
+                .changedByName(source == SkuLogSource.BORROW_RETURN_SUBMITTED
+                        ? ctx.getBorrowerName()
+                        : null)
+                .borrowerName(ctx.getBorrowerName())
+                .borrowerEmail(ctx.getBorrowerEmail())
+                .borrowRequestId(ctx.getBorrowRequestId())
+                .borrowRequestStatus(ctx.getBorrowRequestStatus())
+                .borrowEventPurpose(ctx.getEventPurpose())
+                .returnCondition(returnCondition)
+                .returnConfirmedByName(returnConfirmedByName)
+                .notes(notes)
+                .createdAt(at)
+                .derivedFromBorrowRecord(true)
+                .build();
+    }
+
+    private static UUID deriveSyntheticId(UUID skuId,
+                                          UUID borrowRequestId,
+                                          SkuLogSource source,
+                                          OffsetDateTime at) {
+        String seed = "sku-borrow-" + skuId + "-" + borrowRequestId + "-" + source + "-" + at.toInstant();
+        return UUID.nameUUIDFromBytes(seed.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static SkuStatus resolveReturnTargetStatus(ItemCondition cond) {
+        if (cond == ItemCondition.DAMAGED) {
+            return SkuStatus.DAMAGED;
+        }
+        if (cond == ItemCondition.LOST) {
+            return SkuStatus.LOST;
+        }
+        return SkuStatus.AVAILABLE;
+    }
+
+    private static boolean isDamagedOrLost(ItemCondition cond) {
+        return cond == ItemCondition.DAMAGED || cond == ItemCondition.LOST;
+    }
+
+    private boolean hasNearbyLog(List<SkuLogResponse> logs,
+                                 SkuLogSource source,
+                                 OffsetDateTime at) {
+        if (at == null) {
+            return false;
+        }
+        return logs.stream().anyMatch(l ->
+                l.getSource() == source
+                        && Duration.between(l.getCreatedAt(), at).abs().compareTo(LOG_DEDUP_WINDOW) <= 0);
+    }
+
+    private Map<UUID, List<SkuBorrowContextRow>> loadBorrowContexts(List<UUID> skuIds) {
+        if (skuIds == null || skuIds.isEmpty()) {
+            return Map.of();
+        }
+        return borrowDetailSkuRepository.findBorrowContextRowsBySkuIds(skuIds).stream()
+                .collect(Collectors.groupingBy(SkuBorrowContextRow::getSkuId));
+    }
+
+    private SkuLogResponse toResponse(EquipmentSkuLog log, List<SkuBorrowContextRow> borrowContexts) {
         String changedByName = null;
         if (log.getChangedBy() != null) {
             changedByName = userRepository.findById(log.getChangedBy())
-                    .map(u -> u.getFullName())
+                    .map(User::getFullName)
                     .orElse(null);
         }
 
-        // Resolve borrowerName từ borrow_items → borrow_request_lines → borrow_requests → users
-        // Chỉ thực hiện khi source liên quan đến mượn đồ
-        String borrowerName = null;
-        if (BORROW_SOURCES.contains(log.getSource())) {
-            borrowerName = resolveBorrowerName(log.getSku().getId());
+        SkuBorrowContextRow borrowContext = resolveBorrowContext(log, borrowContexts);
+
+        ItemCondition returnCondition = null;
+        if (borrowContext != null && isReturnRelated(log.getSource())) {
+            returnCondition = borrowContext.getReturnCondition() != null
+                    ? borrowContext.getReturnCondition()
+                    : borrowContext.getLecturerReturnCondition();
+        }
+
+        String returnConfirmedByName = null;
+        if (RETURN_SOURCES.contains(log.getSource()) && changedByName != null) {
+            returnConfirmedByName = changedByName;
         }
 
         return SkuLogResponse.builder()
@@ -140,126 +358,154 @@ public class EquipmentSkuLogServiceImpl implements EquipmentSkuLogService {
                 .toStatus(log.getToStatus())
                 .source(log.getSource())
                 .changedByName(changedByName)
-                .borrowerName(borrowerName)
+                .borrowerName(borrowContext != null ? borrowContext.getBorrowerName() : null)
+                .borrowerEmail(borrowContext != null ? borrowContext.getBorrowerEmail() : null)
+                .borrowRequestId(borrowContext != null ? borrowContext.getBorrowRequestId() : null)
+                .borrowRequestStatus(borrowContext != null ? borrowContext.getBorrowRequestStatus() : null)
+                .borrowEventPurpose(borrowContext != null ? borrowContext.getEventPurpose() : null)
+                .returnCondition(returnCondition)
+                .returnConfirmedByName(returnConfirmedByName)
                 .notes(log.getNotes())
                 .createdAt(log.getCreatedAt())
+                .derivedFromBorrowRecord(false)
                 .build();
     }
 
-    /**
-     * Tìm tên người mượn qua JOIN:
-     * borrow_items (sku_id) → borrow_request_lines → borrow_requests → users
-     *
-     * Trả null nếu borrow_items chưa có data (team Borrow chưa xong)
-     * hoặc không tìm được user — graceful degradation.
-     */
-    private String resolveBorrowerName(UUID skuId) {
-        try {
-            return borrowDetailSkuRepository.findAll().stream()
-                    .filter(bds -> bds.getEquipmentSku().getId().equals(skuId))
-                    .findFirst()
-                    .map(bds -> {
-                        UUID requesterId = bds.getBorrowRequestDetail()
-                                .getBorrowRequest()
-                                .getRequesterId();
-                        return userRepository.findById(requesterId)
-                                .map(u -> u.getFullName())
-                                .orElse(null);
-                    })
-                    .orElse(null);
-        } catch (Exception e) {
-            // Team Borrow chưa xong hoặc bảng rỗng → không crash, trả null
-            log.debug("borrowerName not resolved for sku {}: {}", skuId, e.getMessage());
+    private boolean isReturnRelated(SkuLogSource source) {
+        return RETURN_SOURCES.contains(source)
+                || source == SkuLogSource.BORROW_RETURN_SUBMITTED
+                || source == SkuLogSource.ASSET_HANDOVER;
+    }
+
+    private SkuBorrowContextRow resolveBorrowContext(EquipmentSkuLog log,
+                                                     List<SkuBorrowContextRow> contexts) {
+        if (contexts.isEmpty()) {
             return null;
         }
+
+        OffsetDateTime t = log.getCreatedAt();
+        SkuLogSource source = log.getSource();
+
+        if (source == SkuLogSource.ASSET_HANDOVER && log.getNotes() != null) {
+            UUID parsed = parseFirstUuidFromNotes(log.getNotes());
+            if (parsed != null) {
+                Optional<SkuBorrowContextRow> byNotes = contexts.stream()
+                        .filter(c -> parsed.equals(c.getBorrowRequestId()))
+                        .findFirst();
+                if (byNotes.isPresent()) {
+                    return byNotes.get();
+                }
+            }
+        }
+
+        if (source == SkuLogSource.REPAIR_STARTED
+                || source == SkuLogSource.REPAIR_RESOLVED
+                || source == SkuLogSource.REPAIR_UNREPAIRABLE) {
+            Optional<SkuBorrowContextRow> fromDamagedReturn = contexts.stream()
+                    .filter(SkuBorrowContextRow::isReturnConfirmedByAdmin)
+                    .filter(c -> isDamagedOrLost(c.getReturnCondition())
+                            || isDamagedOrLost(c.getLecturerReturnCondition()))
+                    .filter(c -> c.getAssignmentUpdatedAt().isBefore(t.plusHours(1)))
+                    .max(Comparator.comparing(SkuBorrowContextRow::getAssignmentUpdatedAt));
+            if (fromDamagedReturn.isPresent()) {
+                return fromDamagedReturn.get();
+            }
+        }
+
+        if (!BORROW_SOURCES.contains(source)
+                && source != SkuLogSource.ASSET_HANDOVER
+                && source != SkuLogSource.REPAIR_STARTED
+                && source != SkuLogSource.REPAIR_RESOLVED
+                && source != SkuLogSource.REPAIR_UNREPAIRABLE) {
+            return null;
+        }
+
+        if (RETURN_SOURCES.contains(source)) {
+            Optional<SkuBorrowContextRow> byReturn = contexts.stream()
+                    .filter(SkuBorrowContextRow::isReturnConfirmedByAdmin)
+                    .filter(c -> Duration.between(c.getAssignmentUpdatedAt(), t).abs().toHours() <= 72)
+                    .min(Comparator.comparing(c ->
+                            Duration.between(c.getAssignmentUpdatedAt(), t).abs()));
+            if (byReturn.isPresent()) {
+                return byReturn.get();
+            }
+        }
+
+        Optional<SkuBorrowContextRow> activeAtTime = contexts.stream()
+                .filter(c -> !c.getAssignmentCreatedAt().isAfter(t.plusMinutes(5)))
+                .max(Comparator.comparing(SkuBorrowContextRow::getBorrowRequestCreatedAt));
+        if (activeAtTime.isPresent()) {
+            return activeAtTime.get();
+        }
+
+        return contexts.stream()
+                .filter(c -> {
+                    OffsetDateTime created = c.getBorrowRequestCreatedAt();
+                    return !created.isBefore(t.minusDays(1)) && !created.isAfter(t.plusDays(7));
+                })
+                .min(Comparator.comparing(c ->
+                        Duration.between(t, c.getBorrowRequestCreatedAt()).abs()))
+                .orElse(null);
+    }
+
+    private UUID parseFirstUuidFromNotes(String notes) {
+        Matcher matcher = UUID_IN_NOTES.matcher(notes);
+        if (matcher.find()) {
+            try {
+                return UUID.fromString(matcher.group());
+            } catch (IllegalArgumentException ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 
     @Override
     @Transactional(readOnly = true)
     public byte[] exportEquipmentSkuLogsCsv(UUID equipmentId) {
-        // Validate equipment exists
-        var equipment = equipmentRepository.findById(equipmentId)
-                .filter(e -> e.getDeletedAt() == null)
-                .orElseThrow(() -> new ResourceNotFoundException("Equipment not found: " + equipmentId));
-
-        List<EquipmentSkuLog> logs = skuLogRepository.findByEquipmentId(equipmentId);
-
-        java.time.format.DateTimeFormatter dtf = java.time.format.DateTimeFormatter
-                .ofPattern("dd/MM/yyyy HH:mm")
-                .withZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
-
-        StringBuilder sb = new StringBuilder("\uFEFF");
-        sb.append("Mã SKU,Trạng thái trước,Trạng thái sau,Nguồn thay đổi,Người thực hiện,Người mượn,Thời gian,Ghi chú\n");
-
-        for (EquipmentSkuLog logEntry : logs) {
-            String changedByName = "";
-            if (logEntry.getChangedBy() != null) {
-                changedByName = userRepository.findById(logEntry.getChangedBy())
-                        .map(User::getFullName)
-                        .orElse("");
-            }
-
-            String borrowerName = "";
-            if (BORROW_SOURCES.contains(logEntry.getSource())) {
-                borrowerName = resolveBorrowerName(logEntry.getSku().getId());
-            }
-
-            sb.append(String.format("%s,%s,%s,%s,\"%s\",\"%s\",%s,\"%s\"\n",
-                    logEntry.getSku().getSkuCode(),
-                    logEntry.getFromStatus() != null ? logEntry.getFromStatus() : "—",
-                    logEntry.getToStatus(),
-                    logEntry.getSource(),
-                    changedByName.replace("\"", "\"\""),
-                    borrowerName != null ? borrowerName.replace("\"", "\"\"") : "",
-                    dtf.format(logEntry.getCreatedAt()),
-                    logEntry.getNotes() != null ? logEntry.getNotes().replace("\"", "\"\"") : ""
-            ));
-        }
-
-        return sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        List<SkuLogResponse> rows = getLogsByEquipment(equipmentId);
+        return toCsv(rows);
     }
 
     @Override
     @Transactional(readOnly = true)
     public byte[] exportSkuLogsCsv(UUID skuId) {
-        // Validate SKU exists
-        var sku = skuRepository.findByIdWithActiveEquipment(skuId)
-                .orElseThrow(() -> new ResourceNotFoundException("SKU not found: " + skuId));
+        List<SkuLogResponse> rows = getLogsBySku(skuId);
+        return toCsv(rows);
+    }
 
-        List<EquipmentSkuLog> logs = skuLogRepository.findBySkuId(skuId);
-
-        java.time.format.DateTimeFormatter dtf = java.time.format.DateTimeFormatter
+    private byte[] toCsv(List<SkuLogResponse> rows) {
+        DateTimeFormatter dtf = DateTimeFormatter
                 .ofPattern("dd/MM/yyyy HH:mm")
-                .withZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+                .withZone(ZoneId.of("Asia/Ho_Chi_Minh"));
 
         StringBuilder sb = new StringBuilder("\uFEFF");
-        sb.append("Mã SKU,Trạng thái trước,Trạng thái sau,Nguồn thay đổi,Người thực hiện,Người mượn,Thời gian,Ghi chú\n");
+        sb.append("Mã SKU,Trạng thái trước,Trạng thái sau,Nguồn thay đổi,Người thực hiện,Người mượn,Email mượn,Mã đơn mượn,Trạng thái đơn,Tình trạng trả,Thời gian,Ghi chú\n");
 
-        for (EquipmentSkuLog logEntry : logs) {
-            String changedByName = "";
-            if (logEntry.getChangedBy() != null) {
-                changedByName = userRepository.findById(logEntry.getChangedBy())
-                        .map(User::getFullName)
-                        .orElse("");
-            }
-
-            String borrowerName = "";
-            if (BORROW_SOURCES.contains(logEntry.getSource())) {
-                borrowerName = resolveBorrowerName(logEntry.getSku().getId());
-            }
-
-            sb.append(String.format("%s,%s,%s,%s,\"%s\",\"%s\",%s,\"%s\"\n",
-                    sku.getSkuCode(),
-                    logEntry.getFromStatus() != null ? logEntry.getFromStatus() : "—",
-                    logEntry.getToStatus(),
-                    logEntry.getSource(),
-                    changedByName.replace("\"", "\"\""),
-                    borrowerName != null ? borrowerName.replace("\"", "\"\"") : "",
-                    dtf.format(logEntry.getCreatedAt()),
-                    logEntry.getNotes() != null ? logEntry.getNotes().replace("\"", "\"\"") : ""
+        for (SkuLogResponse row : rows) {
+            sb.append(String.format("%s,%s,%s,%s,\"%s\",\"%s\",\"%s\",%s,%s,%s,%s,\"%s\"\n",
+                    row.getSkuCode(),
+                    row.getFromStatus() != null ? row.getFromStatus() : "—",
+                    row.getToStatus(),
+                    row.getSource(),
+                    csvEscape(row.getChangedByName()),
+                    csvEscape(row.getBorrowerName()),
+                    csvEscape(row.getBorrowerEmail()),
+                    row.getBorrowRequestId() != null ? row.getBorrowRequestId() : "",
+                    row.getBorrowRequestStatus() != null ? row.getBorrowRequestStatus() : "",
+                    row.getReturnCondition() != null ? row.getReturnCondition() : "",
+                    dtf.format(row.getCreatedAt()),
+                    csvEscape(row.getNotes())
             ));
         }
 
-        return sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        return sb.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static String csvEscape(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("\"", "\"\"");
     }
 }

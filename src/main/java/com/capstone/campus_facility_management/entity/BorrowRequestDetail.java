@@ -12,6 +12,7 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Entity
@@ -88,6 +89,30 @@ public class BorrowRequestDetail extends BaseEntity {
     private OffsetDateTime deletedAt;
 
     /**
+     * True khi admin đã giảm số lượng / chọn serial trên dòng trước khi duyệt
+     * (chỉ đơn thường, không phải đơn khẩn cấp). Không trừ tồn kho vật lý —
+     * {@code availableQuantity} chỉ thay đổi lúc bàn giao.
+     */
+    @Builder.Default
+    @Column(name = "inventory_deducted", nullable = false)
+    private boolean inventoryDeducted = false;
+
+    /**
+     * Số lượng admin đã trừ trên đơn (7 − 4 = trừ 4). 0 khi {@code inventoryDeducted = false}.
+     */
+    @Builder.Default
+    @Column(name = "deducted_quantity", nullable = false)
+    private int deductedQuantity = 0;
+
+    /**
+     * Serial admin chọn để loại khỏi FIFO lúc duyệt (BY_SERIAL).
+     */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "excluded_sku_ids", columnDefinition = "jsonb")
+    @Builder.Default
+    private List<UUID> excludedSkuIds = new ArrayList<>();
+
+    /**
      * Số lượng gốc trước khi bị cắt giảm tự động trong quá trình bàn giao kho.
      * NULL nếu không xảy ra cắt giảm.
      */
@@ -100,6 +125,13 @@ public class BorrowRequestDetail extends BaseEntity {
      */
     @Column(name = "quantity_reduction_note", columnDefinition = "TEXT")
     private String quantityReductionNote;
+
+    /**
+     * Nơi giáo viên đến lấy thiết bị — set lúc admin duyệt dòng.
+     * Chỉ thông tin hiển thị; không liên quan tồn kho / inventory.
+     */
+    @Column(name = "pickup_location", length = 200)
+    private String pickupLocation;
 
     @OneToMany(mappedBy = "borrowRequestDetail", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default

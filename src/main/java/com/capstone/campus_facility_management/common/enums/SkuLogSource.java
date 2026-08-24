@@ -27,6 +27,9 @@ public enum SkuLogSource {
     /** User trả đồ bị hỏng — BORROWED → DAMAGED */
     BORROW_DAMAGED,
 
+    /** Người mượn nộp trả (chờ admin xác nhận) — không đổi trạng thái SKU */
+    BORROW_RETURN_SUBMITTED,
+
     /** Đơn bị hủy hoặc từ chối — RESERVED → AVAILABLE */
     BORROW_CANCEL,
 
@@ -34,5 +37,17 @@ public enum SkuLogSource {
     ASSET_HANDOVER,
 
     /** Scheduler tự loại bỏ SKU hỏng quá hạn xử lý — DAMAGED → DISPOSED */
-    AUTO_DISPOSED
+    AUTO_DISPOSED,
+
+    /** Admin bắt đầu phiếu sửa chữa — DAMAGED → MAINTENANCE */
+    REPAIR_STARTED,
+
+    /** Admin ghi kết quả sửa xong — MAINTENANCE → AVAILABLE */
+    REPAIR_RESOLVED,
+
+    /** Admin ghi không sửa được — MAINTENANCE → FOR_SALE */
+    REPAIR_UNREPAIRABLE,
+
+    /** Hoàn tất bán/thanh lý — FOR_SALE → DISPOSED */
+    LIQUIDATION_SOLD
 }

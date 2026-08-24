@@ -3,17 +3,21 @@ package com.capstone.campus_facility_management.service.implement;
 import com.capstone.campus_facility_management.common.enums.BorrowRequestHistoryAction;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
+import com.capstone.campus_facility_management.common.enums.SkuLogSource;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import com.capstone.campus_facility_management.config.BorrowTimingProperties;
 import com.capstone.campus_facility_management.utils.DurationDisplayUtil;
 import com.capstone.campus_facility_management.common.enums.ItemCondition;
+import com.capstone.campus_facility_management.dto.request.borrow.BorrowConfirmDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowDisapproveDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.ResolveShortageDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.ConfirmHandoverRequest;
+import com.capstone.campus_facility_management.dto.request.borrow.DeductBorrowDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.UrgentBorrowRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowRequestLine;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.ConfirmReturnDetailRequest;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowDetailResponse;
+import com.capstone.campus_facility_management.dto.response.borrow.AvailableSkuResponse;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
 import com.capstone.campus_facility_management.dto.response.borrow.ResolveShortageResponse;
 import com.capstone.campus_facility_management.entity.BorrowDetailSku;
@@ -36,7 +40,9 @@ import com.capstone.campus_facility_management.service.BorrowerIncidentService;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import com.capstone.campus_facility_management.service.BorrowOverdueService;
 import com.capstone.campus_facility_management.service.BorrowRequestHistoryService;
+import com.capstone.campus_facility_management.service.EquipmentBorrowPenaltyService;
 import com.capstone.campus_facility_management.service.UserBlacklistService;
+import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
 import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -48,6 +54,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.HashMap;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -78,7 +85,9 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
     private final BorrowOverdueService borrowOverdueService;
     private final BorrowerIncidentService borrowerIncidentService;
     private final BorrowRequestHistoryService borrowRequestHistoryService;
+    private final EquipmentBorrowPenaltyService equipmentBorrowPenaltyService;
     private final UserBlacklistService blacklistService;
+    private final EquipmentSkuLogService skuLogService;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Admin — lấy tất cả đơn mượn
@@ -181,13 +190,63 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
         return response;
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public List<AvailableSkuResponse> getAvailableSkusForDeduct(UUID requestId, UUID detailId) {
+        BorrowRequest borrowRequest = borrowRequestRepository.findById(requestId)
+                .orElseThrow(() -> new ResourceNotFoundException("Borrow request not found: " + requestId));
+        BorrowRequestDetail detail = findDetail(borrowRequest, detailId);
+        return inventoryHelper.getAvailableSkusForDeduct(detail);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Admin — trừ kho thủ công trước khi duyệt (tuỳ chọn, đơn thường PENDING)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    @Override
+    @Transactional
+    public BorrowResponse deductBorrowDetail(UUID requestId, UUID detailId, DeductBorrowDetailRequest request) {
+        BorrowRequest borrowRequest = borrowRequestRepository.findById(requestId)
+                .orElseThrow(() -> new ResourceNotFoundException("Borrow request not found: " + requestId));
+
+        if (borrowRequest.isUrgent()) {
+            throw new BadRequestException("Không thể trừ kho thủ công cho đơn mượn khẩn cấp.");
+        }
+        if (borrowRequest.getStatus() != BorrowStatus.PENDING) {
+            throw new BadRequestException(
+                    "Chỉ có thể trừ kho khi đơn ở trạng thái PENDING. Trạng thái hiện tại: "
+                            + borrowRequest.getStatus());
+        }
+
+        BorrowRequestDetail detail = findDetail(borrowRequest, detailId);
+
+        if (detail.isInventoryDeducted()) {
+            throw new BadRequestException("Dòng thiết bị này đã được trừ kho trước đó.");
+        }
+        if (detail.isConfirmedByAdmin() || detail.isDisapprovedByAdmin()) {
+            throw new BadRequestException("Dòng thiết bị này đã có quyết định duyệt / từ chối.");
+        }
+
+        int remainingQty = inventoryHelper.deductDetailInventory(
+                detail, request.getQuantity(), request.getSkuIds());
+
+        detail.setInventoryDeducted(true);
+        detail.setDeductedQuantity(request.getQuantity());
+        borrowRequestDetailRepository.save(detail);
+
+        log.info("Borrow line deducted: requestId={}, detailId={}, cut={}, remaining={}",
+                requestId, detailId, request.getQuantity(), remainingQty);
+        return borrowRequestMapper.toResponse(borrowRequest);
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // Admin — xác nhận từng dòng thiết bị
     // ─────────────────────────────────────────────────────────────────────────
 
     @Override
     @Transactional
-    public BorrowResponse confirmBorrowDetail(UUID requestId, UUID detailId) {
+    public BorrowResponse confirmBorrowDetail(UUID requestId, UUID detailId,
+                                              BorrowConfirmDetailRequest request) {
 
         BorrowRequest borrowRequest = borrowRequestRepository.findById(requestId)
                 .orElseThrow(() -> new ResourceNotFoundException("Borrow request not found: " + requestId));
@@ -203,9 +262,20 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
 
         BorrowRequestDetail detail = findDetail(borrowRequest, detailId);
 
+        String pickupLocation = request.getPickupLocation() != null
+                ? request.getPickupLocation().trim()
+                : "";
+        if (pickupLocation.isEmpty()) {
+            throw new BadRequestException("Vui lòng nhập nơi lấy thiết bị.");
+        }
+        if (pickupLocation.length() > 200) {
+            throw new BadRequestException("Nơi lấy thiết bị tối đa 200 ký tự.");
+        }
+
         // Time-slot reservation: validate + assign SKUs by overlap window (not physical stock).
         inventoryHelper.reserveDetailInventoryOnConfirm(detail);
 
+        detail.setPickupLocation(pickupLocation);
         detail.setConfirmedByAdmin(true);
         detail.setDisapprovedByAdmin(false);
         detail.setDisapproveNote(null);
@@ -214,6 +284,12 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
         inventoryHelper.resolveRequestStatus(borrowRequest);
 
         return borrowRequestMapper.toResponse(borrowRequest);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<String> listPickupLocations() {
+        return borrowRequestDetailRepository.findDistinctPickupLocations();
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -287,6 +363,13 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                 log.error("Failed to record NOT_COLLECTED incident for request {}: {}",
                         requestId, e.getMessage());
             }
+            try {
+                equipmentBorrowPenaltyService.applyNotCollectedPenalty(
+                        saved.getRequesterId(), saved.getId());
+            } catch (Exception e) {
+                log.error("Failed to apply NOT_COLLECTED penalty for request {}: {}",
+                        requestId, e.getMessage());
+            }
         }
 
         return borrowRequestMapper.toResponse(saved);
@@ -328,6 +411,13 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                     log.error("Failed to record NOT_COLLECTED incident for request {}: {}",
                             borrowRequest.getId(), e.getMessage());
                 }
+                try {
+                    equipmentBorrowPenaltyService.applyNotCollectedPenalty(
+                            borrowRequest.getRequesterId(), borrowRequest.getId());
+                } catch (Exception e) {
+                    log.error("Failed to apply NOT_COLLECTED penalty for request {}: {}",
+                            borrowRequest.getId(), e.getMessage());
+                }
             }
         }
         return updated.size();
@@ -340,7 +430,8 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
     @Override
     @Transactional
     public BorrowResponse confirmReturnDetail(UUID requestId, UUID detailId,
-                                              ConfirmReturnDetailRequest request) {
+                                              ConfirmReturnDetailRequest request,
+                                              UUID adminId) {
 
         BorrowRequest borrowRequest = borrowRequestRepository.findById(requestId)
                 .orElseThrow(() -> new ResourceNotFoundException("Borrow request not found: " + requestId));
@@ -457,11 +548,34 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                         "Không có serial đang chờ xác nhận trả: " + equipment.getName());
             }
 
+            Map<UUID, SkuStatus> fromStatuses = new HashMap<>();
+            for (BorrowDetailSku ds : pendingSkus) {
+                if (ds.getEquipmentSku() != null) {
+                    fromStatuses.put(ds.getEquipmentSku().getId(), ds.getEquipmentSku().getStatus());
+                }
+            }
+
             inventoryHelper.releaseReturnedDetailInventory(detail);
 
-            for (var sku : pendingSkus) {
-                sku.setReturnConfirmedByAdmin(true);
-                sku.setReturnSubmittedAt(null);
+            for (BorrowDetailSku ds : pendingSkus) {
+                EquipmentSku sku = ds.getEquipmentSku();
+                if (sku != null) {
+                    SkuStatus from = fromStatuses.getOrDefault(sku.getId(), SkuStatus.BORROWED);
+                    SkuStatus to = sku.getStatus();
+                    ItemCondition cond = ds.getReturnCondition();
+                    SkuLogSource logSource = (cond == ItemCondition.DAMAGED || cond == ItemCondition.LOST)
+                            ? SkuLogSource.BORROW_DAMAGED
+                            : SkuLogSource.BORROW_RETURN;
+                    skuLogService.logStatusChange(
+                            sku,
+                            from,
+                            to,
+                            adminId,
+                            logSource,
+                            "Admin xác nhận trả — đơn mượn " + borrowRequest.getId());
+                }
+                ds.setReturnConfirmedByAdmin(true);
+                ds.setReturnSubmittedAt(null);
             }
             returnedUnits = pendingSkus.size();
             detail.setOutstandingQuantity(Math.max(0, outstanding - returnedUnits));
@@ -785,6 +899,8 @@ public class BorrowAdminServiceImpl implements BorrowAdminService {
                     s.getStatus() == SkuStatus.DAMAGED
                             || s.getStatus() == SkuStatus.LOST
                             || s.getStatus() == SkuStatus.MAINTENANCE
+                            || s.getStatus() == SkuStatus.FOR_SALE
+                            || s.getStatus() == SkuStatus.DISPOSED
                             || skuRepository.existsOverlappingReservationForSku(
                                     s.getId(), borrowDate, returnDate));
 

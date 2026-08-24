@@ -73,7 +73,7 @@ public interface VenueBookingPenaltyService {
      * Admin manually deducts a set amount of credibility tokens from a user.
      *
      * <p>Used when admin needs to apply a penalty that doesn't correspond to a
-     * specific automated event (no-show / not-collected). The created row has no
+     * specific automated event (no-show / not-collected / overdue). The created row has no
      * association with a specific booking or borrow request — only the user is
      * linked. The penalty is created with the given expiration time and follows
      * the same restore rules as auto-generated penalties.</p>

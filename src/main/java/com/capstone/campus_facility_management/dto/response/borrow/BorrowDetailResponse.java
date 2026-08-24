@@ -28,6 +28,16 @@ public class BorrowDetailResponse {
     private String equipmentName;
     private ManagementType managementType;
     private int requestedQuantity;
+    /** Tổng số lượng thiết bị trong hệ thống (catalog total). */
+    private int totalQuantity;
+    /** Số lượng hiện có trên kệ kho (physical). */
+    private int availableQuantity;
+    /** True khi admin đã trừ kho thủ công trước khi duyệt. */
+    private boolean inventoryDeducted;
+    /** Số lượng admin đã trừ trên đơn; 0 khi inventoryDeducted = false. */
+    private int deductedQuantity;
+    /** Serial loại khỏi FIFO lúc duyệt (BY_SERIAL). */
+    private List<UUID> excludedSkuIds;
     /** Units still held; decreases on early/full return confirm. */
     private int outstandingQuantity;
     private boolean confirmedByAdmin;
@@ -70,4 +80,10 @@ public class BorrowDetailResponse {
      * NULL nếu không xảy ra cắt giảm. Hiển thị cho cả user và admin.
      */
     private String quantityReductionNote;
+
+    /**
+     * Nơi lấy thiết bị (set lúc admin duyệt). Null nếu chưa duyệt / chưa gán.
+     * Chỉ hiển thị — không liên quan inventory.
+     */
+    private String pickupLocation;
 }

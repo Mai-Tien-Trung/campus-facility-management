@@ -14,7 +14,7 @@ import java.time.Instant;
  * Request body for POST /api/v1/admin/penalties/users/{userId}/deduct.
  *
  * <p>Admin can manually deduct a set amount of credibility tokens from a user
- * (e.g., for behavior that doesn't fall under an automated NO_SHOW / NOT_COLLECTED
+ * (e.g., for behavior that doesn't fall under an automated NO_SHOW / NOT_COLLECTED / OVERDUE
  * trigger). The resulting penalty is created with the chosen expiration time
  * and is recoverable via the same restore endpoint as auto-generated penalties.</p>
  *

@@ -59,7 +59,7 @@ public class AdminPenaltyController {
      * Admin manually deducts a set amount of credibility tokens from a user.
      *
      * <p>Used for behavior that doesn't fall under an automated NO_SHOW /
-     * NOT_COLLECTED trigger (e.g., ad-hoc admin judgment). The created penalty
+     * NOT_COLLECTED / OVERDUE trigger (e.g., ad-hoc admin judgment). The created penalty
      * row has no association with a specific booking or borrow request — only
      * the user is linked. The penalty is recoverable via the same
      * {@code /{id}/restore} endpoint as auto-generated penalties.</p>

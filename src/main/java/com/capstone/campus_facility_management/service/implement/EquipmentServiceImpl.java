@@ -1,6 +1,7 @@
 package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.ManagementType;
+import com.capstone.campus_facility_management.common.enums.RepairItemResult;
 import com.capstone.campus_facility_management.common.enums.BulkImportRowStatus;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import com.capstone.campus_facility_management.dto.request.CreateEquipmentRequest;
@@ -377,6 +378,7 @@ public class EquipmentServiceImpl implements EquipmentService {
                 .managementType(e.getManagementType())
                 .totalQuantity(e.getTotalQuantity())
                 .availableQuantity(e.getAvailableQuantity())
+                .forSaleQuantity(e.getForSaleQuantity())
                 .createdAt(e.getCreatedAt())
                 .updatedAt(e.getUpdatedAt())
                 .lastAuditedAt(lastAuditedAt)
@@ -651,17 +653,35 @@ public class EquipmentServiceImpl implements EquipmentService {
     @Override
     @Transactional
     public EquipmentSkuResponse updateSkuStatus(UUID itemId, UpdateSkuStatusRequest request) {
+        applyWarehouseSkuStatus(
+                itemId,
+                request.getStatus(),
+                SkuLogSource.ADMIN_STATUS_UPDATE,
+                getCurrentUserId(),
+                request.getNotes());
+
         EquipmentSku sku = skuRepository.findByIdWithActiveEquipment(itemId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "SKU not found or equipment deleted: " + itemId));
+        return toSkuResponse(sku);
+    }
+
+    @Override
+    @Transactional
+    public void applyWarehouseSkuStatus(
+            UUID skuId,
+            SkuStatus to,
+            SkuLogSource source,
+            UUID changedBy,
+            String notes) {
+
+        EquipmentSku sku = skuRepository.findByIdWithActiveEquipment(skuId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "SKU not found or equipment deleted: " + skuId));
 
         SkuStatus from = sku.getStatus();
-        SkuStatus to = request.getStatus();
-
-        // Validate matrix: từ chối nếu đang BORROWED hoặc RESERVED
         validateSkuTransition(from, to, sku.getSkuCode());
 
-        // Tính tác động lên available_quantity của equipment cha
         int availableDelta = computeAvailableDelta(from, to);
         if (availableDelta != 0) {
             Equipment equipment = equipmentRepository.findByIdWithLock(sku.getEquipment().getId())
@@ -671,30 +691,159 @@ public class EquipmentServiceImpl implements EquipmentService {
             equipmentRepository.save(equipment);
         }
 
-        // Cập nhật trạng thái SKU
         sku.setStatus(to);
         applySkuLifecycleTimestamps(sku, from, to);
-        if (request.getNotes() != null)
-            sku.setNotes(request.getNotes());
+        if (notes != null) {
+            sku.setNotes(notes);
+        }
         skuRepository.save(sku);
 
-        skuLogService.logStatusChange(
-                sku,
-                from,
-                to,
-                getCurrentUserId(),
-                SkuLogSource.ADMIN_STATUS_UPDATE,
-                request.getNotes());
+        skuLogService.logStatusChange(sku, from, to, changedBy, source, notes);
+        log.info("SKU [{}]: {} → {} (source={}, available delta={})",
+                sku.getSkuCode(), from, to, source, availableDelta);
+    }
 
-        log.info("SKU [{}]: {} → {} (available delta={})", sku.getSkuCode(), from, to, availableDelta);
-        return toSkuResponse(sku);
+    @Override
+    @Transactional
+    public void applyQuantityRepairResult(
+            UUID equipmentId,
+            int quantity,
+            RepairItemResult result,
+            UUID changedBy,
+            String notes) {
+
+        if (quantity < 1) {
+            throw new BadRequestException("Số lượng phải >= 1.");
+        }
+
+        Equipment equipment = equipmentRepository.findByIdWithLock(equipmentId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy thiết bị: " + equipmentId));
+
+        if (equipment.getManagementType() != ManagementType.BY_QUANTITY) {
+            throw new BadRequestException(
+                    "applyQuantityRepairResult chỉ áp dụng cho BY_QUANTITY.");
+        }
+
+        int repairablePool = computeRepairablePool(equipment);
+        if (quantity > repairablePool) {
+            throw new ConflictException(
+                    "Không đủ đơn vị trong pool sửa chữa (cần " + quantity
+                            + ", còn " + repairablePool + ").");
+        }
+
+        if (result == RepairItemResult.REPAIRED) {
+            int prev = equipment.getAvailableQuantity();
+            equipment.setAvailableQuantity(
+                    Math.min(equipment.getTotalQuantity(), prev + quantity));
+            log.info("BY_QUANTITY repair REPAIRED: equipment={}, qty={}, available {} → {} (by={})",
+                    equipmentId, quantity, prev, equipment.getAvailableQuantity(), changedBy);
+        } else {
+            int prev = equipment.getForSaleQuantity();
+            equipment.setForSaleQuantity(prev + quantity);
+            if (equipment.getTotalQuantity()
+                    < equipment.getAvailableQuantity() + equipment.getForSaleQuantity()) {
+                throw new ConflictException(
+                        "Vượt quá tồn kho sau khi chuyển sang for_sale.");
+            }
+            log.info("BY_QUANTITY repair UNREPAIRABLE: equipment={}, qty={}, forSale {} → {} (by={})",
+                    equipmentId, quantity, prev, equipment.getForSaleQuantity(), changedBy);
+        }
+
+        equipmentRepository.save(equipment);
+    }
+
+    @Override
+    @Transactional
+    public void liquidateForSaleSku(UUID skuId, UUID adminId, String notes) {
+        EquipmentSku sku = skuRepository.findByIdWithActiveEquipment(skuId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "SKU not found or equipment deleted: " + skuId));
+        if (sku.getStatus() != SkuStatus.FOR_SALE) {
+            throw new ConflictException(
+                    "SKU " + sku.getSkuCode() + " phải ở trạng thái FOR_SALE, hiện tại: "
+                            + sku.getStatus());
+        }
+
+        applyWarehouseSkuStatus(
+                skuId,
+                SkuStatus.DISPOSED,
+                SkuLogSource.LIQUIDATION_SOLD,
+                adminId,
+                notes);
+
+        Equipment equipment = equipmentRepository.findByIdWithLock(sku.getEquipment().getId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Equipment not found: " + sku.getEquipment().getId()));
+        reduceEquipmentTotalBy(equipment, 1, notes, adminId, null);
+    }
+
+    @Override
+    @Transactional
+    public void liquidateForSaleQuantity(UUID equipmentId, int quantity, UUID adminId, String notes) {
+        if (quantity < 1) {
+            throw new BadRequestException("Số lượng phải >= 1.");
+        }
+
+        Equipment equipment = equipmentRepository.findByIdWithLock(equipmentId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy thiết bị: " + equipmentId));
+        if (equipment.getManagementType() != ManagementType.BY_QUANTITY) {
+            throw new BadRequestException("liquidateForSaleQuantity chỉ áp dụng cho BY_QUANTITY.");
+        }
+        if (quantity > equipment.getForSaleQuantity()) {
+            throw new ConflictException(
+                    "Vượt quá số lượng chờ bán (cần " + quantity
+                            + ", còn " + equipment.getForSaleQuantity() + ").");
+        }
+
+        equipment.setForSaleQuantity(equipment.getForSaleQuantity() - quantity);
+        reduceEquipmentTotalBy(equipment, quantity, notes, adminId, null);
+        log.info("BY_QUANTITY liquidation: equipment={}, qty={}, forSale={}, total={}",
+                equipmentId, quantity, equipment.getForSaleQuantity(), equipment.getTotalQuantity());
+    }
+
+    /**
+     * Giảm totalQuantity và ghi EquipmentAudit — dùng cho liquidation và scheduler.
+     */
+    void reduceEquipmentTotalBy(
+            Equipment equipment,
+            int count,
+            String reason,
+            UUID adminId,
+            UUID sessionId) {
+        if (count <= 0) {
+            return;
+        }
+        int previousQty = equipment.getTotalQuantity();
+        int newQty = Math.max(0, previousQty - count);
+        equipment.setTotalQuantity(newQty);
+        equipment.setAvailableQuantity(Math.min(equipment.getAvailableQuantity(), newQty));
+        equipmentRepository.save(equipment);
+
+        auditRepository.save(com.capstone.campus_facility_management.entity.EquipmentAudit.builder()
+                .equipment(equipment)
+                .previousQty(previousQty)
+                .newQty(newQty)
+                .reason(reason != null ? reason : "Giảm tồn kho " + count + " đơn vị")
+                .createdBy(adminId)
+                .sessionId(sessionId)
+                .build());
+    }
+
+    /** Pool đơn vị có thể gắn phiếu sửa / ghi kết quả BY_QUANTITY. */
+    public static int computeRepairablePool(Equipment equipment) {
+        return Math.max(0,
+                equipment.getTotalQuantity()
+                        - equipment.getAvailableQuantity()
+                        - equipment.getForSaleQuantity());
     }
 
     /**
      * Matrix transition hợp lệ (Warehouse phụ trách):
      * available → maintenance | damaged | lost
-     * maintenance → available | damaged | lost
-     * damaged → available
+     * maintenance → available | damaged | lost | for_sale
+     * damaged → available | maintenance
      * lost → available
      *
      * Từ chối (400): tất cả transition liên quan đến BORROWED hoặc RESERVED.
@@ -718,9 +867,11 @@ public class EquipmentServiceImpl implements EquipmentService {
         // Từ chối transition không có trong matrix
         boolean valid = switch (from) {
             case AVAILABLE -> to == SkuStatus.MAINTENANCE || to == SkuStatus.DAMAGED || to == SkuStatus.LOST;
-            case MAINTENANCE -> to == SkuStatus.AVAILABLE || to == SkuStatus.DAMAGED || to == SkuStatus.LOST;
-            case DAMAGED -> to == SkuStatus.AVAILABLE;
+            case MAINTENANCE -> to == SkuStatus.AVAILABLE || to == SkuStatus.DAMAGED
+                    || to == SkuStatus.LOST || to == SkuStatus.FOR_SALE;
+            case DAMAGED -> to == SkuStatus.AVAILABLE || to == SkuStatus.MAINTENANCE;
             case LOST -> to == SkuStatus.AVAILABLE;
+            case FOR_SALE -> to == SkuStatus.DISPOSED;
             default -> false;
         };
 

@@ -1,5 +1,7 @@
 package com.capstone.campus_facility_management.dto.response;
 
+import com.capstone.campus_facility_management.common.enums.BorrowStatus;
+import com.capstone.campus_facility_management.common.enums.ItemCondition;
 import com.capstone.campus_facility_management.common.enums.SkuLogSource;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import lombok.Builder;
@@ -45,9 +47,38 @@ public class SkuLogResponse {
      */
     private String borrowerName;
 
+    /** Email người mượn — null khi không resolve được đơn mượn. */
+    private String borrowerEmail;
+
+    /** ID đơn mượn liên quan — dùng deep-link admin history. */
+    private UUID borrowRequestId;
+
+    /** Trạng thái hiện tại của đơn mượn (snapshot tại thời điểm đọc API). */
+    private BorrowStatus borrowRequestStatus;
+
+    /** Mục đích sự kiện trên đơn mượn. */
+    private String borrowEventPurpose;
+
+    /**
+     * Tình trạng trả (admin xác nhận hoặc người mượn báo cáo) — chỉ có trên sự kiện trả.
+     */
+    private ItemCondition returnCondition;
+
+    /**
+     * Admin xác nhận trả thiết bị — mapped từ changedByName khi source là BORROW_RETURN/BORROW_DAMAGED.
+     * null nếu hệ thống tự ghi hoặc chưa có admin xác nhận.
+     */
+    private String returnConfirmedByName;
+
     /** Ghi chú tùy chọn */
     private String notes;
 
     /** Thời điểm xảy ra sự kiện */
     private OffsetDateTime createdAt;
+
+    /**
+     * true khi dòng được suy ra từ borrow_items (không có bản ghi equipment_sku_logs tương ứng).
+     * Dùng để hiển thị lịch sử mượn/trả cho dữ liệu cũ.
+     */
+    private boolean derivedFromBorrowRecord;
 }

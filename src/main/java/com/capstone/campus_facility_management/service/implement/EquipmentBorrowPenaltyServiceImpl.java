@@ -24,6 +24,9 @@ import java.util.UUID;
 @Slf4j
 public class EquipmentBorrowPenaltyServiceImpl implements EquipmentBorrowPenaltyService {
 
+    private static final String REASON_PREFIX_NOT_COLLECTED = "NOT_COLLECTED:";
+    private static final String REASON_PREFIX_OVERDUE = "OVERDUE:";
+
     private final EquipmentBorrowPenaltyRepository penaltyRepository;
     private final UserRepository userRepository;
     private final BorrowRequestRepository borrowRequestRepository;
@@ -36,7 +39,7 @@ public class EquipmentBorrowPenaltyServiceImpl implements EquipmentBorrowPenalty
     private int maxPenaltyTokensToBlock;
 
     /**
-     * Số tokens bị trừ khi NOT_COLLECTED.
+     * Số tokens bị trừ khi NOT_COLLECTED hoặc OVERDUE.
      */
     @Value("${app.borrow.penalty-tokens:10}")
     private int penaltyTokens;
@@ -94,17 +97,36 @@ public class EquipmentBorrowPenaltyServiceImpl implements EquipmentBorrowPenalty
     @Override
     @Transactional
     public void applyNotCollectedPenalty(UUID userId, UUID borrowRequestId) {
+        applyTypedPenalty(
+                userId,
+                borrowRequestId,
+                REASON_PREFIX_NOT_COLLECTED,
+                "NOT_COLLECTED: Không nhận thiết bị đúng giờ. Request ID: %s, Sự kiện: %s");
+    }
+
+    @Override
+    @Transactional
+    public void applyOverduePenalty(UUID userId, UUID borrowRequestId) {
+        applyTypedPenalty(
+                userId,
+                borrowRequestId,
+                REASON_PREFIX_OVERDUE,
+                "OVERDUE: Không trả thiết bị đúng hạn. Request ID: %s, Sự kiện: %s");
+    }
+
+    private void applyTypedPenalty(UUID userId, UUID borrowRequestId, String reasonPrefix, String reasonFormat) {
+        if (penaltyRepository.existsActiveByBorrowRequestIdAndReasonPrefix(borrowRequestId, reasonPrefix)) {
+            log.debug("{} penalty already applied for borrow request {}", reasonPrefix, borrowRequestId);
+            return;
+        }
+
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User not found with id: " + userId));
 
         BorrowRequest borrowRequest = borrowRequestRepository.findById(borrowRequestId)
                 .orElseThrow(() -> new IllegalArgumentException("Borrow request not found with id: " + borrowRequestId));
 
-        String reason = String.format(
-                "NOT_COLLECTED: Không nhận thiết bị đúng giờ. Request ID: %s, Sự kiện: %s",
-                borrowRequestId, borrowRequest.getEventPurpose()
-        );
-
+        String reason = String.format(reasonFormat, borrowRequestId, borrowRequest.getEventPurpose());
         Instant expiresAt = Instant.now().plus(penaltyValidityDays, ChronoUnit.DAYS);
 
         applyPenalty(user, borrowRequest, penaltyTokens, reason, expiresAt);

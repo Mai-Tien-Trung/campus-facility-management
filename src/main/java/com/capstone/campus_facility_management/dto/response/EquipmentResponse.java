@@ -32,6 +32,8 @@ public class EquipmentResponse {
     private ManagementType managementType;
     private int totalQuantity;
     private int availableQuantity;
+    /** BY_QUANTITY: đơn vị chờ bán/thanh lý */
+    private int forSaleQuantity;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 

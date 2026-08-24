@@ -25,6 +25,7 @@ import com.capstone.campus_facility_management.service.BorrowerIncidentService;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import com.capstone.campus_facility_management.service.BorrowOverdueService;
 import com.capstone.campus_facility_management.service.BorrowRequestHistoryService;
+import com.capstone.campus_facility_management.service.EquipmentBorrowPenaltyService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -52,6 +53,7 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
     private final BorrowInventoryHelper inventoryHelper;
     private final BorrowerIncidentService borrowerIncidentService;
     private final BorrowRequestHistoryService borrowRequestHistoryService;
+    private final EquipmentBorrowPenaltyService equipmentBorrowPenaltyService;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Scheduler hooks
@@ -89,6 +91,13 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
                 borrowerIncidentService.recordOverdue(request);
             } catch (Exception e) {
                 log.error("Failed to record OVERDUE incident for request {}: {}", request.getId(), e.getMessage());
+            }
+            try {
+                equipmentBorrowPenaltyService.applyOverduePenalty(
+                        request.getRequesterId(), request.getId());
+            } catch (Exception e) {
+                log.error("Failed to apply OVERDUE penalty for request {}: {}",
+                        request.getId(), e.getMessage());
             }
         }
 

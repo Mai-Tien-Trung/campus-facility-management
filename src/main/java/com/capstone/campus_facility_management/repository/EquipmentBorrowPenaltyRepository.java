@@ -51,4 +51,19 @@ public interface EquipmentBorrowPenaltyRepository extends JpaRepository<Equipmen
               AND p.isRestored = false
             """)
     Integer sumActivePenaltyTokens(@Param("userId") UUID userId);
+
+    /**
+     * True if this borrow request already has an unrestored penalty whose reason
+     * starts with the given prefix (e.g. {@code NOT_COLLECTED:} or {@code OVERDUE:}).
+     */
+    @Query("""
+            SELECT CASE WHEN COUNT(p) > 0 THEN true ELSE false END
+            FROM EquipmentBorrowPenalty p
+            WHERE p.borrowRequest.id = :borrowRequestId
+              AND p.isRestored = false
+              AND p.reason LIKE CONCAT(:reasonPrefix, '%')
+            """)
+    boolean existsActiveByBorrowRequestIdAndReasonPrefix(
+            @Param("borrowRequestId") UUID borrowRequestId,
+            @Param("reasonPrefix") String reasonPrefix);
 }

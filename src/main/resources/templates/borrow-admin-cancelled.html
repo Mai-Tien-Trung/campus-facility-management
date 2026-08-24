@@ -30,7 +30,7 @@
 <body>
 <div class="wrapper">
   <div class="header">
-    <div class="header-icon">🛑</div>
+    <div th:replace="~{fragments/email-logo-admin :: header-logo}"></div>
     <h1>Người mượn đã huỷ đơn</h1>
     <p>Campus Facility Management — FPT Education</p>
   </div>
@@ -61,6 +61,8 @@
         <span class="row-value" th:text="${cancelledAt}">01/06/2026 11:30</span>
       </div>
     </div>
+
+    <div th:replace="~{fragments/borrow-equipment-lines-admin :: table}"></div>
 
     <div class="btn-wrap">
       <a th:href="${actionUrl}" class="btn">Xem chi tiết →</a>
