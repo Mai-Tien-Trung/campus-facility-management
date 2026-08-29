@@ -18,6 +18,6 @@ public interface SessionStatsProjection {
      */
     long getPendingItems();
 
-    /** Số items hệ thống tự xác nhận (BORROWED/RESERVED) */
+    /** Số items hệ thống tự xác nhận (BORROWED) */
     long getAutoConfirmedItems();
 }

@@ -140,7 +140,7 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
 
     /**
      * Dùng trong AuditSession mới: chỉ đưa vào phiên các SKU thuộc phạm vi kiểm kê kho.
-     * AVAILABLE cần scan; BORROWED/RESERVED được auto-confirm để giải thích vì sao không scan.
+     * AVAILABLE/RESERVED cần scan; chỉ BORROWED được auto-confirm vì đã ở ngoài kho.
      */
     @Query("""
             SELECT s FROM EquipmentSku s

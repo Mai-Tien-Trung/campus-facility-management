@@ -27,6 +27,7 @@ import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
+import com.capstone.campus_facility_management.utils.ExcelTemplateGuideBuilder;
 import com.capstone.campus_facility_management.repository.BorrowRequestDetailRepository;
 import com.capstone.campus_facility_management.repository.EquipmentAuditRepository;
 import com.capstone.campus_facility_management.repository.EquipmentBrandRepository;
@@ -1263,7 +1264,7 @@ public class EquipmentServiceImpl implements EquipmentService {
         try (XSSFWorkbook workbook = new XSSFWorkbook();
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
 
-            Sheet sheet = workbook.createSheet("Danh sach thiet bi");
+            Sheet sheet = workbook.createSheet("Danh sách thiết bị");
             CreationHelper creationHelper = workbook.getCreationHelper();
 
             // ── Style: Header cột thường (xanh đậm) ──
@@ -1279,20 +1280,6 @@ public class EquipmentServiceImpl implements EquipmentService {
             headerStyle.setBorderTop(BorderStyle.THIN);
             headerStyle.setBorderLeft(BorderStyle.THIN);
             headerStyle.setBorderRight(BorderStyle.THIN);
-
-            // ── Style: Header cột mới (teal — F, G, H, I) ──
-            CellStyle newColHeaderStyle = workbook.createCellStyle();
-            Font newColFont = workbook.createFont();
-            newColFont.setBold(true);
-            newColFont.setColor(IndexedColors.WHITE.getIndex());
-            newColHeaderStyle.setFont(newColFont);
-            newColHeaderStyle.setFillForegroundColor(IndexedColors.DARK_TEAL.getIndex());
-            newColHeaderStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            newColHeaderStyle.setAlignment(HorizontalAlignment.CENTER);
-            newColHeaderStyle.setBorderBottom(BorderStyle.THIN);
-            newColHeaderStyle.setBorderTop(BorderStyle.THIN);
-            newColHeaderStyle.setBorderLeft(BorderStyle.THIN);
-            newColHeaderStyle.setBorderRight(BorderStyle.THIN);
 
             // ── Style: Dữ liệu ví dụ ──
             CellStyle exampleStyle = workbook.createCellStyle();
@@ -1338,49 +1325,29 @@ public class EquipmentServiceImpl implements EquipmentService {
             guideStyle.setBorderLeft(BorderStyle.THIN);
             guideStyle.setBorderRight(BorderStyle.THIN);
 
-            CellStyle instructionTitleStyle = workbook.createCellStyle();
-            instructionTitleStyle.cloneStyleFrom(headerStyle);
-            instructionTitleStyle.setAlignment(HorizontalAlignment.LEFT);
-
-            CellStyle instructionKeyStyle = workbook.createCellStyle();
-            instructionKeyStyle.cloneStyleFrom(newColHeaderStyle);
-            instructionKeyStyle.setAlignment(HorizontalAlignment.LEFT);
-            instructionKeyStyle.setVerticalAlignment(VerticalAlignment.TOP);
-            instructionKeyStyle.setWrapText(true);
-
-            CellStyle instructionTextStyle = workbook.createCellStyle();
-            instructionTextStyle.cloneStyleFrom(exampleStyle);
-            instructionTextStyle.setVerticalAlignment(VerticalAlignment.TOP);
-            instructionTextStyle.setWrapText(true);
-
             // ══════════════════════════════════════════════════
             // ── Header row (Row 0 = Excel row 1) ─ 12 cột A→L ──
             // ══════════════════════════════════════════════════
-            // A  B        C         D              E            F*                G*               H*           I*          J           K          L
-            // *  = cột mới — dùng newColHeaderStyle (teal)
             String[] headers = {
-                "Tên thiết bị (*)",         // A  — bắt buộc
-                "Danh mục (*)",             // B  — bắt buộc
+                "Tên thiết bị *",           // A  — bắt buộc
+                "Danh mục *",               // B  — bắt buộc
                 "Thương hiệu",              // C  — nullable
-                "Loại quản lý (*)",         // D  — dropdown BY_SERIAL/BY_QUANTITY
-                "Số lượng nhập (*)",        // E  — số nguyên ≥ 1
-                "Ngày bắt đầu BH \u2b50",  // F  — date picker, để trống = ngày tải file
-                "Thời hạn bảo hành \u2b50",// G  — dropdown 7 lựa chọn
-                "Ngày hết BH \u2b50",      // H  — tự tính EDATE(F,G), gõ đè được
-                "Số hợp đồng \u2b50",      // I  — text, mã hợp đồng mua bán
+                "Loại quản lý *",           // D  — bắt buộc
+                "Số lượng nhập *",          // E  — bắt buộc
+                "Ngày bắt đầu BH",          // F  — tuỳ chọn
+                "Thời hạn bảo hành",       // G  — tuỳ chọn
+                "Ngày hết BH",               // H  — tự tính, tuỳ chọn
+                "Số hợp đồng",              // I  — tuỳ chọn
                 "Nhà cung cấp",             // J  — nullable
                 "Ghi chú lô",               // K  — nullable
                 "Mô tả thiết bị"            // L  — chỉ dùng khi tạo mới
             };
 
-            // Cột mới: F(5), G(6), H(7), I(8)
-            java.util.Set<Integer> newColSet = java.util.Set.of(5, 6, 7, 8);
-
             Row headerRow = sheet.createRow(0);
             for (int i = 0; i < headers.length; i++) {
                 Cell cell = headerRow.createCell(i);
                 cell.setCellValue(headers[i]);
-                cell.setCellStyle(newColSet.contains(i) ? newColHeaderStyle : headerStyle);
+                cell.setCellStyle(headerStyle);
                 // Cột H hẹp hơn một chút vì có formula label
                 sheet.setColumnWidth(i, (i == 6 || i == 7) ? 5500 : 6000);
             }
@@ -1515,45 +1482,22 @@ public class EquipmentServiceImpl implements EquipmentService {
             durValidation.setShowErrorBox(false); // cho ph\u00e9p g\u00f5 \u0111\u00e8 ng\u00e0y c\u1ee5 th\u1ec3 \u1edf c\u1ed9t H
             sheet.addValidationData(durValidation);
 
-            Sheet instructionSheet = workbook.createSheet("Huong dan");
-            instructionSheet.setColumnWidth(0, 6500);
-            instructionSheet.setColumnWidth(1, 16000);
-
-            Row instructionTitleRow = instructionSheet.createRow(0);
-            instructionTitleRow.setHeightInPoints(24);
-            Cell instructionTitleCell = instructionTitleRow.createCell(0);
-            instructionTitleCell.setCellValue("Huong dan nhap kho thiet bi");
-            instructionTitleCell.setCellStyle(instructionTitleStyle);
-
-            Row instructionHeaderRow = instructionSheet.createRow(2);
-            Cell keyHeaderCell = instructionHeaderRow.createCell(0);
-            keyHeaderCell.setCellValue("Noi dung");
-            keyHeaderCell.setCellStyle(newColHeaderStyle);
-            Cell valueHeaderCell = instructionHeaderRow.createCell(1);
-            valueHeaderCell.setCellValue("Huong dan");
-            valueHeaderCell.setCellStyle(newColHeaderStyle);
-
             String[][] instructionRows = {
-                    {"Sheet du lieu", "Nhap du lieu tai sheet 'Danh sach thiet bi'. Khong doi ten sheet va khong xoa dong header."},
-                    {"Dong bat dau nhap", "Nhap tu dong 3 tro di. Dong 1 la header, dong 2 la ghi chu nhanh theo tung cot."},
-                    {"Cot bat buoc", "Ten thiet bi, Danh muc, Loai quan ly va So luong nhap la bat buoc."},
-                    {"Loai quan ly", "BY_SERIAL: he thong sinh tung ma SKU rieng cho moi thiet bi. BY_QUANTITY: quan ly theo so luong tong cua lo hang."},
-                    {"Danh muc / Thuong hieu", "Danh muc phai trung ten trong he thong. Thuong hieu co the de trong; neu khong tim thay thi bo qua."},
-                    {"Bao hanh", "Ngay bat dau bao hanh dung dinh dang DD/MM/YYYY. Thoi han bao hanh chon trong dropdown. Ngay het bao hanh duoc tu tinh va co the go de neu can."},
-                    {"So hop dong / Nha cung cap", "Cac cot nay khong bat buoc, dung de luu thong tin mua sam va bao hanh cua lo nhap."},
-                    {"Mo ta thiet bi", "Chi dung khi tao thiet bi moi. Neu thiet bi da ton tai, mo ta hien co se duoc giu nguyen."},
-                    {"Kiem tra truoc khi import", "Khong de dong trong xen giua danh sach. Kiem tra so luong nhap phai la so nguyen duong."}
+                    {"Quy ước dấu *", "Chỉ các cột có dấu * mới bắt buộc phải điền."},
+                    {"Sheet dữ liệu", "Nhập dữ liệu tại sheet 'Danh sách thiết bị'. Không đổi tên sheet và không xoá dòng tiêu đề."},
+                    {"Dòng bắt đầu nhập", "Nhập từ dòng 3 trở đi. Dòng 1 là tiêu đề, dòng 2 là ghi chú nhanh theo từng cột."},
+                    {"Cột bắt buộc", "Tên thiết bị, Danh mục, Loại quản lý và Số lượng nhập là bắt buộc."},
+                    {"Loại quản lý", "BY_SERIAL: hệ thống sinh từng mã SKU riêng cho mỗi thiết bị. BY_QUANTITY: quản lý theo số lượng tổng của lô hàng."},
+                    {"Danh mục / Thương hiệu", "Danh mục phải trùng tên trong hệ thống. Thương hiệu có thể để trống; nếu không tìm thấy thì bỏ qua."},
+                    {"Bảo hành", "Ngày bắt đầu bảo hành dùng định dạng DD/MM/YYYY. Thời hạn bảo hành chọn trong danh sách. Ngày hết bảo hành được tự tính và có thể gõ đè nếu cần."},
+                    {"Số hợp đồng / Nhà cung cấp", "Các cột này không bắt buộc, dùng để lưu thông tin mua sắm và bảo hành của lô nhập."},
+                    {"Mô tả thiết bị", "Chỉ dùng khi tạo thiết bị mới. Nếu thiết bị đã tồn tại, mô tả hiện có sẽ được giữ nguyên."},
+                    {"Kiểm tra trước khi import", "Không để dòng trống xen giữa danh sách. Kiểm tra Số lượng nhập phải là số nguyên dương."}
             };
-            for (int i = 0; i < instructionRows.length; i++) {
-                Row row = instructionSheet.createRow(i + 3);
-                row.setHeightInPoints(42);
-                Cell keyCell = row.createCell(0);
-                keyCell.setCellValue(instructionRows[i][0]);
-                keyCell.setCellStyle(instructionKeyStyle);
-                Cell valueCell = row.createCell(1);
-                valueCell.setCellValue(instructionRows[i][1]);
-                valueCell.setCellStyle(instructionTextStyle);
-            }
+            ExcelTemplateGuideBuilder.createGuideSheet(
+                    workbook,
+                    "Hướng dẫn nhập kho thiết bị",
+                    instructionRows);
 
             // ── Freeze 2 dòng đầu (header + guide) ──
             sheet.createFreezePane(0, 2);

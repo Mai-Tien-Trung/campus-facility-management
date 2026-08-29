@@ -56,9 +56,8 @@ public class EquipmentAudit {
     private UUID createdBy;
 
     /**
-     * FK → audit_sessions.id — NULL nếu tạo qua kiểm kê đột xuất (POST /audits).
-     * NOT NULL nếu tạo từ phiếu định kỳ (POST /audit-sessions/{id}/complete).
-     * Cho phép truy vết: record này thuộc phiếu kiểm kê nào.
+     * FK → audit_sessions.id khi biến động được tạo lúc hoàn tất phiếu kiểm kê định kỳ.
+     * Có thể NULL với các bản ghi hệ thống/legacy không phát sinh từ một phiên kiểm kê.
      */
     @Column(name = "session_id")
     private UUID sessionId;

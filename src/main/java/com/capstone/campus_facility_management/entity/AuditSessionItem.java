@@ -74,7 +74,7 @@ public class AuditSessionItem {
     private Boolean isFound;
 
     /**
-     * {@code true} nếu SKU có trạng thái BORROWED hoặc RESERVED khi tạo phiếu.
+     * {@code true} nếu SKU có trạng thái BORROWED khi tạo phiếu.
      * Hệ thống tự set {@code isFound=true}, Admin không cần quét.
      * API A4 sẽ trả {@code alreadyConfirmed=true} nếu Admin lỡ quét phải SKU này.
      */

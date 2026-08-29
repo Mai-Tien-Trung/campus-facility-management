@@ -25,6 +25,7 @@ import com.capstone.campus_facility_management.repository.*;
 import com.capstone.campus_facility_management.repository.projection.SessionStatsProjection;
 import com.capstone.campus_facility_management.service.AuditSessionService;
 import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
+import com.capstone.campus_facility_management.utils.ExcelTemplateGuideBuilder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.*;
@@ -40,6 +41,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -53,6 +55,14 @@ public class AuditSessionServiceImpl implements AuditSessionService {
             SkuStatus.BORROWED,
             SkuStatus.RESERVED
     );
+    private static final List<BorrowStatus> ACTIVE_OUTSIDE_BORROW_STATUSES = List.of(
+            BorrowStatus.APPROVED,
+            BorrowStatus.BORROWED,
+            BorrowStatus.OVERDUE,
+            BorrowStatus.RETURNING
+    );
+    private static final DateTimeFormatter AUDIT_EXCEL_DATE_TIME_FORMAT =
+            DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
 
     private final AuditSessionRepository sessionRepository;
     private final AuditSessionItemRepository itemRepository;
@@ -62,6 +72,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     private final EquipmentAuditRepository auditRepository;
     private final UserRepository userRepository;
     private final BorrowRequestDetailRepository borrowRequestDetailRepository;
+    private final BorrowDetailSkuRepository borrowDetailSkuRepository;
     private final EquipmentSkuLogService skuLogService;
     private final AuditSessionScanRepository scanRepository;
 
@@ -185,7 +196,8 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "SKU '" + request.getSkuCode() + "' không thuộc phiếu kiểm kê này."));
 
-        // SKU đang BORROWED/RESERVED — hệ thống đã auto-confirm, không cần quét
+        // Chỉ SKU đã bàn giao (BORROWED) mới được auto-confirm vì đang ở ngoài kho.
+        // RESERVED vẫn còn trong kho nên được tạo thành item bắt buộc quét.
         if (item.isAutoConfirmed()) {
             log.info("Scan SKU {} — isAutoConfirmed, bỏ qua", request.getSkuCode());
             return toItemResponse(item, true); // alreadyConfirmed = true
@@ -237,6 +249,8 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         List<QuantityAuditContext> quantityContexts = getQuantityAuditContexts(sessionId);
         List<BatchAuditContext> legacyBatchContexts = getBatchAuditContexts(sessionId);
         List<BatchAuditContext> labelContexts = getQuantityLabelContexts(quantityContexts, legacyBatchContexts);
+        Map<UUID, AuditSessionBorrowExplanationResponse> serialBorrowExplanations =
+                loadSerialBorrowExplanations(serialContexts);
         if (serialContexts.isEmpty() && labelContexts.isEmpty()) {
             throw new BadRequestException("Phiếu kiểm kê không có dữ liệu để tạo template scan.");
         }
@@ -264,7 +278,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
 
             Sheet scanSheet = workbook.createSheet("Scan input");
             Row scanHeader = scanSheet.createRow(0);
-            setCell(scanHeader, 0, "Mã đã quét", headerStyle);
+            setCell(scanHeader, 0, "Mã đã quét *", headerStyle);
             setCell(scanHeader, 1, "Ghi chú", headerStyle);
             scanSheet.createFreezePane(0, 1);
             scanSheet.autoSizeColumn(0);
@@ -277,7 +291,13 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                         "Tên thiết bị",
                         "Trạng thái kiểm kê",
                         "Cần scan",
-                        "Ghi chú"
+                        "Ghi chú",
+                        "Mã đơn mượn",
+                        "Người đang giữ",
+                        "Email người mượn",
+                        "Trạng thái đơn",
+                        "Ngày mượn dự kiến",
+                        "Hạn trả"
                 };
                 Row serialHeader = serialSheet.createRow(0);
                 for (int i = 0; i < serialHeaders.length; i++) {
@@ -292,17 +312,35 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                         .toList();
                 int serialRowIndex = 1;
                 for (SerialAuditContext context : sortedSerials) {
+                    AuditSessionBorrowExplanationResponse borrow =
+                            serialBorrowExplanations.get(context.item().getSkuId());
                     Row row = serialSheet.createRow(serialRowIndex++);
                     setCell(row, 0, context.scanCode(), dataStyle);
                     setCell(row, 1, context.equipment().getName(), dataStyle);
                     setCell(row, 2,
-                            context.requiredToScan() ? "PENDING_SCAN" : "AUTO_CONFIRMED",
+                            context.requiredToScan() ? "PENDING_SCAN" : "BORROWED_OUTSIDE_WAREHOUSE",
                             dataStyle);
                     setCell(row, 3, context.requiredToScan() ? "YES" : "NO", dataStyle);
                     setCell(row, 4,
                             context.requiredToScan()
                                     ? "Cần scan barcode SKU khi kiểm kê."
-                                    : "Đã tự xác nhận vì SKU đang được mượn/đặt trước tại lúc tạo phiếu.",
+                                    : borrow != null && borrow.getRequestId() != null
+                                            ? "Đang ngoài kho theo đơn mượn; không cần scan tại kho."
+                                            : "SKU đang BORROWED nhưng không tìm thấy đơn mượn đang hiệu lực; cần đối soát dữ liệu.",
+                            dataStyle);
+                    setCell(row, 5, borrow != null ? borrow.getRequestCode() : null, dataStyle);
+                    setCell(row, 6, borrow != null ? borrow.getRequesterName() : null, dataStyle);
+                    setCell(row, 7, borrow != null ? borrow.getRequesterEmail() : null, dataStyle);
+                    setCell(row, 8,
+                            borrow != null && borrow.getStatus() != null
+                                    ? borrow.getStatus().name()
+                                    : null,
+                            dataStyle);
+                    setCell(row, 9,
+                            borrow != null ? formatAuditExcelDateTime(borrow.getExpectedBorrowDate()) : null,
+                            dataStyle);
+                    setCell(row, 10,
+                            borrow != null ? formatAuditExcelDateTime(borrow.getExpectedReturnDate()) : null,
                             dataStyle);
                 }
                 serialSheet.createFreezePane(0, 1);
@@ -345,25 +383,21 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 }
             }
 
-            Sheet guideSheet = workbook.createSheet("Hướng dẫn");
-            Row guideHeader = guideSheet.createRow(0);
-            setCell(guideHeader, 0, "Bước", headerStyle);
-            setCell(guideHeader, 1, "Nội dung", headerStyle);
-            String[] guideLines = {
-                    "Mở sheet Scan input.",
-                    "Đặt con trỏ vào ô A2.",
-                    "Scan liên tục mã SKU BY_SERIAL hoặc mã tem lô BY_QUANTITY vào cột Mã đã quét.",
-                    "Không cần sửa các sheet Expected serials / Reference labels.",
-                    "Với BY_QUANTITY, mã tem lô dùng để đếm và tham khảo lô; kết luận chính thức theo tổng số lượng thiết bị trong kho.",
-                    "Lưu file và import lại vào hệ thống."
+            String[][] guideRows = {
+                    {"Quy ước dấu *", "Chỉ cột Mã đã quét * bắt buộc khi nhập dữ liệu scan."},
+                    {"Bước 1", "Mở sheet Scan input."},
+                    {"Bước 2", "Đặt con trỏ vào ô A2."},
+                    {"Bước 3", "Scan liên tục mã SKU BY_SERIAL hoặc mã tem lô BY_QUANTITY vào cột Mã đã quét *."},
+                    {"Bước 4", "Không sửa các sheet Expected serials / Reference labels."},
+                    {"Thiết bị đang mượn", "Trong Expected serials, SKU BORROWED không cần scan tại kho; các cột đơn mượn cho biết người đang giữ và hạn trả."},
+                    {"Lưu ý trạng thái", "BORROWED_OUTSIDE_WAREHOUSE chỉ giải thích thiết bị vắng mặt theo đơn mượn, không phải xác nhận kiểm tra vật lý thiết bị."},
+                    {"Thiết bị theo số lượng", "Với BY_QUANTITY, mã tem lô dùng để đếm và tham khảo lô; kết luận chính thức theo tổng số lượng thiết bị trong kho."},
+                    {"Hoàn tất", "Lưu file và import lại vào hệ thống."}
             };
-            for (int i = 0; i < guideLines.length; i++) {
-                Row row = guideSheet.createRow(i + 1);
-                setCell(row, 0, i + 1, dataStyle);
-                setCell(row, 1, guideLines[i], dataStyle);
-            }
-            guideSheet.autoSizeColumn(0);
-            guideSheet.autoSizeColumn(1);
+            ExcelTemplateGuideBuilder.createGuideSheet(
+                    workbook,
+                    "Hướng dẫn sử dụng template kiểm kê",
+                    guideRows);
 
             workbook.write(out);
             log.info("Exported scan template for session [{}] - {}", session.getId(), session.getName());
@@ -552,7 +586,8 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 scans);
         List<AuditSessionEquipmentReportResponse> equipmentReports = buildEquipmentReports(
                 scanSummary.getEquipments(),
-                scans);
+                scans,
+                serialContexts);
 
         int totalExpectedQuantity = equipmentReports.stream()
                 .map(AuditSessionEquipmentReportResponse::getExpectedInWarehouse)
@@ -751,11 +786,11 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         Map<UUID, EquipmentSku> skuMap = skuRepository.findAllById(skuIds).stream()
                 .collect(Collectors.toMap(EquipmentSku::getId, sku -> sku));
 
-        Set<SkuStatus> expectedWarehouseStatuses = EnumSet.of(SkuStatus.AVAILABLE);
-        Set<SkuStatus> expectedOutsideStatuses = EnumSet.of(
-                SkuStatus.BORROWED,
+        Set<SkuStatus> expectedWarehouseStatuses = EnumSet.of(
+                SkuStatus.AVAILABLE,
                 SkuStatus.RESERVED
         );
+        Set<SkuStatus> expectedOutsideStatuses = EnumSet.of(SkuStatus.BORROWED);
 
         for (AuditSessionItem item : serialItems) {
             EquipmentSku sku = skuMap.get(item.getSkuId());
@@ -1018,6 +1053,8 @@ public class AuditSessionServiceImpl implements AuditSessionService {
             return;
         }
 
+        validateNoReservedSkuIsMissing(missingSerialItems);
+
         if (submittedSkuCodes.isEmpty()) {
             throw new BadRequestException(
                     "Còn " + missingSerialItems.size()
@@ -1047,6 +1084,34 @@ public class AuditSessionServiceImpl implements AuditSessionService {
             throw new BadRequestException(
                     "Vẫn còn " + unconfirmed.size()
                             + " SKU MISSING chưa được xác nhận: " + previewLabels(unconfirmed));
+        }
+    }
+
+    /**
+     * RESERVED chỉ là giữ chỗ cho đơn mượn và thiết bị vẫn phải nằm trong kho.
+     * Không cho complete/đánh LOST trực tiếp vì sẽ làm hỏng liên kết của đơn mượn.
+     */
+    private void validateNoReservedSkuIsMissing(List<AuditSessionItem> missingSerialItems) {
+        Set<UUID> missingSkuIds = missingSerialItems.stream()
+                .map(AuditSessionItem::getSkuId)
+                .collect(Collectors.toSet());
+        Map<UUID, SkuStatus> currentStatuses = skuRepository.findAllById(missingSkuIds).stream()
+                .collect(Collectors.toMap(EquipmentSku::getId, EquipmentSku::getStatus));
+
+        List<String> missingReservedSkuCodes = missingSerialItems.stream()
+                .filter(item -> currentStatuses.get(item.getSkuId()) == SkuStatus.RESERVED)
+                .map(item -> item.getSkuCode() == null
+                        ? String.valueOf(item.getSkuId())
+                        : item.getSkuCode())
+                .sorted()
+                .toList();
+
+        if (!missingReservedSkuCodes.isEmpty()) {
+            throw new BadRequestException(
+                    "Có SKU đang RESERVED nhưng chưa được quét: "
+                            + previewLabels(missingReservedSkuCodes)
+                            + ". Thiết bị RESERVED chưa bàn giao và vẫn phải có trong kho. "
+                            + "Vui lòng xử lý hoặc đổi SKU giữ chỗ trong đơn mượn, sau đó hủy và tạo lại phiếu kiểm kê.");
         }
     }
 
@@ -1308,7 +1373,10 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     }
 
     private boolean isScanInputHeader(String value) {
-        String normalized = value.trim().toLowerCase(Locale.ROOT);
+        String normalized = value.trim()
+                .toLowerCase(Locale.ROOT)
+                .replaceFirst("\\s*\\*\\s*$", "")
+                .trim();
         return normalized.equals("mã đã quét")
                 || normalized.equals("ma da quet")
                 || normalized.equals("mã tem")
@@ -1524,7 +1592,8 @@ public class AuditSessionServiceImpl implements AuditSessionService {
 
     private List<AuditSessionEquipmentReportResponse> buildEquipmentReports(
             List<AuditSessionEquipmentScanSummaryResponse> equipmentSummaries,
-            List<AuditSessionScan> scans
+            List<AuditSessionScan> scans,
+            List<SerialAuditContext> serialContexts
     ) {
         if (equipmentSummaries == null || equipmentSummaries.isEmpty()) {
             return List.of();
@@ -1538,7 +1607,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 .filter(scan -> scan.getEquipmentId() != null)
                 .collect(Collectors.groupingBy(AuditSessionScan::getEquipmentId));
         Map<UUID, List<AuditSessionBorrowExplanationResponse>> borrowExplanations =
-                buildBorrowExplanations(equipmentIds);
+                buildBorrowExplanations(equipmentIds, serialContexts);
         Map<UUID, List<AuditSessionBatchBreakdownResponse>> batchBreakdowns =
                 buildBatchBreakdowns(scans, equipmentIds);
 
@@ -1602,20 +1671,26 @@ public class AuditSessionServiceImpl implements AuditSessionService {
     }
 
     private Map<UUID, List<AuditSessionBorrowExplanationResponse>> buildBorrowExplanations(
-            Set<UUID> equipmentIds
+            Set<UUID> equipmentIds,
+            List<SerialAuditContext> serialContexts
     ) {
         if (equipmentIds == null || equipmentIds.isEmpty()) {
             return Map.of();
         }
 
-        List<BorrowRequestDetail> details = borrowRequestDetailRepository
-                .findHandedOverOutstandingDetailsByEquipmentIds(
-                        new ArrayList<>(equipmentIds),
-                        List.of(
-                                BorrowStatus.APPROVED,
-                                BorrowStatus.BORROWED,
-                                BorrowStatus.OVERDUE,
-                                BorrowStatus.RETURNING));
+        Set<UUID> serialEquipmentIds = serialContexts == null
+                ? Set.of()
+                : serialContexts.stream()
+                        .map(context -> context.equipment().getId())
+                        .collect(Collectors.toSet());
+        List<UUID> quantityEquipmentIds = equipmentIds.stream()
+                .filter(equipmentId -> !serialEquipmentIds.contains(equipmentId))
+                .toList();
+        List<BorrowRequestDetail> details = quantityEquipmentIds.isEmpty()
+                ? List.of()
+                : borrowRequestDetailRepository.findHandedOverOutstandingDetailsByEquipmentIds(
+                        quantityEquipmentIds,
+                        ACTIVE_OUTSIDE_BORROW_STATUSES);
         Set<UUID> requesterIds = details.stream()
                 .map(BorrowRequestDetail::getBorrowRequest)
                 .filter(Objects::nonNull)
@@ -1627,13 +1702,34 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 : userRepository.findAllById(requesterIds).stream()
                         .collect(Collectors.toMap(User::getId, user -> user));
 
-        return details.stream()
+        Map<UUID, List<AuditSessionBorrowExplanationResponse>> explanations = details.stream()
                 .collect(Collectors.groupingBy(
                         detail -> detail.getEquipment().getId(),
                         LinkedHashMap::new,
                         Collectors.mapping(
                                 detail -> toBorrowExplanation(detail, userMap),
                                 Collectors.toList())));
+
+        Map<UUID, AuditSessionBorrowExplanationResponse> serialExplanations =
+                loadSerialBorrowExplanations(serialContexts);
+        if (serialContexts != null) {
+            serialContexts.stream()
+                    .filter(context -> !context.requiredToScan())
+                    .sorted(Comparator.comparing(
+                            SerialAuditContext::scanCode,
+                            Comparator.nullsLast(String::compareTo)))
+                    .forEach(context -> {
+                        AuditSessionBorrowExplanationResponse explanation =
+                                serialExplanations.get(context.item().getSkuId());
+                        if (explanation != null) {
+                            explanations.computeIfAbsent(
+                                            context.equipment().getId(),
+                                            ignored -> new ArrayList<>())
+                                    .add(explanation);
+                        }
+                    });
+        }
+        return explanations;
     }
 
     private AuditSessionBorrowExplanationResponse toBorrowExplanation(
@@ -1649,6 +1745,100 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 .requesterName(requester != null ? requester.getFullName() : null)
                 .requesterEmail(requester != null ? requester.getEmail() : null)
                 .quantity(detail.effectiveOutstandingQuantity())
+                .status(request != null ? request.getStatus() : null)
+                .expectedBorrowDate(request != null ? request.getExpectedBorrowDate() : null)
+                .expectedReturnDate(request != null ? request.getExpectedReturnDate() : null)
+                .build();
+    }
+
+    private Map<UUID, AuditSessionBorrowExplanationResponse> loadSerialBorrowExplanations(
+            List<SerialAuditContext> serialContexts
+    ) {
+        if (serialContexts == null || serialContexts.isEmpty()) {
+            return Map.of();
+        }
+
+        List<SerialAuditContext> borrowedContexts = serialContexts.stream()
+                .filter(context -> !context.requiredToScan())
+                .toList();
+        if (borrowedContexts.isEmpty()) {
+            return Map.of();
+        }
+
+        Set<UUID> borrowedSkuIds = borrowedContexts.stream()
+                .map(context -> context.item().getSkuId())
+                .collect(Collectors.toSet());
+        List<BorrowDetailSku> assignments = borrowDetailSkuRepository
+                .findActiveBorrowedAssignmentsBySkuIds(
+                        borrowedSkuIds,
+                        ACTIVE_OUTSIDE_BORROW_STATUSES);
+        Map<UUID, BorrowDetailSku> assignmentBySkuId = assignments.stream()
+                .collect(Collectors.toMap(
+                        assignment -> assignment.getEquipmentSku().getId(),
+                        assignment -> assignment,
+                        this::selectNewestBorrowAssignment,
+                        LinkedHashMap::new));
+
+        Set<UUID> requesterIds = assignments.stream()
+                .map(BorrowDetailSku::getBorrowRequestDetail)
+                .map(BorrowRequestDetail::getBorrowRequest)
+                .filter(Objects::nonNull)
+                .map(BorrowRequest::getRequesterId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<UUID, User> userMap = requesterIds.isEmpty()
+                ? Map.of()
+                : userRepository.findAllById(requesterIds).stream()
+                        .collect(Collectors.toMap(User::getId, user -> user));
+
+        Map<UUID, AuditSessionBorrowExplanationResponse> result = new LinkedHashMap<>();
+        for (SerialAuditContext context : borrowedContexts) {
+            UUID skuId = context.item().getSkuId();
+            BorrowDetailSku assignment = assignmentBySkuId.get(skuId);
+            result.put(skuId, toSerialBorrowExplanation(context, assignment, userMap));
+        }
+        return result;
+    }
+
+    private BorrowDetailSku selectNewestBorrowAssignment(
+            BorrowDetailSku first,
+            BorrowDetailSku second
+    ) {
+        OffsetDateTime firstCreatedAt = first.getBorrowRequestDetail().getBorrowRequest().getCreatedAt();
+        OffsetDateTime secondCreatedAt = second.getBorrowRequestDetail().getBorrowRequest().getCreatedAt();
+        if (firstCreatedAt == null) {
+            return second;
+        }
+        if (secondCreatedAt == null) {
+            return first;
+        }
+        return secondCreatedAt.isAfter(firstCreatedAt) ? second : first;
+    }
+
+    private AuditSessionBorrowExplanationResponse toSerialBorrowExplanation(
+            SerialAuditContext context,
+            BorrowDetailSku assignment,
+            Map<UUID, User> userMap
+    ) {
+        if (assignment == null) {
+            return AuditSessionBorrowExplanationResponse.builder()
+                    .skuId(context.item().getSkuId())
+                    .skuCode(context.item().getSkuCode())
+                    .quantity(1)
+                    .build();
+        }
+
+        BorrowRequest request = assignment.getBorrowRequestDetail().getBorrowRequest();
+        User requester = request == null ? null : userMap.get(request.getRequesterId());
+        return AuditSessionBorrowExplanationResponse.builder()
+                .skuId(context.item().getSkuId())
+                .skuCode(context.item().getSkuCode())
+                .requestId(request != null ? request.getId() : null)
+                .requestCode(request != null ? shortBorrowCode(request.getId()) : null)
+                .requesterId(request != null ? request.getRequesterId() : null)
+                .requesterName(requester != null ? requester.getFullName() : null)
+                .requesterEmail(requester != null ? requester.getEmail() : null)
+                .quantity(1)
                 .status(request != null ? request.getStatus() : null)
                 .expectedBorrowDate(request != null ? request.getExpectedBorrowDate() : null)
                 .expectedReturnDate(request != null ? request.getExpectedReturnDate() : null)
@@ -2142,6 +2332,10 @@ public class AuditSessionServiceImpl implements AuditSessionService {
         cell.setCellStyle(style);
     }
 
+    private String formatAuditExcelDateTime(OffsetDateTime value) {
+        return value == null ? null : AUDIT_EXCEL_DATE_TIME_FORMAT.format(value);
+    }
+
     private record SerialAuditContext(
             AuditSessionItem item,
             Equipment equipment
@@ -2487,7 +2681,8 @@ public class AuditSessionServiceImpl implements AuditSessionService {
 
     /**
      * Tạo AuditSessionItem cho từng SKU trong phạm vi kiểm kê kho.
-     * AVAILABLE cần scan; BORROWED/RESERVED được auto-confirm để giải thích hàng đang ngoài kho.
+     * AVAILABLE/RESERVED vẫn ở trong kho nên cần scan.
+     * Chỉ BORROWED đã bàn giao ra ngoài kho mới được auto-confirm.
      * DAMAGED/MAINTENANCE/LOST không thuộc phạm vi kiểm kê kho khả dụng.
      */
     private List<AuditSessionItem> buildBySerialItems(UUID sessionId, Equipment equipment) {
@@ -2495,8 +2690,7 @@ public class AuditSessionServiceImpl implements AuditSessionService {
                 .findByEquipmentIdAndStatusIn(equipment.getId(), SERIAL_AUDIT_SCOPE_STATUSES);
 
         return skus.stream().map(sku -> {
-            boolean autoConfirmed = sku.getStatus() == SkuStatus.BORROWED
-                    || sku.getStatus() == SkuStatus.RESERVED;
+            boolean autoConfirmed = sku.getStatus() == SkuStatus.BORROWED;
             return AuditSessionItem.builder()
                     .sessionId(sessionId)
                     .equipmentId(equipment.getId())

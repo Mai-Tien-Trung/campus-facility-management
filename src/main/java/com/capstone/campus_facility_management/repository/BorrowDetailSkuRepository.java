@@ -1,5 +1,6 @@
 package com.capstone.campus_facility_management.repository;
 
+import com.capstone.campus_facility_management.common.enums.BorrowStatus;
 import com.capstone.campus_facility_management.dto.response.SkuBorrowContextRow;
 import com.capstone.campus_facility_management.entity.BorrowDetailSku;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -69,4 +70,29 @@ public interface BorrowDetailSkuRepository extends JpaRepository<BorrowDetailSku
             ORDER BY sku.id ASC, r.createdAt ASC
             """)
     List<SkuBorrowContextRow> findBorrowContextRowsBySkuIds(@Param("skuIds") Collection<UUID> skuIds);
+
+    /**
+     * Liên kết hiện tại giữa một SKU đã ra khỏi kho và người đang giữ nó.
+     * Chỉ lấy dòng đã bàn giao, chưa trả và thuộc đơn còn hiệu lực; không lấy lịch sử cũ.
+     */
+    @Query("""
+            SELECT ds FROM BorrowDetailSku ds
+            JOIN FETCH ds.equipmentSku sku
+            JOIN FETCH sku.equipment e
+            JOIN FETCH ds.borrowRequestDetail d
+            JOIN FETCH d.borrowRequest r
+            WHERE sku.id IN :skuIds
+              AND sku.status = com.capstone.campus_facility_management.common.enums.SkuStatus.BORROWED
+              AND r.status IN :statuses
+              AND d.confirmedByAdmin = true
+              AND d.disapprovedByAdmin = false
+              AND d.handoverConfirmedByAdmin = true
+              AND d.returnConfirmedByAdmin = false
+              AND ds.returnConfirmedByAdmin = false
+            ORDER BY sku.id ASC, r.createdAt DESC
+            """)
+    List<BorrowDetailSku> findActiveBorrowedAssignmentsBySkuIds(
+            @Param("skuIds") Collection<UUID> skuIds,
+            @Param("statuses") Collection<BorrowStatus> statuses
+    );
 }

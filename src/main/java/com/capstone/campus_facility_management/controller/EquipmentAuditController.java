@@ -1,10 +1,8 @@
 package com.capstone.campus_facility_management.controller;
 
 import com.capstone.campus_facility_management.common.ApiResponse;
-import com.capstone.campus_facility_management.dto.request.CreateAuditRequest;
 import com.capstone.campus_facility_management.dto.response.AuditResponse;
 import com.capstone.campus_facility_management.service.EquipmentAuditService;
-import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -40,15 +38,5 @@ public class EquipmentAuditController {
                 return ResponseEntity.ok(
                                 ApiResponse.ok(auditService.getAuditsByEquipment(id),
                                                 "Equipment audit history retrieved successfully."));
-        }
-
-        // ── API #24: POST /api/v1/equipments/audits ───────────────────────────
-        @PostMapping("/api/v1/equipments/audits")
-        @PreAuthorize("hasRole('ADMIN')")
-        public ResponseEntity<ApiResponse<AuditResponse>> createAudit(
-                        @Valid @RequestBody CreateAuditRequest request) {
-                AuditResponse response = auditService.createAudit(request);
-                return ResponseEntity.status(201)
-                                .body(ApiResponse.ok(response, "Audit record created successfully."));
         }
 }

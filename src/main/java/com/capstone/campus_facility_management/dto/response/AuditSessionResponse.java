@@ -42,7 +42,7 @@ public class AuditSessionResponse {
     private long pendingItems;
 
     /**
-     * Số items hệ thống tự xác nhận (SKU đang BORROWED/RESERVED).
+     * Số items hệ thống tự xác nhận (SKU đang BORROWED).
      * is_auto_confirmed = true. Admin không cần quét các item này.
      */
     private long autoConfirmedItems;

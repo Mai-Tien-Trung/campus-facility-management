@@ -5,6 +5,7 @@ import com.capstone.campus_facility_management.dto.request.CreateUserRequest;
 import com.capstone.campus_facility_management.dto.response.ImportResultResponse;
 import com.capstone.campus_facility_management.dto.response.UserResponse;
 import com.capstone.campus_facility_management.service.AdminUserService;
+import com.capstone.campus_facility_management.utils.ExcelTemplateGuideBuilder;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -125,12 +126,20 @@ public class AdminUserController {
             CellStyle headerStyle = workbook.createCellStyle();
             Font font = workbook.createFont();
             font.setBold(true);
+            font.setColor(IndexedColors.WHITE.getIndex());
             headerStyle.setFont(font);
+            headerStyle.setFillForegroundColor(IndexedColors.DARK_BLUE.getIndex());
+            headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            headerStyle.setAlignment(HorizontalAlignment.CENTER);
+            headerStyle.setBorderBottom(BorderStyle.THIN);
+            headerStyle.setBorderTop(BorderStyle.THIN);
+            headerStyle.setBorderLeft(BorderStyle.THIN);
+            headerStyle.setBorderRight(BorderStyle.THIN);
 
             // Header row
             Row header = sheet.createRow(0);
             Cell headerCell = header.createCell(0);
-            headerCell.setCellValue("Email (@fe.edu.vn or @fpt.edu.vn)");
+            headerCell.setCellValue("Email * (@fe.edu.vn hoặc @fpt.edu.vn)");
             headerCell.setCellStyle(headerStyle);
 
             // Dòng mẫu
@@ -140,23 +149,18 @@ public class AdminUserController {
             // Auto-size cột A
             sheet.autoSizeColumn(0);
 
-            Sheet guideSheet = workbook.createSheet("Huong dan");
-            Row guideTitle = guideSheet.createRow(0);
-            Cell guideTitleCell = guideTitle.createCell(0);
-            guideTitleCell.setCellValue("Huong dan import tai khoan giang vien");
-            guideTitleCell.setCellStyle(headerStyle);
-
-            String[] guideLines = {
-                    "1. Nhap email giang vien vao cot A cua sheet Users.",
-                    "2. Moi dong la mot tai khoan.",
-                    "3. Domain hop le: @fe.edu.vn hoac @fpt.edu.vn.",
-                    "4. Khong doi ten sheet Users va khong xoa dong header.",
-                    "5. Tai khoan moi tao se can giang vien thiet lap lan dau sau khi dang nhap."
+            String[][] guideRows = {
+                    {"Quy ước dấu *", "Chỉ các cột có dấu * mới bắt buộc phải điền."},
+                    {"Dữ liệu cần nhập", "Nhập email giảng viên vào cột A của sheet Users."},
+                    {"Mỗi dòng", "Mỗi dòng tương ứng với một tài khoản."},
+                    {"Domain hợp lệ", "Chỉ chấp nhận @fe.edu.vn hoặc @fpt.edu.vn."},
+                    {"Cấu trúc file", "Không đổi tên sheet Users và không xoá dòng tiêu đề."},
+                    {"Sau khi import", "Tài khoản mới tạo sẽ cần giảng viên thiết lập lần đầu sau khi đăng nhập."}
             };
-            for (int i = 0; i < guideLines.length; i++) {
-                guideSheet.createRow(i + 2).createCell(0).setCellValue(guideLines[i]);
-            }
-            guideSheet.autoSizeColumn(0);
+            ExcelTemplateGuideBuilder.createGuideSheet(
+                    workbook,
+                    "Hướng dẫn import tài khoản giảng viên",
+                    guideRows);
 
             workbook.write(response.getOutputStream());
         }

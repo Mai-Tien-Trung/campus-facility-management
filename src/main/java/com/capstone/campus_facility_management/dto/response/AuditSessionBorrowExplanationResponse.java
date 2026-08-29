@@ -11,6 +11,13 @@ import java.util.UUID;
 @Builder
 public class AuditSessionBorrowExplanationResponse {
 
+    /**
+     * Có giá trị với thiết bị BY_SERIAL để chỉ rõ cá thể nào đang ở ngoài kho.
+     * NULL với thiết bị BY_QUANTITY vì phần giải thích được gom theo số lượng.
+     */
+    private UUID skuId;
+    private String skuCode;
+
     private UUID requestId;
     private String requestCode;
     private UUID requesterId;
