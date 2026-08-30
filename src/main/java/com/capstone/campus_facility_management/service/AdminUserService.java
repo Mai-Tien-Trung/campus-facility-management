@@ -2,6 +2,7 @@ package com.capstone.campus_facility_management.service;
 
 import com.capstone.campus_facility_management.dto.request.CreateUserRequest;
 import com.capstone.campus_facility_management.dto.response.ImportResultResponse;
+import com.capstone.campus_facility_management.dto.response.AdminUserSummaryResponse;
 import com.capstone.campus_facility_management.dto.response.UserResponse;
 import org.springframework.data.domain.Page;
 import org.springframework.web.multipart.MultipartFile;
@@ -16,6 +17,8 @@ public interface AdminUserService {
     ImportResultResponse importFromExcel(MultipartFile file) throws IOException;
 
     List<UserResponse> getAllUsers();
+
+    AdminUserSummaryResponse getSummary();
 
     /**
      * Danh sách giảng viên cho màn quản trị: phân trang, tìm kiếm, lọc và sort.
@@ -33,6 +36,7 @@ public interface AdminUserService {
             String field,
             Boolean active,
             Boolean mustChangePassword,
+            String role,
             int page,
             int size,
             String sort);

@@ -62,6 +62,7 @@ public class AuthServiceImpl implements AuthService {
                     .userId(user.getId().toString())
                     .email(user.getEmail())
                     .role(user.getRole())
+                    .isSuperAdmin(user.isSuperAdmin())
                     .build();
         }
 
@@ -269,6 +270,7 @@ public class AuthServiceImpl implements AuthService {
                 .avatarUrl(user.getAvatarUrl())
                 .phoneNumber(user.getPhoneNumber())
                 .role(user.getRole())
+                .isSuperAdmin(user.isSuperAdmin())
                 .isActive(user.isActive())
                 .mustChangePassword(user.isMustChangePassword())
                 .createdAt(user.getCreatedAt())
@@ -296,6 +298,7 @@ public class AuthServiceImpl implements AuthService {
                 .email(user.getEmail())
                 .fullName(user.getFullName())
                 .role(user.getRole())
+                .isSuperAdmin(user.isSuperAdmin())
                 .build();
     }
 

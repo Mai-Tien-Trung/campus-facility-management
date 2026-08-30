@@ -15,4 +15,13 @@ public class CreateUserRequest {
             message = "Email must end with @fe.edu.vn or @fpt.edu.vn"
     )
     private String email;
+
+    @Pattern(
+            regexp = "(?i)^(USER|ADMIN)$",
+            message = "Role must be USER or ADMIN."
+    )
+    private String role = "USER";
+
+    /** Chỉ được true khi role là ADMIN. */
+    private Boolean isSuperAdmin = false;
 }

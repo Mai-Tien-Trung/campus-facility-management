@@ -3,6 +3,7 @@ package com.capstone.campus_facility_management.controller;
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.dto.request.CreateUserRequest;
 import com.capstone.campus_facility_management.dto.response.ImportResultResponse;
+import com.capstone.campus_facility_management.dto.response.AdminUserSummaryResponse;
 import com.capstone.campus_facility_management.dto.response.UserResponse;
 import com.capstone.campus_facility_management.service.AdminUserService;
 import com.capstone.campus_facility_management.utils.ExcelTemplateGuideBuilder;
@@ -40,6 +41,12 @@ public class AdminUserController {
         return ResponseEntity.ok(ApiResponse.ok(users, "Users retrieved successfully."));
     }
 
+    @GetMapping("/summary")
+    public ResponseEntity<ApiResponse<AdminUserSummaryResponse>> getSummary() {
+        return ResponseEntity.ok(ApiResponse.ok(
+                adminUserService.getSummary(), "Account summary retrieved successfully."));
+    }
+
     // Danh sách giảng viên cho màn quản trị: phân trang, tìm kiếm, lọc, sắp xếp
     @GetMapping("/page")
     public ResponseEntity<ApiResponse<Page<UserResponse>>> getUsersPage(
@@ -47,16 +54,18 @@ public class AdminUserController {
             @RequestParam(defaultValue = "all") String field,
             @RequestParam(required = false) Boolean active,
             @RequestParam(required = false) Boolean mustChangePassword,
+            @RequestParam(required = false) String role,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(defaultValue = "fullName,asc") String sort) {
         Page<UserResponse> users = adminUserService.searchUsersPage(
-                keyword, field, active, mustChangePassword, page, size, sort);
+                keyword, field, active, mustChangePassword, role, page, size, sort);
         return ResponseEntity.ok(ApiResponse.ok(users, "Users retrieved successfully."));
     }
 
     // Tạo 1 tài khoản giảng viên
     @PostMapping
+    @PreAuthorize("@adminAccountPermission.isSuperAdmin(authentication)")
     public ResponseEntity<ApiResponse<UserResponse>> createUser(
             @Valid @RequestBody CreateUserRequest request) {
         UserResponse user = adminUserService.createUser(request);
@@ -66,6 +75,7 @@ public class AdminUserController {
 
     // Import hàng loạt từ Excel
     @PostMapping("/import")
+    @PreAuthorize("@adminAccountPermission.isSuperAdmin(authentication)")
     public ResponseEntity<ApiResponse<ImportResultResponse>> importFromExcel(
             @RequestParam("file") MultipartFile file) throws IOException {
 
@@ -89,6 +99,7 @@ public class AdminUserController {
 
     // Khoá / mở khoá tài khoản
     @PatchMapping("/{id}/toggle-active")
+    @PreAuthorize("@adminAccountPermission.isSuperAdmin(authentication)")
     public ResponseEntity<ApiResponse<UserResponse>> toggleActive(@PathVariable UUID id) {
         UserResponse user = adminUserService.toggleActive(id);
         String msg = user.isActive() ? "Account unlocked." : "Account locked.";
@@ -97,6 +108,7 @@ public class AdminUserController {
 
     // Admin reset mật khẩu về mặc định "1"
     @PatchMapping("/{id}/reset-password")
+    @PreAuthorize("@adminAccountPermission.isSuperAdmin(authentication)")
     public ResponseEntity<ApiResponse<UserResponse>> resetPassword(@PathVariable UUID id) {
         UserResponse user = adminUserService.resetPassword(id);
         return ResponseEntity.ok(ApiResponse.ok(user,
@@ -105,6 +117,7 @@ public class AdminUserController {
 
     // Upload / thay thế avatar của user
     @PatchMapping(value = "/{id}/avatar", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("@adminAccountPermission.isSuperAdmin(authentication)")
     public ResponseEntity<ApiResponse<UserResponse>> uploadAvatar(
             @PathVariable UUID id,
             @RequestParam("file") MultipartFile file) {
