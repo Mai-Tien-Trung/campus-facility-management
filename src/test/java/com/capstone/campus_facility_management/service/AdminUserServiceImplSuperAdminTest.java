@@ -18,7 +18,6 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
@@ -45,7 +44,7 @@ class AdminUserServiceImplSuperAdminTest {
     }
 
     @Test
-    void createsSuperAdminWhenExplicitlyRequested() {
+    void alwaysCreatesAdminAsSubAdminEvenWhenLegacyFlagIsTrue() {
         CreateUserRequest request = new CreateUserRequest();
         request.setEmail("NEW.ADMIN@FPT.EDU.VN");
         request.setRole("ADMIN");
@@ -54,7 +53,7 @@ class AdminUserServiceImplSuperAdminTest {
         UserResponse response = service.createUser(request);
 
         assertEquals("admin", response.getRole());
-        assertTrue(response.isSuperAdmin());
+        assertFalse(response.isSuperAdmin());
         assertEquals("new.admin@fpt.edu.vn", response.getEmail());
     }
 

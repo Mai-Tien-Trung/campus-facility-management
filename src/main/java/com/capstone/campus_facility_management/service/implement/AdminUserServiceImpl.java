@@ -66,8 +66,6 @@ public class AdminUserServiceImpl implements AdminUserService {
         String role = request.getRole() == null
                 ? "user"
                 : request.getRole().trim().toLowerCase(Locale.ROOT);
-        boolean isSuperAdmin = "admin".equals(role)
-                && Boolean.TRUE.equals(request.getIsSuperAdmin());
 
         if (userRepository.existsByEmail(email)) {
             throw new ConflictException("Email " + email + " is already registered.");
@@ -77,7 +75,9 @@ public class AdminUserServiceImpl implements AdminUserService {
                 .email(email)
                 .passwordHash(passwordEncoder.encode(DEFAULT_PASSWORD))
                 .role(role)
-                .isSuperAdmin(isSuperAdmin)
+                // Super Admin chính chỉ được cấp bằng migration/quản trị DB.
+                // Tài khoản Admin tạo qua API luôn là Sub Admin.
+                .isSuperAdmin(false)
                 .isActive(true)
                 .mustChangePassword(true)
                 .build();

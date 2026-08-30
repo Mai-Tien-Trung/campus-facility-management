@@ -1,5 +1,6 @@
 package com.capstone.campus_facility_management.dto.request;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -22,6 +23,10 @@ public class CreateUserRequest {
     )
     private String role = "USER";
 
-    /** Chỉ được true khi role là ADMIN. */
+    /**
+     * Trường tương thích ngược, không nhận từ JSON và không được service sử dụng.
+     * Mọi Admin tạo qua API đều là Sub Admin.
+     */
+    @JsonIgnore
     private Boolean isSuperAdmin = false;
 }
