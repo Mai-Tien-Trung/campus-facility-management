@@ -14,6 +14,7 @@ import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.BookingExtensionRequestRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
+import com.capstone.campus_facility_management.service.VenueInAppNotificationService;
 import com.capstone.campus_facility_management.service.implement.BookingExtensionServiceImpl;
 import com.capstone.campus_facility_management.utils.Validators.VenueBookingValidator;
 import org.junit.jupiter.api.AfterEach;
@@ -42,6 +43,7 @@ class BookingExtensionServiceImplTest {
     @Mock private VenueBookingRepository bookingRepository;
     @Mock private VenueBookingProperties venueBookingProperties;
     @Mock private UserBlacklistService blacklistService;
+    @Mock private VenueInAppNotificationService venueInAppNotificationService;
 
     private BookingExtensionServiceImpl service;
     private Clock fixedClock;
@@ -132,7 +134,8 @@ class BookingExtensionServiceImplTest {
         fixedClock = Clock.fixed(fixedNow, ZoneOffset.UTC);
 
         service = new BookingExtensionServiceImpl(
-                extensionRepository, bookingRepository, venueBookingProperties, fixedClock, blacklistService);
+                extensionRepository, bookingRepository, venueBookingProperties, fixedClock,
+                blacklistService, venueInAppNotificationService);
 
         userId = UUID.randomUUID();
         bookingId = 1;
@@ -334,6 +337,7 @@ class BookingExtensionServiceImplTest {
             ArgumentCaptor<VenueBooking> captor = ArgumentCaptor.forClass(VenueBooking.class);
             verify(bookingRepository).save(captor.capture());
             assertEquals(Instant.parse("2026-07-20T11:00:00Z"), captor.getValue().getEndTime());
+            verify(venueInAppNotificationService).notifyRequesterExtensionDecision(any(), eq(true));
         }
     }
 
@@ -369,6 +373,8 @@ class BookingExtensionServiceImplTest {
                 assertEquals("Tự động từ chối: booking đã bị hủy", saved.getAdminNote());
                 assertNotNull(saved.getDecidedAt());
             }
+            verify(venueInAppNotificationService, times(2))
+                    .notifyRequesterExtensionDecision(any(), eq(false));
         }
 
         @Test
@@ -471,7 +477,8 @@ class BookingExtensionServiceImplTest {
             Clock pastClock = Clock.fixed(Instant.parse("2026-07-22T00:00:00Z"), ZoneOffset.UTC);
             BookingExtensionServiceImpl lateService =
                     new BookingExtensionServiceImpl(
-                            extensionRepository, bookingRepository, venueBookingProperties, pastClock, blacklistService);
+                            extensionRepository, bookingRepository, venueBookingProperties, pastClock,
+                            blacklistService, venueInAppNotificationService);
 
             VenueBooking pastBooking = booking(bookingId,
                     VenueBookingStatus.CONFIRMED, VenueCheckInStatus.CHECKED_IN,
@@ -507,6 +514,7 @@ class BookingExtensionServiceImplTest {
                     ext.getId(), UUID.randomUUID(), false, note);
 
             assertEquals(BookingExtensionRequest.ExtensionStatus.REJECTED, response.getStatus());
+            verify(venueInAppNotificationService).notifyRequesterExtensionDecision(any(), eq(false));
         }
 
         // Admin note null
@@ -691,7 +699,8 @@ class BookingExtensionServiceImplTest {
             Clock graceClock = Clock.fixed(Instant.parse("2026-07-20T08:20:00Z"), ZoneOffset.UTC);
             BookingExtensionServiceImpl graceService =
                     new BookingExtensionServiceImpl(
-                            extensionRepository, bookingRepository, venueBookingProperties, graceClock, blacklistService);
+                            extensionRepository, bookingRepository, venueBookingProperties, graceClock,
+                            blacklistService, venueInAppNotificationService);
 
             when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(notCheckedInBooking));
             when(extensionRepository.existsByBookingIdAndStatus(any(), any())).thenReturn(false);
@@ -712,7 +721,8 @@ class BookingExtensionServiceImplTest {
             Clock graceClock = Clock.fixed(Instant.parse("2026-07-20T08:05:00Z"), ZoneOffset.UTC);
             BookingExtensionServiceImpl graceService =
                     new BookingExtensionServiceImpl(
-                            extensionRepository, bookingRepository, venueBookingProperties, graceClock, blacklistService);
+                            extensionRepository, bookingRepository, venueBookingProperties, graceClock,
+                            blacklistService, venueInAppNotificationService);
 
             when(bookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
             when(extensionRepository.existsByBookingIdAndStatus(any(), any())).thenReturn(false);

@@ -38,7 +38,8 @@ public class InAppNotification {
     @Column(name = "ref_id")
     private UUID refId;
 
-    @Column(name = "ref_type", length = 10)
+    /** borrow | extension | venue | venue_ext — nới 20 để chứa mã venue. */
+    @Column(name = "ref_type", length = 20)
     private String refType;
 
     @Builder.Default

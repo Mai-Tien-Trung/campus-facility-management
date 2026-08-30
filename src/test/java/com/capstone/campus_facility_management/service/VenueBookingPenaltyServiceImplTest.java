@@ -158,6 +158,7 @@ class VenueBookingPenaltyServiceImplTest {
         VenueBooking booking = bookingEntity();
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(user));
         when(venueBookingRepository.findById(BOOKING_ID)).thenReturn(Optional.of(booking));
+        when(penaltyRepository.existsByVenueBooking_Id(BOOKING_ID)).thenReturn(false);
 
         service.applyNoShowPenalty(USER_ID, BOOKING_ID, 15);
 
@@ -186,6 +187,32 @@ class VenueBookingPenaltyServiceImplTest {
         when(venueBookingRepository.findById(BOOKING_ID)).thenReturn(Optional.empty());
         assertThrows(com.capstone.campus_facility_management.exception.ResourceNotFoundException.class,
                 () -> service.applyNoShowPenalty(USER_ID, BOOKING_ID, 5));
+    }
+
+    @Test
+    void applyNoShowPenalty_daPhatBookingNay_boQuaKhongTruThem() {
+        User user = userWithCredits(100);
+        VenueBooking booking = bookingEntity();
+        when(userRepository.findById(USER_ID)).thenReturn(Optional.of(user));
+        when(venueBookingRepository.findById(BOOKING_ID)).thenReturn(Optional.of(booking));
+        when(penaltyRepository.existsByVenueBooking_Id(BOOKING_ID)).thenReturn(true);
+
+        service.applyNoShowPenalty(USER_ID, BOOKING_ID, 30);
+
+        assertEquals(100, user.getCredibilityTokens());
+        verify(penaltyRepository, never()).save(any());
+        verify(userRepository, never()).save(any());
+        verify(blacklistService, never()).syncBlacklistOnCredibilityChange(any());
+    }
+
+    @Test
+    void applyPenalty_khongChoDiemAm() {
+        User user = userWithCredits(5);
+        Instant expiresAt = Instant.now().plus(30, ChronoUnit.DAYS);
+
+        service.applyPenalty(user, bookingEntity(), 10, "NO_SHOW", expiresAt);
+
+        assertEquals(0, user.getCredibilityTokens());
     }
 
     // ─── getEffectiveCredibilityTokens ────────────────────────────────────────
@@ -240,6 +267,25 @@ class VenueBookingPenaltyServiceImplTest {
         verify(userRepository, times(1)).save(user);
         verify(penaltyRepository, times(1)).save(penalty);
         verify(blacklistService, times(1)).syncBlacklistOnCredibilityChange(USER_ID);
+    }
+
+    @Test
+    void restorePenaltyById_khongVuotTran100() {
+        User user = userWithCredits(100);
+        VenueBookingPenalty penalty = VenueBookingPenalty.builder()
+                .user(user)
+                .tokensDeducted(10)
+                .reason("NO_SHOW")
+                .expiresAt(Instant.now().plus(30, ChronoUnit.DAYS))
+                .isRestored(false)
+                .build();
+        ReflectionTestUtils.setField(penalty, "id", UUID.randomUUID());
+        when(penaltyRepository.findById(penalty.getId())).thenReturn(Optional.of(penalty));
+
+        service.restorePenaltyById(penalty.getId());
+
+        assertEquals(100, user.getCredibilityTokens());
+        assertEquals(true, penalty.getIsRestored());
     }
 
     @Test
@@ -607,6 +653,20 @@ class VenueBookingPenaltyServiceImplTest {
         verify(equipmentBorrowPenaltyRepository, times(1)).save(p);
         // Điểm lên lại có thể vượt ngưỡng -> phải đồng bộ danh sách đen.
         verify(blacklistService, times(1)).syncBlacklistOnCredibilityChange(USER_ID);
+    }
+
+    @Test
+    void restorePenaltyById_viPhamThietBi_khongVuotTran100() {
+        User user = userWithCredits(100);
+        EquipmentBorrowPenalty p = borrowPenalty(user, 10, false);
+
+        when(penaltyRepository.findById(p.getId())).thenReturn(Optional.empty());
+        when(equipmentBorrowPenaltyRepository.findById(p.getId())).thenReturn(Optional.of(p));
+
+        service.restorePenaltyById(p.getId());
+
+        assertEquals(100, user.getCredibilityTokens());
+        assertTrue(p.getIsRestored());
     }
 
     @Test

@@ -19,6 +19,7 @@ import com.capstone.campus_facility_management.service.BookingExtensionService;
 import com.capstone.campus_facility_management.service.EmailService;
 import com.capstone.campus_facility_management.service.UserBlacklistService;
 import com.capstone.campus_facility_management.service.VenueBookingService;
+import com.capstone.campus_facility_management.service.VenueInAppNotificationService;
 import com.capstone.campus_facility_management.utils.Validators.VenueBookingValidator;
 import com.capstone.campus_facility_management.config.VenueBookingProperties;
 import com.capstone.campus_facility_management.common.enums.VenueEmailType;
@@ -61,6 +62,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
     private final UserBlacklistService blacklistService;
     private final BookingExtensionService extensionService;
     private final EmailService emailService;
+    private final VenueInAppNotificationService venueInAppNotificationService;
     private final VenueBookingProperties venueBookingProperties;
     private final Clock clock;
 
@@ -71,6 +73,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
             UserBlacklistService blacklistService,
             BookingExtensionService extensionService,
             EmailService emailService,
+            VenueInAppNotificationService venueInAppNotificationService,
             VenueBookingProperties venueBookingProperties,
             Clock clock) {
         this.venueBookingRepository = venueBookingRepository;
@@ -79,6 +82,7 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         this.blacklistService = blacklistService;
         this.extensionService = extensionService;
         this.emailService = emailService;
+        this.venueInAppNotificationService = venueInAppNotificationService;
         this.venueBookingProperties = venueBookingProperties;
         this.clock = clock;
     }
@@ -165,6 +169,8 @@ public class VenueBookingServiceImpl implements VenueBookingService {
 
         // Send confirmation email to user
         sendBookingConfirmationEmail(saved, user, venue);
+        // In-app + SSE cho admin — chuông và badge "Quản lý sảnh"
+        notifyAdminsNewBookingQuietly(saved);
 
         return toResponse(saved);
     }
@@ -775,6 +781,16 @@ public class VenueBookingServiceImpl implements VenueBookingService {
             );
         } catch (Exception e) {
             log.error("[Email] sendBookingConfirmationEmail failed for booking {}: {}",
+                    booking.getId(), e.getMessage());
+        }
+    }
+
+    /** Thông báo admin không được làm fail tạo booking. */
+    private void notifyAdminsNewBookingQuietly(VenueBooking booking) {
+        try {
+            venueInAppNotificationService.notifyAdminsNewBooking(booking);
+        } catch (Exception e) {
+            log.error("[InApp] notifyAdminsNewBooking failed for booking {}: {}",
                     booking.getId(), e.getMessage());
         }
     }

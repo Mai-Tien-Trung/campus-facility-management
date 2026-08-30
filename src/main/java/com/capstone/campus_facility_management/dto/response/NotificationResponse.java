@@ -34,5 +34,10 @@ public class NotificationResponse {
     @JsonProperty("isRead")
     private boolean isRead;
     private UUID referenceId;
+    /**
+     * Id đặt sảnh (Integer) — không nhét được vào {@code referenceId} (UUID).
+     * Có với thông báo gia hạn sảnh để FE nhảy thẳng {@code /user/bookings/{bookingId}}.
+     */
+    private Integer bookingId;
     private OffsetDateTime createdAt;
 }

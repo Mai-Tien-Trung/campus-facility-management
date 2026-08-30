@@ -17,6 +17,7 @@ import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
 import com.capstone.campus_facility_management.repository.VenueRepository;
 import com.capstone.campus_facility_management.service.EmailService;
+import com.capstone.campus_facility_management.service.VenueInAppNotificationService;
 import com.capstone.campus_facility_management.service.implement.VenueBookingServiceImpl;
 import com.capstone.campus_facility_management.utils.Validators.VenueBookingValidator;
 import org.springframework.security.access.AccessDeniedException;
@@ -54,6 +55,7 @@ class VenueBookingServiceImplTest {
     @Mock private UserBlacklistService blacklistService;
     @Mock private BookingExtensionService extensionService;
     @Mock private EmailService emailService;
+    @Mock private VenueInAppNotificationService venueInAppNotificationService;
 
     private VenueBookingServiceImpl service;
     private final Clock clock = Clock.fixed(
@@ -75,6 +77,7 @@ class VenueBookingServiceImplTest {
                 blacklistService,
                 extensionService,
                 emailService,
+                venueInAppNotificationService,
                 props,
                 clock
         );

@@ -14,6 +14,7 @@ import com.capstone.campus_facility_management.repository.BookingExtensionReques
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
 import com.capstone.campus_facility_management.service.BookingExtensionService;
 import com.capstone.campus_facility_management.service.UserBlacklistService;
+import com.capstone.campus_facility_management.service.VenueInAppNotificationService;
 import com.capstone.campus_facility_management.utils.Validators.VenueBookingValidator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
@@ -36,6 +37,7 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
     private final VenueBookingProperties venueBookingProperties;
     private final Clock clock;
     private final UserBlacklistService blacklistService;
+    private final VenueInAppNotificationService venueInAppNotificationService;
 
     /**
      * Lombok-generated constructor for Spring DI; kept explicit so the
@@ -46,12 +48,14 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
             VenueBookingRepository bookingRepository,
             VenueBookingProperties venueBookingProperties,
             Clock clock,
-            UserBlacklistService blacklistService) {
+            UserBlacklistService blacklistService,
+            VenueInAppNotificationService venueInAppNotificationService) {
         this.extensionRepository = extensionRepository;
         this.bookingRepository = bookingRepository;
         this.venueBookingProperties = venueBookingProperties;
         this.clock = clock;
         this.blacklistService = blacklistService;
+        this.venueInAppNotificationService = venueInAppNotificationService;
     }
 
     @Override
@@ -152,6 +156,14 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
 
         BookingExtensionRequest saved = extensionRepository.save(extension);
         log.info("Extension request submitted for booking {} by user {}", bookingId, userId);
+        // Touch LAZY venue/user trước REQUIRES_NEW — session hiện tại còn mở.
+        if (booking.getVenue() != null) {
+            booking.getVenue().getName();
+        }
+        if (booking.getUser() != null) {
+            booking.getUser().getFullName();
+        }
+        notifyAdminsNewExtensionQuietly(saved);
 
         return toResponse(saved);
     }
@@ -219,6 +231,8 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
         extension.setAdminNote(decision.getNote());
 
         BookingExtensionRequest saved = extensionRepository.save(extension);
+        touchExtensionForNotify(saved);
+        notifyRequesterExtensionDecisionQuietly(saved, approve);
         return toResponse(saved);
     }
 
@@ -232,9 +246,11 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
             ext.setStatus(BookingExtensionRequest.ExtensionStatus.REJECTED);
             ext.setDecidedAt(now);
             ext.setAdminNote(reason);
-            extensionRepository.save(ext);
+            BookingExtensionRequest saved = extensionRepository.save(ext);
             log.info("Auto-rejected extension {} for booking {} — reason: {}",
                     ext.getId(), bookingId, reason);
+            touchExtensionForNotify(saved);
+            notifyRequesterExtensionDecisionQuietly(saved, false);
         }
     }
 
@@ -309,6 +325,39 @@ public class BookingExtensionServiceImpl implements BookingExtensionService {
         return extensionRepository.findByBookingId(bookingId).stream()
                 .map(this::toResponse)
                 .toList();
+    }
+
+    /** Touch LAZY venue/user trước REQUIRES_NEW — session hiện tại còn mở. */
+    private void touchExtensionForNotify(BookingExtensionRequest extension) {
+        VenueBooking booking = extension.getBooking();
+        if (booking != null && booking.getVenue() != null) {
+            booking.getVenue().getName();
+        }
+        if (extension.getUser() != null) {
+            extension.getUser().getFullName();
+        } else if (booking != null && booking.getUser() != null) {
+            booking.getUser().getFullName();
+        }
+    }
+
+    /** Thông báo admin không được làm fail gửi yêu cầu gia hạn. */
+    private void notifyAdminsNewExtensionQuietly(BookingExtensionRequest extension) {
+        try {
+            venueInAppNotificationService.notifyAdminsNewExtension(extension);
+        } catch (Exception e) {
+            log.error("[InApp] notifyAdminsNewExtension failed for extension {}: {}",
+                    extension.getId(), e.getMessage());
+        }
+    }
+
+    /** Thông báo giảng viên không được làm fail duyệt/từ chối. */
+    private void notifyRequesterExtensionDecisionQuietly(BookingExtensionRequest extension, boolean approved) {
+        try {
+            venueInAppNotificationService.notifyRequesterExtensionDecision(extension, approved);
+        } catch (Exception e) {
+            log.error("[InApp] notifyRequesterExtensionDecision failed for extension {}: {}",
+                    extension.getId(), e.getMessage());
+        }
     }
 
     // ─── Mapper ───────────────────────────────────────────────────────────────

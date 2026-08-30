@@ -31,7 +31,17 @@ public enum InAppNotificationType {
     HANDOVER_REQUESTED(Audience.USER, "Yêu cầu nhận bàn giao thiết bị"),
     HANDOVER_ACCEPTED(Audience.USER, "Yêu cầu bàn giao đã được chấp nhận"),
     HANDOVER_REJECTED(Audience.USER, "Yêu cầu bàn giao đã bị từ chối"),
-    HANDOVER_SHORTAGE(Audience.ADMIN, "Thiếu hàng sau bàn giao A→B");
+    HANDOVER_SHORTAGE(Audience.ADMIN, "Thiếu hàng sau bàn giao A→B"),
+
+    /** Admin — giảng viên vừa đặt sảnh (tự CONFIRMED). */
+    NEW_VENUE_BOOKING(Audience.ADMIN, "Có đặt sảnh mới"),
+    /** Admin — giảng viên gửi yêu cầu gia hạn sảnh, chờ duyệt. */
+    NEW_EXTENSION_REQUEST(Audience.ADMIN, "Yêu cầu gia hạn sảnh mới"),
+
+    /** User — admin duyệt gia hạn đặt sảnh. */
+    VENUE_EXTENSION_APPROVED(Audience.USER, "Yêu cầu gia hạn sảnh đã được duyệt"),
+    /** User — admin từ chối gia hạn đặt sảnh. */
+    VENUE_EXTENSION_REJECTED(Audience.USER, "Yêu cầu gia hạn sảnh đã bị từ chối");
 
     private final Audience audience;
     private final String defaultTitle;

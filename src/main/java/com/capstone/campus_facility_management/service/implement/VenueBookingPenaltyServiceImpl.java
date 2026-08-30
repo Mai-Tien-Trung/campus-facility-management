@@ -31,6 +31,9 @@ import java.util.stream.Stream;
 @Slf4j
 public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyService {
 
+    /** Trần điểm uy tín — comment cột + FE MAX_CREDIBILITY_TOKENS. Restore không được vượt. */
+    static final int MAX_CREDIBILITY_TOKENS = 100;
+
     private final VenueBookingPenaltyRepository penaltyRepository;
     private final EquipmentBorrowPenaltyRepository equipmentBorrowPenaltyRepository;
     private final UserRepository userRepository;
@@ -70,7 +73,8 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
 
         penaltyRepository.save(penalty);
 
-        user.setCredibilityTokens(user.getCredibilityTokens() - tokensToDeduct);
+        // Sàn 0 — trước đây trừ trần, user 5 token trừ 10 → âm.
+        user.setCredibilityTokens(clampCredibility(user.getCredibilityTokens() - tokensToDeduct));
         userRepository.save(user);
 
         log.info("Applied penalty to user {}: {} tokens deducted, reason: {}, expires: {}",
@@ -88,6 +92,13 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
 
         VenueBooking booking = venueBookingRepository.findById(bookingId)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found with id: " + bookingId));
+
+        // Booking 17/28 từng bị 2 row cùng giây (code cũ "Vắng mặt" + code mới, hoặc 2 instance).
+        // Tính cả row đã restore — không phạt lại cùng một buổi vắng mặt.
+        if (penaltyRepository.existsByVenueBooking_Id(bookingId)) {
+            log.info("Bỏ qua phạt no-show trùng cho booking {}", bookingId);
+            return;
+        }
 
         String reason = String.format(
                 "NO_SHOW: Không check-in trong thời gian cho phép. Ghi nhận sau %d phút. Booking ID: %d, Sự kiện: %s",
@@ -256,7 +267,7 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
                     .build();
             penaltyRepository.save(penalty);
 
-            user.setCredibilityTokens(Math.max(0, user.getCredibilityTokens() - tokens));
+            user.setCredibilityTokens(clampCredibility(user.getCredibilityTokens() - tokens));
             userRepository.save(user);
 
             blacklistService.syncBlacklistOnCredibilityChange(user.getId());
@@ -280,7 +291,7 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
                     .build();
             equipmentBorrowPenaltyRepository.save(penalty);
 
-            user.setCredibilityTokens(Math.max(0, user.getCredibilityTokens() - tokens));
+            user.setCredibilityTokens(clampCredibility(user.getCredibilityTokens() - tokens));
             userRepository.save(user);
 
             // Có thể gọi qua borrow service nhưng sẽ trigger một lần deduct thứ hai
@@ -314,7 +325,8 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
      */
     private void restoreBorrowInternal(EquipmentBorrowPenalty penalty) {
         User user = penalty.getUser();
-        user.setCredibilityTokens(user.getCredibilityTokens() + penalty.getTokensDeducted());
+        // Trần 100 — trước đây 100 + restore phạt kép = 110 (huy@fe.edu.vn).
+        user.setCredibilityTokens(clampCredibility(user.getCredibilityTokens() + penalty.getTokensDeducted()));
 
         penalty.setIsRestored(true);
         penalty.setRestoredAt(Instant.now());
@@ -328,7 +340,8 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
 
     private void restoreInternal(VenueBookingPenalty penalty) {
         User user = penalty.getUser();
-        user.setCredibilityTokens(user.getCredibilityTokens() + penalty.getTokensDeducted());
+        // Trần 100 — trước đây 100 + restore phạt kép = 110 (huy@fe.edu.vn).
+        user.setCredibilityTokens(clampCredibility(user.getCredibilityTokens() + penalty.getTokensDeducted()));
 
         penalty.setIsRestored(true);
         penalty.setRestoredAt(Instant.now());
@@ -339,6 +352,12 @@ public class VenueBookingPenaltyServiceImpl implements VenueBookingPenaltyServic
         // Policy 2026-07-29: sync blacklist with the new credibility value.
         // If credits climb back above the threshold, the system-owned blacklist row is removed.
         blacklistService.syncBlacklistOnCredibilityChange(user.getId());
+    }
+
+    /** Kẹp điểm uy tín trong [0, 100]. Null / âm → 0. */
+    static int clampCredibility(Integer tokens) {
+        int value = tokens == null ? 0 : tokens;
+        return Math.max(0, Math.min(MAX_CREDIBILITY_TOKENS, value));
     }
 
     private PenaltyResponse toResponse(VenueBookingPenalty p) {

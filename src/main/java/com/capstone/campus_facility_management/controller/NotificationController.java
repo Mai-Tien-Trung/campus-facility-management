@@ -2,9 +2,11 @@ package com.capstone.campus_facility_management.controller;
 
 import com.capstone.campus_facility_management.common.ApiResponse;
 import com.capstone.campus_facility_management.config.JwtAuthFilter;
+import com.capstone.campus_facility_management.dto.request.MarkNotificationsReadByTypesRequest;
 import com.capstone.campus_facility_management.dto.response.NotificationResponse;
 import com.capstone.campus_facility_management.service.NotificationService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -15,6 +17,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -62,11 +65,30 @@ public class NotificationController {
         return ResponseEntity.ok(ApiResponse.ok("Notification marked as unread."));
     }
 
+    @GetMapping("/my/unread-count-by-types")
+    public ResponseEntity<ApiResponse<Map<String, Long>>> getUnreadCountByTypes(
+            @RequestParam List<String> types,
+            HttpServletRequest request) {
+        UUID userId = requireUserId(request);
+        long count = notificationService.getUnreadCountByTypes(userId, types);
+        return ResponseEntity.ok(ApiResponse.ok(Map.of("count", count), "Unread count by types retrieved successfully."));
+    }
+
     @PatchMapping("/my/read-all")
     public ResponseEntity<ApiResponse<Void>> markAllAsRead(HttpServletRequest request) {
         UUID userId = requireUserId(request);
         notificationService.markAllAsRead(userId);
         return ResponseEntity.ok(ApiResponse.ok("All notifications marked as read."));
+    }
+
+    /** Đánh dấu đã đọc theo type — chỉ NEW_VENUE_BOOKING / NEW_EXTENSION_REQUEST. */
+    @PatchMapping("/my/read-by-types")
+    public ResponseEntity<ApiResponse<Map<String, Integer>>> markReadByTypes(
+            @Valid @RequestBody MarkNotificationsReadByTypesRequest body,
+            HttpServletRequest request) {
+        UUID userId = requireUserId(request);
+        int updated = notificationService.markReadByTypes(userId, body.getTypes());
+        return ResponseEntity.ok(ApiResponse.ok(Map.of("updated", updated), "Notifications marked as read by types."));
     }
 
     private static UUID requireUserId(HttpServletRequest request) {

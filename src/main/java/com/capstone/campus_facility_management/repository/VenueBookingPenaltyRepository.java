@@ -52,4 +52,10 @@ public interface VenueBookingPenaltyRepository extends JpaRepository<VenueBookin
      */
     @Query("SELECT p FROM VenueBookingPenalty p ORDER BY p.createdAt DESC")
     List<VenueBookingPenalty> findAllOrderByCreatedAtDesc();
+
+    /**
+     * Đã từng phạt no-show cho booking này chưa (kể cả đã restore).
+     * Chặn scheduler / 2 instance BE ghi 2 row cùng booking (lost-update → restore vượt 100).
+     */
+    boolean existsByVenueBooking_Id(Integer bookingId);
 }

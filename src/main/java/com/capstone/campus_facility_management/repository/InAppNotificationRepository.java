@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -19,6 +20,8 @@ public interface InAppNotificationRepository extends JpaRepository<InAppNotifica
 
     long countByUserIdAndReadFalse(UUID userId);
 
+    long countByUserIdAndReadFalseAndTypeIn(UUID userId, Collection<String> types);
+
     Optional<InAppNotification> findByIdAndUserId(UUID id, UUID userId);
 
     @Modifying
@@ -28,4 +31,13 @@ public interface InAppNotificationRepository extends JpaRepository<InAppNotifica
             WHERE n.userId = :userId AND n.read = false
             """)
     int markAllReadForUser(@Param("userId") UUID userId);
+
+    /** Chỉ đánh dấu đã đọc các type được chỉ định — không đụng thông báo mượn. */
+    @Modifying
+    @Query("""
+            UPDATE InAppNotification n
+            SET n.read = true
+            WHERE n.userId = :userId AND n.read = false AND n.type IN :types
+            """)
+    int markReadForUserAndTypes(@Param("userId") UUID userId, @Param("types") Collection<String> types);
 }

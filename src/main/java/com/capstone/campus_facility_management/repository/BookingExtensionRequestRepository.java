@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -65,4 +66,20 @@ public interface BookingExtensionRequestRepository extends JpaRepository<Booking
             @Param("bookingId") Integer bookingId,
             @Param("status") BookingExtensionRequest.ExtensionStatus status
     );
+
+    /**
+     * Map extension UUID → booking Integer, dùng enrich {@code NotificationResponse.bookingId}
+     * khi đọc danh sách thông báo (refId là UUID gia hạn, không phải id đặt sảnh).
+     */
+    @Query("""
+            SELECT e.id AS id, e.booking.id AS bookingId
+            FROM BookingExtensionRequest e
+            WHERE e.id IN :ids
+            """)
+    List<ExtensionBookingIdView> findBookingIdsByExtensionIds(@Param("ids") Collection<UUID> ids);
+
+    interface ExtensionBookingIdView {
+        UUID getId();
+        Integer getBookingId();
+    }
 }
