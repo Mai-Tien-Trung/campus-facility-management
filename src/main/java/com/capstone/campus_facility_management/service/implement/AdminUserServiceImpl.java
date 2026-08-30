@@ -2,6 +2,7 @@ package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.dto.request.CreateUserRequest;
 import com.capstone.campus_facility_management.dto.response.ImportResultResponse;
+import com.capstone.campus_facility_management.dto.response.AdminUserSummaryResponse;
 import com.capstone.campus_facility_management.dto.response.ImportResultResponse.ImportRowResult;
 import com.capstone.campus_facility_management.dto.response.UserResponse;
 import com.capstone.campus_facility_management.entity.User;
@@ -62,6 +63,11 @@ public class AdminUserServiceImpl implements AdminUserService {
     @Transactional
     public UserResponse createUser(CreateUserRequest request) {
         String email = request.getEmail().trim().toLowerCase();
+        String role = request.getRole() == null
+                ? "user"
+                : request.getRole().trim().toLowerCase(Locale.ROOT);
+        boolean isSuperAdmin = "admin".equals(role)
+                && Boolean.TRUE.equals(request.getIsSuperAdmin());
 
         if (userRepository.existsByEmail(email)) {
             throw new ConflictException("Email " + email + " is already registered.");
@@ -70,7 +76,8 @@ public class AdminUserServiceImpl implements AdminUserService {
         User user = User.builder()
                 .email(email)
                 .passwordHash(passwordEncoder.encode(DEFAULT_PASSWORD))
-                .role("user")
+                .role(role)
+                .isSuperAdmin(isSuperAdmin)
                 .isActive(true)
                 .mustChangePassword(true)
                 .build();
@@ -174,11 +181,25 @@ public class AdminUserServiceImpl implements AdminUserService {
     }
 
     @Override
+    public AdminUserSummaryResponse getSummary() {
+        List<User> accounts = userRepository.findAll();
+        return AdminUserSummaryResponse.builder()
+                .totalAccounts(accounts.size())
+                .userCount(accounts.stream().filter(u -> "user".equalsIgnoreCase(u.getRole())).count())
+                .adminCount(accounts.stream().filter(u -> "admin".equalsIgnoreCase(u.getRole())).count())
+                .pendingSetupCount(accounts.stream().filter(User::isMustChangePassword).count())
+                .activeCount(accounts.stream().filter(User::isActive).count())
+                .lockedCount(accounts.stream().filter(u -> !u.isActive()).count())
+                .build();
+    }
+
+    @Override
     public Page<UserResponse> searchUsersPage(
             String keyword,
             String field,
             Boolean active,
             Boolean mustChangePassword,
+            String role,
             int page,
             int size,
             String sort) {
@@ -186,6 +207,7 @@ public class AdminUserServiceImpl implements AdminUserService {
 
         String normalizedField = normalizeSearchField(field);
         String normalizedKeyword = keyword == null ? "" : keyword.trim();
+        String normalizedRole = normalizeRoleFilter(role);
         Pageable pageable = PageRequest.of(page, size, parseSort(sort));
 
         return userRepository.searchUsersPage(
@@ -193,6 +215,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                         normalizedField,
                         active,
                         mustChangePassword,
+                        normalizedRole,
                         pageable)
                 .map(this::toResponse);
     }
@@ -213,6 +236,12 @@ public class AdminUserServiceImpl implements AdminUserService {
     public UserResponse toggleActive(UUID userId) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+
+        if (user.isActive()
+                && user.isSuperAdmin()
+                && userRepository.countByRoleIgnoreCaseAndIsSuperAdminTrueAndIsActiveTrue("admin") <= 1) {
+            throw new BadRequestException("Cannot lock the last active Super Admin.");
+        }
 
         user.setActive(!user.isActive());
         userRepository.save(user);
@@ -280,6 +309,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                 .avatarUrl(user.getAvatarUrl())
                 .phoneNumber(user.getPhoneNumber())
                 .role(user.getRole())
+                .isSuperAdmin(user.isSuperAdmin())
                 .isActive(user.isActive())
                 .mustChangePassword(user.isMustChangePassword())
                 .createdAt(user.getCreatedAt())
@@ -319,6 +349,15 @@ public class AdminUserServiceImpl implements AdminUserService {
             default -> throw new BadRequestException(
                     "field must be one of: all, fullName, email, phoneNumber.");
         };
+    }
+
+    private String normalizeRoleFilter(String role) {
+        if (role == null || role.isBlank() || "all".equalsIgnoreCase(role)) {
+            return null;
+        }
+        if ("user".equalsIgnoreCase(role)) return "user";
+        if ("admin".equalsIgnoreCase(role)) return "admin";
+        throw new BadRequestException("role must be USER or ADMIN.");
     }
 
     private Sort parseSort(String value) {

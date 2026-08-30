@@ -17,6 +17,8 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     Optional<User> findByEmail(String email);
     boolean existsByEmail(String email);
 
+    long countByRoleIgnoreCaseAndIsSuperAdminTrueAndIsActiveTrue(String role);
+
     /**
      * Active admin recipients for broadcast emails (case-insensitive role match).
      */
@@ -59,9 +61,9 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     @Query("""
             SELECT u FROM User u
-            WHERE LOWER(u.role) = 'user'
-              AND (:active IS NULL OR u.isActive = :active)
+            WHERE (:active IS NULL OR u.isActive = :active)
               AND (:mustChangePassword IS NULL OR u.mustChangePassword = :mustChangePassword)
+              AND (:role IS NULL OR LOWER(u.role) = :role)
               AND (
                     :keyword IS NULL OR :keyword = ''
                     OR (:field = 'all' AND (
@@ -82,5 +84,6 @@ public interface UserRepository extends JpaRepository<User, UUID> {
             @Param("field") String field,
             @Param("active") Boolean active,
             @Param("mustChangePassword") Boolean mustChangePassword,
+            @Param("role") String role,
             Pageable pageable);
 }

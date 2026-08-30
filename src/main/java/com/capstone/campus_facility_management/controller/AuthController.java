@@ -64,6 +64,7 @@ public class AuthController {
                 .email(auth.getEmail())
                 .fullName(auth.getFullName())
                 .role(auth.getRole())
+                .isSuperAdmin(auth.isSuperAdmin())
                 .build(), "Login successful."));
     }
 

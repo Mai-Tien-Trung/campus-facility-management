@@ -72,6 +72,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -1267,6 +1268,23 @@ public class EquipmentServiceImpl implements EquipmentService {
             Sheet sheet = workbook.createSheet("Danh sách thiết bị");
             CreationHelper creationHelper = workbook.getCreationHelper();
 
+            List<String> categoryNames = categoryRepository.findAll().stream()
+                    .map(EquipmentCategory::getName)
+                    .filter(name -> name != null && !name.isBlank())
+                    .map(this::normalizeMasterDataName)
+                    .distinct()
+                    .sorted(String.CASE_INSENSITIVE_ORDER)
+                    .toList();
+            List<String> brandNames = brandRepository.findAll().stream()
+                    .map(EquipmentBrand::getName)
+                    .filter(name -> name != null && !name.isBlank())
+                    .map(this::normalizeMasterDataName)
+                    .distinct()
+                    .sorted(String.CASE_INSENSITIVE_ORDER)
+                    .toList();
+
+            createImportReferenceSheet(workbook, categoryNames, brandNames);
+
             // ── Style: Header cột thường (xanh đậm) ──
             CellStyle headerStyle = workbook.createCellStyle();
             Font headerFont = workbook.createFont();
@@ -1356,10 +1374,10 @@ public class EquipmentServiceImpl implements EquipmentService {
             String[] guides = {
                 "Tối đa 150 ký tự",                               // A
                 "Phải trùng tên danh mục trong hệ thống",         // B
-                "Không bắt buộc — không tìm thấy → bỏ qua",      // C
+                "Không bắt buộc — chưa có sẽ được tạo mới",       // C
                 "BY_SERIAL hoặc BY_QUANTITY",                     // D
                 "Số nguyên dương (VD: 3)",                        // E
-                "Nh\u1eadp DD/MM/YYYY (VD: 15/01/2026) — \u0111\u1ec3 tr\u1ed1ng = ng\u00e0y t\u1ea3i file", // F
+                "Nhập DD/MM/YYYY — để trống = ngày nhập kho",     // F
                 "Chọn từ danh sách — để trống nếu không BH",     // G
                 "Tự tính từ F+G, hiển DD/MM/YYYY (có thể gõ đè)",     // H
                 "Mã hợp đồng mua bán (tuỳ chọn)",                 // I
@@ -1450,6 +1468,17 @@ public class EquipmentServiceImpl implements EquipmentService {
             // ══════════════════════════════════════════════════
             DataValidationHelper validationHelper = sheet.getDataValidationHelper();
 
+            // Dropdown mềm từ dữ liệu DB: file cũ vẫn có thể gõ giá trị mới,
+            // backend luôn đối chiếu lại với DB tại thời điểm import.
+            addReferenceListValidation(sheet, validationHelper, "DanhMucDB",
+                    new CellRangeAddressList(2, 201, 1, 1),
+                    "Chọn danh mục",
+                    "Chọn danh mục hiện có. Nếu dùng template cũ, có thể gõ đúng tên danh mục mới đã tạo trong hệ thống.");
+            addReferenceListValidation(sheet, validationHelper, "ThuongHieuDB",
+                    new CellRangeAddressList(2, 201, 2, 2),
+                    "Chọn hoặc nhập thương hiệu",
+                    "Có thể để trống. Thương hiệu chưa có trong hệ thống sẽ được tạo khi xác nhận import.");
+
             // Dropdown cột D — Loại quản lý (BY_SERIAL / BY_QUANTITY)
             CellRangeAddressList managementRange = new CellRangeAddressList(2, 201, 3, 3);
             DataValidationConstraint mgmtConstraint = validationHelper
@@ -1469,6 +1498,9 @@ public class EquipmentServiceImpl implements EquipmentService {
             );
             DataValidation dateValidation = validationHelper.createValidation(dateConstraint, dateColRange);
             dateValidation.setShowErrorBox(false); // không chặn nếu để trống
+            dateValidation.setShowPromptBox(true);
+            dateValidation.createPromptBox("Ngày bắt đầu bảo hành",
+                    "Không bắt buộc. Để trống sẽ dùng ngày nhập kho làm ngày bắt đầu bảo hành.");
             sheet.addValidationData(dateValidation);
 
             // Dropdown c\u1ed9t G — Th\u1eddi h\u1ea1n b\u1ea3o h\u00e0nh (7 l\u1ef1a ch\u1ecdn)
@@ -1488,8 +1520,9 @@ public class EquipmentServiceImpl implements EquipmentService {
                     {"Dòng bắt đầu nhập", "Nhập từ dòng 3 trở đi. Dòng 1 là tiêu đề, dòng 2 là ghi chú nhanh theo từng cột."},
                     {"Cột bắt buộc", "Tên thiết bị, Danh mục, Loại quản lý và Số lượng nhập là bắt buộc."},
                     {"Loại quản lý", "BY_SERIAL: hệ thống sinh từng mã SKU riêng cho mỗi thiết bị. BY_QUANTITY: quản lý theo số lượng tổng của lô hàng."},
-                    {"Danh mục / Thương hiệu", "Danh mục phải trùng tên trong hệ thống. Thương hiệu có thể để trống; nếu không tìm thấy thì bỏ qua."},
-                    {"Bảo hành", "Ngày bắt đầu bảo hành dùng định dạng DD/MM/YYYY. Thời hạn bảo hành chọn trong danh sách. Ngày hết bảo hành được tự tính và có thể gõ đè nếu cần."},
+                    {"Danh mục", "Danh mục phải tồn tại trong hệ thống. Dropdown lấy dữ liệu tại thời điểm tải template; template cũ vẫn được phép gõ đúng tên danh mục mới."},
+                    {"Thương hiệu", "Có thể để trống. Nếu đã tồn tại, hệ thống dùng lại không phân biệt chữ hoa/thường; nếu chưa có, hệ thống tạo mới khi xác nhận import."},
+                    {"Bảo hành", "Ngày bắt đầu bảo hành dùng định dạng DD/MM/YYYY và không bắt buộc; để trống sẽ lấy ngày nhập kho. Thời hạn bảo hành chọn trong danh sách. Ngày hết bảo hành được tự tính và có thể gõ đè nếu cần."},
                     {"Số hợp đồng / Nhà cung cấp", "Các cột này không bắt buộc, dùng để lưu thông tin mua sắm và bảo hành của lô nhập."},
                     {"Mô tả thiết bị", "Chỉ dùng khi tạo thiết bị mới. Nếu thiết bị đã tồn tại, mô tả hiện có sẽ được giữ nguyên."},
                     {"Kiểm tra trước khi import", "Không để dòng trống xen giữa danh sách. Kiểm tra Số lượng nhập phải là số nguyên dương."}
@@ -1520,9 +1553,12 @@ public class EquipmentServiceImpl implements EquipmentService {
         List<BulkImportRowResult> results = new ArrayList<>();
         Map<EquipmentMatchKey, Equipment> createdEquipment = new HashMap<>();
         Map<EquipmentMatchKey, ManagementType> previewEquipment = new HashMap<>();
+        Map<String, EquipmentBrand> createdBrands = new HashMap<>();
+        Map<String, EquipmentBrand> previewBrands = new HashMap<>();
 
         for (ParsedEquipmentImportRow row : parsedRows) {
-            results.add(processBulkImportRow(row, preview, createdEquipment, previewEquipment));
+            results.add(processBulkImportRow(
+                    row, preview, createdEquipment, previewEquipment, createdBrands, previewBrands));
         }
 
         int failedRows = (int) results.stream()
@@ -1541,7 +1577,9 @@ public class EquipmentServiceImpl implements EquipmentService {
             ParsedEquipmentImportRow row,
             boolean preview,
             Map<EquipmentMatchKey, Equipment> createdEquipment,
-            Map<EquipmentMatchKey, ManagementType> previewEquipment) {
+            Map<EquipmentMatchKey, ManagementType> previewEquipment,
+            Map<String, EquipmentBrand> createdBrands,
+            Map<String, EquipmentBrand> previewBrands) {
         if (row.getValidationError() != null) {
             return bulkResult(row, BulkImportRowStatus.FAILED, row.getValidationError());
         }
@@ -1553,9 +1591,11 @@ public class EquipmentServiceImpl implements EquipmentService {
                     "Category does not exist: " + row.getCategoryName());
         }
 
-        EquipmentBrand brand = resolveImportBrand(row.getBrandName());
+        ImportBrandResolution brandResolution = resolveImportBrand(
+                row.getBrandName(), preview, createdBrands, previewBrands);
+        EquipmentBrand brand = brandResolution.brand();
         EquipmentMatchKey key = EquipmentMatchKey.of(row.getEquipmentName(), category.getId(),
-                brand == null ? null : brand.getId());
+                brandResolution.matchKey());
 
         if (previewEquipment.containsKey(key)) {
             if (previewEquipment.get(key) != row.getManagementType()) {
@@ -1594,7 +1634,9 @@ public class EquipmentServiceImpl implements EquipmentService {
         if (preview) {
             previewEquipment.put(key, row.getManagementType());
             return bulkResult(row, BulkImportRowStatus.WOULD_CREATE,
-                    "Will create equipment using the category image fallback");
+                    brandResolution.newBrand()
+                            ? "Will create brand '" + brand.getName() + "' and equipment using the category image fallback"
+                            : "Will create equipment using the category image fallback");
         }
 
         Equipment equipment = Equipment.builder()
@@ -1611,12 +1653,42 @@ public class EquipmentServiceImpl implements EquipmentService {
         createdEquipment.put(key, equipment);
         importStock(equipment.getId(), toImportStockRequest(row));
         return bulkResult(row, BulkImportRowStatus.CREATED,
-                "Created equipment using the category image fallback");
+                brandResolution.newBrand()
+                        ? "Created brand '" + brand.getName() + "' and equipment using the category image fallback"
+                        : "Created equipment using the category image fallback");
     }
 
-    private EquipmentBrand resolveImportBrand(String brandName) {
-        if (brandName == null || brandName.isBlank()) return null;
-        return brandRepository.findByNameIgnoreCase(brandName.trim()).orElse(null);
+    private ImportBrandResolution resolveImportBrand(
+            String brandName,
+            boolean preview,
+            Map<String, EquipmentBrand> createdBrands,
+            Map<String, EquipmentBrand> previewBrands) {
+        if (brandName == null || brandName.isBlank()) {
+            return new ImportBrandResolution(null, null, false);
+        }
+
+        String normalizedName = normalizeMasterDataName(brandName);
+        Optional<EquipmentBrand> existing = brandRepository.findByNameIgnoreCase(normalizedName);
+        if (existing.isPresent()) {
+            EquipmentBrand brand = existing.get();
+            return new ImportBrandResolution(brand, "id:" + brand.getId(), false);
+        }
+
+        String normalizedKey = normalizedName.toLowerCase(Locale.ROOT);
+        Map<String, EquipmentBrand> importCache = preview ? previewBrands : createdBrands;
+        EquipmentBrand cached = importCache.get(normalizedKey);
+        if (cached != null) {
+            String matchKey = cached.getId() == null ? "new:" + normalizedKey : "id:" + cached.getId();
+            return new ImportBrandResolution(cached, matchKey, false);
+        }
+
+        EquipmentBrand brand = EquipmentBrand.builder().name(normalizedName).build();
+        if (!preview) {
+            brand = brandRepository.save(brand);
+        }
+        importCache.put(normalizedKey, brand);
+        String matchKey = brand.getId() == null ? "new:" + normalizedKey : "id:" + brand.getId();
+        return new ImportBrandResolution(brand, matchKey, true);
     }
 
     private Optional<Equipment> findMatchingEquipment(String name, UUID categoryId, UUID brandId) {
@@ -1657,10 +1729,59 @@ public class EquipmentServiceImpl implements EquipmentService {
         return value.trim().replaceAll("\\s+", " ");
     }
 
-    private record EquipmentMatchKey(String name, UUID categoryId, UUID brandId) {
-        private static EquipmentMatchKey of(String name, UUID categoryId, UUID brandId) {
+    private String normalizeMasterDataName(String value) {
+        return value.trim().replaceAll("\\s+", " ");
+    }
+
+    private void createImportReferenceSheet(
+            XSSFWorkbook workbook, List<String> categoryNames, List<String> brandNames) {
+        Sheet referenceSheet = workbook.createSheet("Dữ liệu tham chiếu");
+        Row header = referenceSheet.createRow(0);
+        header.createCell(0).setCellValue("Danh mục");
+        header.createCell(1).setCellValue("Thương hiệu");
+
+        int maxRows = Math.max(categoryNames.size(), brandNames.size());
+        for (int index = 0; index < maxRows; index++) {
+            Row row = referenceSheet.createRow(index + 1);
+            if (index < categoryNames.size()) row.createCell(0).setCellValue(categoryNames.get(index));
+            if (index < brandNames.size()) row.createCell(1).setCellValue(brandNames.get(index));
+        }
+
+        if (!categoryNames.isEmpty()) {
+            Name categoryRange = workbook.createName();
+            categoryRange.setNameName("DanhMucDB");
+            categoryRange.setRefersToFormula("'Dữ liệu tham chiếu'!$A$2:$A$" + (categoryNames.size() + 1));
+        }
+        if (!brandNames.isEmpty()) {
+            Name brandRange = workbook.createName();
+            brandRange.setNameName("ThuongHieuDB");
+            brandRange.setRefersToFormula("'Dữ liệu tham chiếu'!$B$2:$B$" + (brandNames.size() + 1));
+        }
+        workbook.setSheetHidden(workbook.getSheetIndex(referenceSheet), true);
+    }
+
+    private void addReferenceListValidation(
+            Sheet sheet,
+            DataValidationHelper helper,
+            String rangeName,
+            CellRangeAddressList target,
+            String promptTitle,
+            String promptText) {
+        if (sheet.getWorkbook().getName(rangeName) == null) return;
+        DataValidationConstraint constraint = helper.createFormulaListConstraint(rangeName);
+        DataValidation validation = helper.createValidation(constraint, target);
+        validation.setShowErrorBox(false);
+        validation.setShowPromptBox(true);
+        validation.createPromptBox(promptTitle, promptText);
+        sheet.addValidationData(validation);
+    }
+
+    private record ImportBrandResolution(EquipmentBrand brand, String matchKey, boolean newBrand) {}
+
+    private record EquipmentMatchKey(String name, UUID categoryId, String brandKey) {
+        private static EquipmentMatchKey of(String name, UUID categoryId, String brandKey) {
             String normalizedName = name.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
-            return new EquipmentMatchKey(normalizedName, categoryId, brandId);
+            return new EquipmentMatchKey(normalizedName, categoryId, brandKey);
         }
     }
 

@@ -1,6 +1,7 @@
 package com.capstone.campus_facility_management.dto.response;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Builder;
 import lombok.Data;
 
@@ -15,4 +16,10 @@ public class AuthResponse {
     private String email;
     private String fullName;
     private String role;
+    private boolean isSuperAdmin;
+
+    @JsonProperty("isSuperAdmin")
+    public boolean isSuperAdmin() {
+        return isSuperAdmin;
+    }
 }

@@ -39,6 +39,15 @@ public class User extends BaseEntity {
     @Column(nullable = false)
     private boolean mustChangePassword = true;
 
+    /**
+     * Quyền quản lý tài khoản cấp cao. Chỉ có ý nghĩa với role ADMIN.
+     * Admin thường (false) vẫn dùng được các module quản trị nghiệp vụ nhưng
+     * không được tạo, import hoặc thay đổi trạng thái tài khoản.
+     */
+    @Builder.Default
+    @Column(name = "is_super_admin", nullable = false)
+    private boolean isSuperAdmin = false;
+
     @Builder.Default
     @Column(name = "credibility_tokens", nullable = false)
     private Integer credibilityTokens = 100;
