@@ -48,7 +48,12 @@ public class NotificationServiceImpl implements NotificationService {
         Page<InAppNotification> page =
                 notificationRepository.findByUserIdOrderByCreatedAtDesc(userId, pageable);
         Map<UUID, Integer> bookingByExtensionId = loadBookingIds(page.getContent());
-        return page.map(n -> toResponse(n, bookingByExtensionId.get(n.getRefId())));
+        return page.map(n -> {
+            // Ưu tiên bookingId lưu trực tiếp trên entity (gia hạn sảnh / vắng mặt)
+            if (n.getBookingId() != null) return toResponse(n, n.getBookingId());
+            // Fallback: lookup từ extension request (notification cũ chưa có bookingId column)
+            return toResponse(n, n.getRefId() != null ? bookingByExtensionId.get(n.getRefId()) : null);
+        });
     }
 
     @Override

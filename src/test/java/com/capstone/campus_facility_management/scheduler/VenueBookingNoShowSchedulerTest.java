@@ -10,6 +10,7 @@ import com.capstone.campus_facility_management.repository.BookingExtensionReques
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
 import com.capstone.campus_facility_management.service.BookingExtensionService;
 import com.capstone.campus_facility_management.service.VenueBookingPenaltyService;
+import com.capstone.campus_facility_management.service.VenueInAppNotificationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -37,6 +38,7 @@ class VenueBookingNoShowSchedulerTest {
     @Mock private VenueBookingRepository venueBookingRepository;
     @Mock private BookingExtensionRequestRepository extensionRepository;
     @Mock private VenueBookingPenaltyService penaltyService;
+    @Mock private VenueInAppNotificationService notificationService;
 
     private VenueBookingNoShowScheduler scheduler;
     private final Clock clock = Clock.fixed(
@@ -50,6 +52,7 @@ class VenueBookingNoShowSchedulerTest {
                 venueBookingRepository,
                 extensionRepository,
                 penaltyService,
+                notificationService,
                 clock
         );
         ReflectionTestUtils.setField(scheduler, "lateCheckInThresholdMinutes", 30);
@@ -215,6 +218,33 @@ class VenueBookingNoShowSchedulerTest {
 
             // Should not throw, just log the error
             assertDoesNotThrow(() -> scheduler.detectNoShows());
+        }
+
+        @Test
+        @DisplayName("should send no-show notification to booking requester")
+        void detectNoShows_sendsNotification() {
+            VenueBooking booking = createPotentialNoShow();
+            when(venueBookingRepository.findPotentialNoShows(any())).thenReturn(List.of(booking));
+            when(extensionRepository.findByBookingIdAndStatus(anyInt(), any())).thenReturn(Collections.emptyList());
+
+            scheduler.detectNoShows();
+
+            verify(notificationService).notifyRequesterNoShow(booking);
+        }
+
+        @Test
+        @DisplayName("should handle notification failure gracefully")
+        void detectNoShows_notificationFailure() {
+            VenueBooking booking = createPotentialNoShow();
+            when(venueBookingRepository.findPotentialNoShows(any())).thenReturn(List.of(booking));
+            when(extensionRepository.findByBookingIdAndStatus(anyInt(), any())).thenReturn(Collections.emptyList());
+            doThrow(new RuntimeException("SSE error")).when(notificationService).notifyRequesterNoShow(any());
+
+            // Should not throw, just log the error
+            assertDoesNotThrow(() -> scheduler.detectNoShows());
+
+            // Booking should still be marked as NO_SHOW
+            assertEquals(VenueBookingStatus.NO_SHOW, booking.getStatus());
         }
 
         @Test

@@ -1,0 +1,33 @@
+-- Mở CHECK type cho thông báo vắng mặt sảnh gửi giảng viên.
+ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_type_check;
+ALTER TABLE notifications ADD CONSTRAINT notifications_type_check CHECK (type IN (
+    'new_borrow',
+    'approved',
+    'rejected',
+    'pending_verify',
+    'returned',
+    'NEW_BORROW_REQUEST',
+    'BORROW_RETURNING',
+    'BORROW_CANCELLED',
+    'STALE_PENDING_REMINDER',
+    'BORROW_APPROVED',
+    'BORROW_REJECTED',
+    'BORROW_HANDOVER',
+    'BORROW_NOT_COLLECTED',
+    'RETURN_CONFIRMED',
+    'PICKUP_REMINDER',
+    'BORROW_EXTENSION_APPROVED',
+    'BORROW_EXTENSION_REJECTED',
+    'EXTENSION_CONFLICT',
+    'RETURN_DEADLINE_REMINDER',
+    'BORROW_OVERDUE',
+    'HANDOVER_REQUESTED',
+    'HANDOVER_ACCEPTED',
+    'HANDOVER_REJECTED',
+    'HANDOVER_SHORTAGE',
+    'NEW_VENUE_BOOKING',
+    'NEW_EXTENSION_REQUEST',
+    'VENUE_EXTENSION_APPROVED',
+    'VENUE_EXTENSION_REJECTED',
+    'VENUE_NO_SHOW'
+));

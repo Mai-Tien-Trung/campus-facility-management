@@ -8,6 +8,7 @@ import com.capstone.campus_facility_management.repository.BookingExtensionReques
 import com.capstone.campus_facility_management.repository.VenueBookingRepository;
 import com.capstone.campus_facility_management.service.BookingExtensionService;
 import com.capstone.campus_facility_management.service.VenueBookingPenaltyService;
+import com.capstone.campus_facility_management.service.VenueInAppNotificationService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -37,16 +38,19 @@ public class VenueBookingNoShowScheduler {
     private final VenueBookingRepository venueBookingRepository;
     private final BookingExtensionRequestRepository extensionRepository;
     private final VenueBookingPenaltyService penaltyService;
+    private final VenueInAppNotificationService notificationService;
     private final Clock clock;
 
     public VenueBookingNoShowScheduler(
             VenueBookingRepository venueBookingRepository,
             BookingExtensionRequestRepository extensionRepository,
             VenueBookingPenaltyService penaltyService,
+            VenueInAppNotificationService notificationService,
             Clock clock) {
         this.venueBookingRepository = venueBookingRepository;
         this.extensionRepository = extensionRepository;
         this.penaltyService = penaltyService;
+        this.notificationService = notificationService;
         this.clock = clock;
     }
 
@@ -112,6 +116,13 @@ public class VenueBookingNoShowScheduler {
                         } catch (Exception e) {
                             log.error("Failed to apply penalty for booking {}", booking.getId(), e);
                         }
+                    }
+
+                    // Gửi thông báo in-app cho người đặt sảnh
+                    try {
+                        notificationService.notifyRequesterNoShow(booking);
+                    } catch (Exception e) {
+                        log.error("Failed to send no-show notification for booking {}", booking.getId(), e);
                     }
                 }
             }

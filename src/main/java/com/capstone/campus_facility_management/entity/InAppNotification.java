@@ -46,6 +46,10 @@ public class InAppNotification {
     @Column(name = "is_read", nullable = false)
     private boolean read = false;
 
+    /** Id đặt sảnh (Integer) — dùng cho thông báo gia hạn / vắng mặt sảnh. */
+    @Column(name = "booking_id")
+    private Integer bookingId;
+
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;

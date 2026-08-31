@@ -89,6 +89,24 @@ public class VenueInAppNotificationServiceImpl implements VenueInAppNotification
                 resolveBookingId(extension));
     }
 
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void notifyRequesterNoShow(VenueBooking booking) {
+        if (booking == null || booking.getUser() == null || booking.getUser().getId() == null) {
+            log.warn("[InApp] skip no-show notify — booking or user missing");
+            return;
+        }
+        InAppNotificationType type = InAppNotificationType.VENUE_NO_SHOW;
+        persistAndPush(
+                booking.getUser().getId(),
+                type,
+                type.getDefaultTitle(),
+                buildNoShowBody(booking),
+                null,
+                REF_TYPE_VENUE,
+                booking.getId());
+    }
+
     private void persistAndPush(UUID userId, InAppNotificationType type, String title,
                                 String body, UUID refId, String refType, Integer bookingId) {
         InAppNotification saved = notificationRepository.save(InAppNotification.builder()
@@ -98,6 +116,7 @@ public class VenueInAppNotificationServiceImpl implements VenueInAppNotification
                 .body(body)
                 .refId(refId)
                 .refType(refType)
+                .bookingId(bookingId)
                 .read(false)
                 .build());
 
@@ -147,6 +166,16 @@ public class VenueInAppNotificationServiceImpl implements VenueInAppNotification
         String note = extension.getAdminNote();
         String reason = (note != null && !note.isBlank()) ? " Lý do: " + note.trim() : "";
         return "Yêu cầu gia hạn sảnh \"" + venueName + "\" đã bị từ chối." + reason;
+    }
+
+    private String buildNoShowBody(VenueBooking booking) {
+        String venueName = resolveVenueName(booking);
+        String event = booking.getEventName() != null && !booking.getEventName().isBlank()
+                ? " (" + booking.getEventName() + ")" : "";
+        String time = formatInstant(booking.getStartTime());
+        return "Lịch đặt sảnh \"" + venueName + "\"" + event
+                + (time.isEmpty() ? "" : " lúc " + time)
+                + " đã bị đánh dấu vắng mặt. Bạn đã bị trừ 10 điểm uy tín.";
     }
 
     private Integer resolveBookingId(BookingExtensionRequest extension) {

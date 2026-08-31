@@ -17,4 +17,7 @@ public interface VenueInAppNotificationService {
 
     /** Quyết định gia hạn — gửi cho giảng viên chủ đơn. */
     void notifyRequesterExtensionDecision(BookingExtensionRequest extension, boolean approved);
+
+    /** Xác định vắng mặt — gửi cho giảng viên chủ đơn. */
+    void notifyRequesterNoShow(VenueBooking booking);
 }

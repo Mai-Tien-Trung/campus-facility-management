@@ -41,7 +41,10 @@ public enum InAppNotificationType {
     /** User — admin duyệt gia hạn đặt sảnh. */
     VENUE_EXTENSION_APPROVED(Audience.USER, "Yêu cầu gia hạn sảnh đã được duyệt"),
     /** User — admin từ chối gia hạn đặt sảnh. */
-    VENUE_EXTENSION_REJECTED(Audience.USER, "Yêu cầu gia hạn sảnh đã bị từ chối");
+    VENUE_EXTENSION_REJECTED(Audience.USER, "Yêu cầu gia hạn sảnh đã bị từ chối"),
+
+    /** User — lịch đặt sảnh bị đánh dấu vắng mặt (cron scheduler). */
+    VENUE_NO_SHOW(Audience.USER, "Lịch đặt sảnh vắng mặt");
 
     private final Audience audience;
     private final String defaultTitle;
