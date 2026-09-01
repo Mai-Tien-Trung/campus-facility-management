@@ -1588,7 +1588,7 @@ public class EquipmentServiceImpl implements EquipmentService {
                 .orElse(null);
         if (category == null) {
             return bulkResult(row, BulkImportRowStatus.FAILED,
-                    "Category does not exist: " + row.getCategoryName());
+                    "Danh mục không tồn tại: " + row.getCategoryName());
         }
 
         ImportBrandResolution brandResolution = resolveImportBrand(
@@ -1600,21 +1600,21 @@ public class EquipmentServiceImpl implements EquipmentService {
         if (previewEquipment.containsKey(key)) {
             if (previewEquipment.get(key) != row.getManagementType()) {
                 return bulkResult(row, BulkImportRowStatus.FAILED,
-                        "Equipment in this file has a different management type");
+                        "Thiết bị trùng trong file nhưng có loại quản lý khác nhau");
             }
             return bulkResult(row, BulkImportRowStatus.REUSED,
-                    "Would reuse equipment created earlier in this file");
+                    "Sẽ dùng lại thiết bị đã được tạo ở dòng trước trong cùng file");
         }
 
         Equipment cached = createdEquipment.get(key);
         if (cached != null) {
             if (cached.getManagementType() != row.getManagementType()) {
                 return bulkResult(row, BulkImportRowStatus.FAILED,
-                        "Equipment in this file has a different management type");
+                        "Thiết bị trùng trong file nhưng có loại quản lý khác nhau");
             }
             importStock(cached.getId(), toImportStockRequest(row));
             return bulkResult(row, BulkImportRowStatus.REUSED,
-                    "Reused equipment created earlier in this file");
+                    "Đã dùng lại thiết bị được tạo ở dòng trước trong cùng file");
         }
 
         Optional<Equipment> existing = findMatchingEquipment(row.getEquipmentName(), category.getId(),
@@ -1623,20 +1623,21 @@ public class EquipmentServiceImpl implements EquipmentService {
             Equipment equipment = existing.get();
             if (equipment.getManagementType() != row.getManagementType()) {
                 return bulkResult(row, BulkImportRowStatus.FAILED,
-                        "Existing equipment has a different management type");
+                        "Thiết bị đã tồn tại nhưng có loại quản lý khác với dữ liệu nhập");
             }
             if (!preview) {
                 importStock(equipment.getId(), toImportStockRequest(row));
             }
-            return bulkResult(row, BulkImportRowStatus.REUSED, "Imported into existing equipment");
+            return bulkResult(row, BulkImportRowStatus.REUSED, "Đã nhập thêm vào thiết bị hiện có");
         }
 
         if (preview) {
             previewEquipment.put(key, row.getManagementType());
             return bulkResult(row, BulkImportRowStatus.WOULD_CREATE,
                     brandResolution.newBrand()
-                            ? "Will create brand '" + brand.getName() + "' and equipment using the category image fallback"
-                            : "Will create equipment using the category image fallback");
+                            ? "Sẽ tạo thương hiệu '" + brand.getName()
+                                    + "', tạo thiết bị mới và dùng ảnh của danh mục"
+                            : "Sẽ tạo thiết bị mới và dùng ảnh của danh mục");
         }
 
         Equipment equipment = Equipment.builder()
@@ -1654,8 +1655,9 @@ public class EquipmentServiceImpl implements EquipmentService {
         importStock(equipment.getId(), toImportStockRequest(row));
         return bulkResult(row, BulkImportRowStatus.CREATED,
                 brandResolution.newBrand()
-                        ? "Created brand '" + brand.getName() + "' and equipment using the category image fallback"
-                        : "Created equipment using the category image fallback");
+                        ? "Đã tạo thương hiệu '" + brand.getName()
+                                + "', tạo thiết bị mới và dùng ảnh của danh mục"
+                        : "Đã tạo thiết bị mới và dùng ảnh của danh mục");
     }
 
     private ImportBrandResolution resolveImportBrand(

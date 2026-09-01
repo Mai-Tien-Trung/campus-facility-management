@@ -28,7 +28,7 @@ public class ExcelEquipmentImportParserImpl implements ExcelEquipmentImportParse
         validateFile(file);
         try (InputStream input = file.getInputStream(); Workbook workbook = new XSSFWorkbook(input)) {
             if (workbook.getNumberOfSheets() == 0) {
-                throw new BadRequestException("Excel file does not contain a worksheet.");
+                throw new BadRequestException("File Excel không có sheet dữ liệu.");
             }
             FormulaEvaluator evaluator = workbook.getCreationHelper().createFormulaEvaluator();
             DataFormatter formatter = new DataFormatter(Locale.forLanguageTag("vi-VN"));
@@ -50,7 +50,7 @@ public class ExcelEquipmentImportParserImpl implements ExcelEquipmentImportParse
         } catch (BadRequestException exception) {
             throw exception;
         } catch (IOException | RuntimeException exception) {
-            throw new BadRequestException("Cannot read the .xlsx file: " + exception.getMessage());
+            throw new BadRequestException("Không thể đọc file .xlsx: " + exception.getMessage());
         }
     }
 
@@ -72,7 +72,7 @@ public class ExcelEquipmentImportParserImpl implements ExcelEquipmentImportParse
         if (warrantyExpiresAt == null && duration != null) {
             int months = warrantyMonths(duration);
             if (months < 0) {
-                validationError = appendError(validationError, "Warranty duration is invalid");
+                validationError = appendError(validationError, "Thời hạn bảo hành không hợp lệ");
             } else {
                 OffsetDateTime start = warrantyStartedAt != null
                         ? warrantyStartedAt
@@ -101,10 +101,10 @@ public class ExcelEquipmentImportParserImpl implements ExcelEquipmentImportParse
     private void validateFile(MultipartFile file) {
         String filename = file == null ? null : file.getOriginalFilename();
         if (file == null || file.isEmpty()) {
-            throw new BadRequestException("Excel file is required.");
+            throw new BadRequestException("Vui lòng chọn file Excel.");
         }
         if (filename == null || !filename.toLowerCase(Locale.ROOT).endsWith(".xlsx")) {
-            throw new BadRequestException("Only .xlsx files are supported.");
+            throw new BadRequestException("Chỉ hỗ trợ file định dạng .xlsx.");
         }
     }
 
@@ -116,14 +116,14 @@ public class ExcelEquipmentImportParserImpl implements ExcelEquipmentImportParse
             String quantityValue,
             Integer quantity) {
         String error = null;
-        if (name == null) error = appendError(error, "Equipment name is required");
-        if (name != null && name.length() > 150) error = appendError(error, "Equipment name exceeds 150 characters");
-        if (category == null) error = appendError(error, "Category is required");
+        if (name == null) error = appendError(error, "Tên thiết bị là bắt buộc");
+        if (name != null && name.length() > 150) error = appendError(error, "Tên thiết bị vượt quá 150 ký tự");
+        if (category == null) error = appendError(error, "Danh mục là bắt buộc");
         if (managementValue == null || managementType == null) {
-            error = appendError(error, "Management type must be BY_SERIAL or BY_QUANTITY");
+            error = appendError(error, "Loại quản lý phải là BY_SERIAL hoặc BY_QUANTITY");
         }
         if (quantityValue == null || quantity == null) {
-            error = appendError(error, "Quantity must be a positive integer");
+            error = appendError(error, "Số lượng phải là số nguyên dương");
         }
         return error;
     }
