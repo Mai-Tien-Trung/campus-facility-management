@@ -13,10 +13,10 @@ import java.util.Optional;
 public interface EquipmentBrandRepository extends JpaRepository<EquipmentBrand, UUID> {
 
     /** Kiểm tra tên thương hiệu đã tồn tại chưa (dùng khi tạo/sửa) */
-    boolean existsByName(String name);
+    boolean existsByNameIgnoreCase(String name);
 
     /** Kiểm tra tên tồn tại nhưng thuộc ID khác (dùng khi sửa — tránh conflict với chính nó) */
-    boolean existsByNameAndIdNot(String name, UUID id);
+    boolean existsByNameIgnoreCaseAndIdNot(String name, UUID id);
 
     Optional<EquipmentBrand> findByNameIgnoreCase(String name);
 

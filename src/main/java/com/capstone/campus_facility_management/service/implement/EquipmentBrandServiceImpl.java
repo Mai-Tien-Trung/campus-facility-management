@@ -50,7 +50,7 @@ public class EquipmentBrandServiceImpl implements EquipmentBrandService {
     public BrandResponse createBrand(CreateBrandRequest request) {
         String name = request.getName().trim();
 
-        if (brandRepository.existsByName(name)) {
+        if (brandRepository.existsByNameIgnoreCase(name)) {
             throw new ConflictException("Brand name '" + name + "' already exists.");
         }
 
@@ -74,7 +74,7 @@ public class EquipmentBrandServiceImpl implements EquipmentBrandService {
         // null = giữ nguyên giá trị cũ (PUT hoạt động như partial update)
         if (request.getName() != null) {
             String name = request.getName().trim();
-            if (brandRepository.existsByNameAndIdNot(name, id)) {
+            if (brandRepository.existsByNameIgnoreCaseAndIdNot(name, id)) {
                 throw new ConflictException("Brand name '" + name + "' already exists.");
             }
             brand.setName(name);
