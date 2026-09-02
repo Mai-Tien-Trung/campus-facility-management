@@ -9,12 +9,14 @@ import com.capstone.campus_facility_management.dto.request.borrow.DeductBorrowDe
 import com.capstone.campus_facility_management.dto.request.borrow.UrgentBorrowRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.ResolveShortageDetailRequest;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.ConfirmReturnDetailRequest;
+import com.capstone.campus_facility_management.dto.response.borrow.AdminBorrowDateOption;
 import com.capstone.campus_facility_management.dto.response.borrow.AvailableSkuResponse;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowResponse;
 import com.capstone.campus_facility_management.dto.response.borrow.ResolveShortageResponse;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -25,13 +27,23 @@ import java.util.UUID;
 public interface BorrowAdminService {
 
     /**
-     * Admin — lấy tất cả đơn mượn của mọi user (phân trang, có filter).
+     * Admin — đơn đang xử lý (PENDING, APPROVED, BORROWED, RETURNING).
      *
-     * @param status   lọc theo trạng thái; null = tất cả
+     * @param status   lọc theo trạng thái; null = cả bốn trạng thái trên
      * @param keyword  tìm theo mã đơn, mục đích, hoặc email người mượn (optional)
-     * @param pageable phân trang
+     * @param borrowDate lọc theo ngày mượn dự kiến (inclusive, múi giờ VN); null = tất cả ngày
+     * @param pageable   phân trang
      */
-    Page<BorrowResponse> getAllBorrowRequests(BorrowStatus status, String keyword, Pageable pageable);
+    Page<BorrowResponse> getAllBorrowRequests(
+            BorrowStatus status, String keyword, LocalDate borrowDate, Pageable pageable);
+
+    /**
+     * Admin — danh sách ngày mượn dự kiến có trong đơn đang xử lý (facet filter).
+     *
+     * @param status  cùng phạm vi tab workflow; null = cả bốn trạng thái active
+     * @param keyword cùng ô tìm kiếm (optional)
+     */
+    List<AdminBorrowDateOption> listActiveBorrowDates(BorrowStatus status, String keyword);
 
     /**
      * Admin — lịch sử đơn mượn: NOT_COLLECTED, RETURNED, REJECTED.

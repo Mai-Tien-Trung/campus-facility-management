@@ -40,6 +40,9 @@ public class SkuLogResponse {
      */
     private String changedByName;
 
+    /** Email người thực hiện — null khi hệ thống tự ghi hoặc không resolve được user. */
+    private String changedByEmail;
+
     /**
      * Tên người mượn thiết bị.
      * Lấy qua JOIN: borrow_items → borrow_requests → users.
@@ -52,6 +55,20 @@ public class SkuLogResponse {
 
     /** ID đơn mượn liên quan — dùng deep-link admin history. */
     private UUID borrowRequestId;
+
+    /**
+     * Bên A trong bàn giao A→B (đơn nguồn). Với sự kiện mượn thường, trùng borrowRequestId.
+     */
+    private UUID fromBorrowRequestId;
+    private String fromBorrowerName;
+    private String fromBorrowerEmail;
+
+    /**
+     * Bên B trong bàn giao A→B (đơn đích). null nếu sự kiện không phải chuyển đơn.
+     */
+    private UUID toBorrowRequestId;
+    private String toBorrowerName;
+    private String toBorrowerEmail;
 
     /** Trạng thái hiện tại của đơn mượn (snapshot tại thời điểm đọc API). */
     private BorrowStatus borrowRequestStatus;

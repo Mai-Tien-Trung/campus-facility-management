@@ -126,16 +126,7 @@ public enum BorrowEmailType {
             Audience.ADMIN),
 
     /**
-     * U14 — Kho thiếu hàng nhưng đã tìm thay thế thành công (BY_SERIAL/BY_QUANTITY).
-     * Gửi cho người mượn khi một hoặc nhiều thiết bị hư/mất được thay thế từ kho.
-     */
-    USER_EQUIPMENT_REPLACED(
-            "borrow-user-equipment-replaced",
-            "[Campus FM] Đã thay thế thiết bị từ kho cho đơn mượn của bạn",
-            Audience.USER),
-
-    /**
-     * U15 — Số lượng bị cắt giảm tự động vì kho không đủ sau khi đã thay thế hết mức có thể.
+     * U15 — Số lượng bị cắt giảm tự động vì kho không đủ.
      * Gửi cho người mượn khi số lượng được xác nhận thấp hơn số lượng yêu cầu ban đầu.
      */
     USER_QUANTITY_REDUCED(

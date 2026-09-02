@@ -82,7 +82,7 @@ public enum InAppNotificationType {
             case USER_HANDOVER_REJECTED -> HANDOVER_REJECTED;
             case ADMIN_HANDOVER_SHORTAGE -> HANDOVER_SHORTAGE;
             // Email-only types — no in-app counterpart (user is notified via Gmail only)
-            case USER_EQUIPMENT_REPLACED, USER_QUANTITY_REDUCED -> null;
+            case USER_QUANTITY_REDUCED -> null;
             case BLACKLIST_WARNING -> null; // unreachable due to guard above; kept for exhaustiveness
         };
     }

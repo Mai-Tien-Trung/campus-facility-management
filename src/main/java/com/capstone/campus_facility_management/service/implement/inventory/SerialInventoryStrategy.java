@@ -9,6 +9,7 @@ import com.capstone.campus_facility_management.entity.Equipment;
 import com.capstone.campus_facility_management.entity.EquipmentSku;
 import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ConflictException;
+import com.capstone.campus_facility_management.config.BorrowTimingProperties;
 import com.capstone.campus_facility_management.repository.BorrowDetailSkuRepository;
 import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
 import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
@@ -30,6 +31,7 @@ public class SerialInventoryStrategy implements InventoryReservationStrategy {
 
     private final EquipmentSkuRepository skuRepository;
     private final BorrowDetailSkuRepository borrowDetailSkuRepository;
+    private final BorrowTimingProperties borrowTiming;
 
     @Override
     public ManagementType supports() {
@@ -164,7 +166,7 @@ public class SerialInventoryStrategy implements InventoryReservationStrategy {
                                               int quantity,
                                               List<UUID> excludeIds) {
         List<UUID> pool = skuRepository.findSkuIdsWithNoOverlappingReservation(
-                equipmentId, borrowDate, returnDate);
+                equipmentId, borrowDate, returnDate, borrowTiming.turnoverBufferMinutes());
         java.util.Set<UUID> excluded = excludeIds == null
                 ? java.util.Set.of()
                 : new java.util.HashSet<>(excludeIds);

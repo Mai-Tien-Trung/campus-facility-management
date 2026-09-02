@@ -60,5 +60,7 @@ public interface AssetHandoverRepository extends JpaRepository<AssetHandoverRequ
               AND h.status = 'PENDING'
             ORDER BY h.createdAt DESC
             """)
-    List<AssetHandoverRequest> findPendingForBorrowerB(@Param("userId") UUID userId);
+    List<AssetHandoverRequest> findPendingForBorrowerB(            @Param("userId") UUID userId);
+
+    List<AssetHandoverRequest> findByFromDetail_IdAndStatus(UUID fromDetailId, HandoverStatus status);
 }

@@ -22,6 +22,7 @@ public class BorrowResponse {
     private UUID requesterId;
     private String requesterName;
     private String requesterEmail;
+    private String requesterPhoneNumber;
     private BorrowStatus status;
     private boolean isUrgent;
     private String eventPurpose;

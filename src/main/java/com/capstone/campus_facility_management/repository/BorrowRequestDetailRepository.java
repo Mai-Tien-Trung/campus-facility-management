@@ -32,7 +32,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
 
     /**
      * Tổng quantity đã cam kết (confirmed) overlap theo <strong>phút</strong>.
-     * OVERDUE/RETURNING: vẫn chiếm slot đến thời điểm hiện tại.
+     * Occupancy: {@code [borrow, expected_return + buffer)}.
      */
     @Query(value = """
             SELECT COALESCE(SUM(d.outstanding_quantity), 0)
@@ -46,20 +46,20 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
               AND d.outstanding_quantity > 0
               AND date_trunc('minute', r.borrow_date) < date_trunc('minute', CAST(:windowEnd AS timestamptz))
               AND date_trunc('minute',
-                    CASE WHEN r.status IN ('OVERDUE', 'RETURNING')
-                         THEN GREATEST(r.expected_return_date, NOW())
-                         ELSE r.expected_return_date END
+                    r.expected_return_date + (CAST(:bufferMinutes AS integer) * INTERVAL '1 minute')
                   ) > date_trunc('minute', CAST(:windowStart AS timestamptz))
             """, nativeQuery = true)
     int sumCommittedQuantityOverlapping(
             @Param("equipmentId") UUID equipmentId,
             @Param("windowStart") OffsetDateTime windowStart,
-            @Param("windowEnd") OffsetDateTime windowEnd
+            @Param("windowEnd") OffsetDateTime windowEnd,
+            @Param("bufferMinutes") int bufferMinutes
     );
 
     /**
      * Tổng SUM(quantity) chiếm slot overlap theo <strong>phút</strong>.
-     * OVERDUE/RETURNING: effective return = GREATEST(expected_return, NOW()).
+     * Occupancy gồm DRAFT|PENDING|APPROVED|BORROWED|OVERDUE|RETURNING đến
+     * {@code expected_return + buffer}. Nửa khoảng: start &lt; otherEnd AND effectiveEnd &gt; otherStart.
      */
     @Query(value = """
             SELECT COALESCE(SUM(d.outstanding_quantity), 0)
@@ -73,9 +73,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
               AND d.outstanding_quantity > 0
               AND date_trunc('minute', r.borrow_date) < date_trunc('minute', CAST(:returnDate AS timestamptz))
               AND date_trunc('minute',
-                    CASE WHEN r.status IN ('OVERDUE', 'RETURNING')
-                         THEN GREATEST(r.expected_return_date, NOW())
-                         ELSE r.expected_return_date END
+                    r.expected_return_date + (CAST(:bufferMinutes AS integer) * INTERVAL '1 minute')
                   ) > date_trunc('minute', CAST(:borrowDate AS timestamptz))
               AND (CAST(:excludeRequestId AS uuid) IS NULL OR r.id <> CAST(:excludeRequestId AS uuid))
             """, nativeQuery = true)
@@ -83,7 +81,8 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
             @Param("equipmentId") UUID equipmentId,
             @Param("borrowDate") OffsetDateTime borrowDate,
             @Param("returnDate") OffsetDateTime returnDate,
-            @Param("excludeRequestId") UUID excludeRequestId
+            @Param("excludeRequestId") UUID excludeRequestId,
+            @Param("bufferMinutes") int bufferMinutes
     );
 
     /**
@@ -101,9 +100,7 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
                   AND r.deleted_at IS NULL
                   AND date_trunc('minute', r.borrow_date) < date_trunc('minute', CAST(:returnDate AS timestamptz))
                   AND date_trunc('minute',
-                        CASE WHEN r.status IN ('OVERDUE', 'RETURNING')
-                             THEN GREATEST(r.expected_return_date, NOW())
-                             ELSE r.expected_return_date END
+                        r.expected_return_date + (CAST(:bufferMinutes AS integer) * INTERVAL '1 minute')
                       ) > date_trunc('minute', CAST(:borrowDate AS timestamptz))
                   AND date_trunc('minute', r.created_at) = date_trunc('minute', CAST(:creationMinute AS timestamptz))
                   AND (CAST(:excludeRequestId AS uuid) IS NULL OR r.id <> CAST(:excludeRequestId AS uuid))
@@ -114,7 +111,8 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
             @Param("borrowDate") OffsetDateTime borrowDate,
             @Param("returnDate") OffsetDateTime returnDate,
             @Param("creationMinute") OffsetDateTime creationMinute,
-            @Param("excludeRequestId") UUID excludeRequestId
+            @Param("excludeRequestId") UUID excludeRequestId,
+            @Param("bufferMinutes") int bufferMinutes
     );
 
     /**
@@ -140,25 +138,33 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
                   AND d2.disapproved_by_admin = false
                   AND d2.deleted_at IS NULL
                   AND r2.deleted_at IS NULL
-                  AND date_trunc('minute', r2.borrow_date) < date_trunc('minute', r1.expected_return_date)
-                  AND date_trunc('minute', r2.expected_return_date) > date_trunc('minute', r1.borrow_date)
+                  AND date_trunc('minute', r2.borrow_date)
+                      < date_trunc('minute', r1.expected_return_date
+                          + (CAST(:bufferMinutes AS integer) * INTERVAL '1 minute'))
+                  AND date_trunc('minute', r2.expected_return_date
+                          + (CAST(:bufferMinutes AS integer) * INTERVAL '1 minute'))
+                      > date_trunc('minute', r1.borrow_date)
               ) > (
                 e.total_quantity - COALESCE((
                   SELECT SUM(d3.outstanding_quantity)
                   FROM borrow_request_lines d3
                   JOIN borrow_requests r3 ON r3.id = d3.request_id
                   WHERE d3.equipment_id = d1.equipment_id
-                    AND r3.status IN ('APPROVED', 'BORROWED')
+                    AND r3.status IN ('APPROVED', 'BORROWED', 'OVERDUE', 'RETURNING')
                     AND d3.confirmed_by_admin = true
                     AND d3.deleted_at IS NULL
                     AND r3.deleted_at IS NULL
                     AND d3.outstanding_quantity > 0
-                    AND date_trunc('minute', r3.borrow_date) < date_trunc('minute', r1.expected_return_date)
-                    AND date_trunc('minute', r3.expected_return_date) > date_trunc('minute', r1.borrow_date)
+                    AND date_trunc('minute', r3.borrow_date)
+                        < date_trunc('minute', r1.expected_return_date
+                            + (CAST(:bufferMinutes AS integer) * INTERVAL '1 minute'))
+                    AND date_trunc('minute', r3.expected_return_date
+                            + (CAST(:bufferMinutes AS integer) * INTERVAL '1 minute'))
+                        > date_trunc('minute', r1.borrow_date)
                 ), 0)
               )
             """, nativeQuery = true)
-    List<String> findAllConflictingDetailIds();
+    List<String> findAllConflictingDetailIds(@Param("bufferMinutes") int bufferMinutes);
 
     /**
      * Các dòng thiết bị của đơn khác trùng khung gia hạn [windowStart, windowEnd)
@@ -202,14 +208,8 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
     // ─────────────────────────────────────────────────────────────────────────
 
     /**
-     * Tìm dòng thiết bị APPROVED tiếp theo bị ảnh hưởng bởi đơn OVERDUE.
-     *
-     * <p>B bị ảnh hưởng khi:
-     * <ul>
-     *   <li>Khung giờ B chồng lấp khung mượn của A, hoặc</li>
-     *   <li>B bắt đầu mượn sau hạn trả của A (A quá hạn vẫn giữ thiết bị → B phải chờ bàn giao)</li>
-     * </ul>
-     * Trả về đơn có expectedBorrowDate sớm nhất.</p>
+     * Tìm dòng APPROVED tiếp theo bị ảnh hưởng sau hết buffer.
+     * Khác overlap lịch: {@code expectedBorrowDate >= bufferEnd} (đúng bufferEnd vẫn là next-affected).
      */
     @Query("""
             SELECT d FROM BorrowRequestDetail d
@@ -219,33 +219,32 @@ public interface BorrowRequestDetailRepository extends JpaRepository<BorrowReque
               AND r.id <> :overdueRequestId
               AND r.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.APPROVED
               AND d.disapprovedByAdmin = false
-              AND (
-                (r.expectedBorrowDate < :overdueExpectedReturn
-                    AND r.expectedReturnDate > :overdueExpectedBorrowDate)
-                OR r.expectedBorrowDate >= :overdueExpectedReturn
-              )
+              AND r.expectedBorrowDate >= :bufferEnd
             ORDER BY r.expectedBorrowDate ASC
             """)
     List<BorrowRequestDetail> findNextAffectedApprovedLines(
             @Param("equipmentId") UUID equipmentId,
             @Param("overdueRequestId") UUID overdueRequestId,
-            @Param("overdueExpectedBorrowDate") OffsetDateTime overdueExpectedBorrowDate,
-            @Param("overdueExpectedReturn") OffsetDateTime overdueExpectedReturn
+            @Param("bufferEnd") OffsetDateTime bufferEnd
     );
 
     /**
-     * Dòng thiết bị đã duyệt trên các đơn OVERDUE cùng loại thiết bị.
+     * Dòng đã duyệt trên đơn OVERDUE hoặc RETURNING, chưa confirm trả — đang giữ thiết bị ngoài kho.
      */
     @Query("""
             SELECT d FROM BorrowRequestDetail d
             JOIN FETCH d.borrowRequest r
             JOIN FETCH d.equipment e
             WHERE e.id = :equipmentId
-              AND r.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.OVERDUE
+              AND r.status IN (
+                  com.capstone.campus_facility_management.common.enums.BorrowStatus.OVERDUE,
+                  com.capstone.campus_facility_management.common.enums.BorrowStatus.RETURNING
+              )
               AND d.confirmedByAdmin = true
               AND d.disapprovedByAdmin = false
+              AND d.returnConfirmedByAdmin = false
             """)
-    List<BorrowRequestDetail> findOverdueConfirmedDetailsByEquipment(@Param("equipmentId") UUID equipmentId);
+    List<BorrowRequestDetail> findHeldOutstandingDetailsByEquipment(@Param("equipmentId") UUID equipmentId);
 
     /**
      * Các dòng đã bàn giao thực tế, người mượn vẫn còn giữ thiết bị.

@@ -91,7 +91,7 @@ public class EquipmentController {
     // ── GET /api/v1/equipments/availability — danh sách kèm remainingInWindow ──
     /**
      * Lấy danh sách thiết bị kèm số lượng còn khả dụng trong khung thời gian mượn.
-     * {@code remainingInWindow = usableCapacity - sum(demand của DRAFT/PENDING/APPROVED/BORROWED trong khung giờ)}.
+     * {@code remainingInWindow = usableCapacity - sum(demand của DRAFT/PENDING/APPROVED/BORROWED/OVERDUE/RETURNING trong khung giờ)}.
      * usableCapacity loại trừ DAMAGED/LOST (và MAINTENANCE với BY_SERIAL).
      *
      * Query params bắt buộc: borrowDate, returnDate (ISO-8601 offset).

@@ -26,9 +26,7 @@ import com.capstone.campus_facility_management.entity.EquipmentCategory;
 import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ConflictException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
-import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
 import com.capstone.campus_facility_management.utils.ExcelTemplateGuideBuilder;
-import com.capstone.campus_facility_management.repository.BorrowRequestDetailRepository;
 import com.capstone.campus_facility_management.repository.EquipmentAuditRepository;
 import com.capstone.campus_facility_management.repository.EquipmentBrandRepository;
 import com.capstone.campus_facility_management.repository.EquipmentCategoryRepository;
@@ -91,7 +89,6 @@ public class EquipmentServiceImpl implements EquipmentService {
     private final UserRepository userRepository;
     private final EquipmentSkuLogRepository skuLogRepository;
     private final ImportBatchRepository importBatchRepository;
-    private final BorrowRequestDetailRepository borrowRequestDetailRepository;
     private final BorrowInventoryHelper borrowInventoryHelper;
     private final ExcelEquipmentImportParser excelEquipmentImportParser;
 
@@ -163,15 +160,8 @@ public class EquipmentServiceImpl implements EquipmentService {
         };
 
         return equipmentRepository.findAll(spec, pageable).map(equipment -> {
-            OffsetDateTime borrowMinute = BorrowTimeWindowUtil.truncateToMinute(borrowDate);
-            OffsetDateTime returnMinute = BorrowTimeWindowUtil.truncateToMinute(returnDate);
-            int overlapping = borrowRequestDetailRepository.sumOverlappingDemand(
-                    equipment.getId(), borrowMinute, returnMinute, null);
-
-            // Usable capacity excludes DAMAGED/LOST (BY_SERIAL via SKU status;
-            // BY_QUANTITY via availableQuantity + physically outstanding).
-            int capacity = borrowInventoryHelper.usableCapacity(equipment);
-            int remaining = Math.max(0, capacity - overlapping);
+            int remaining = borrowInventoryHelper.remainingInWindow(
+                    equipment.getId(), borrowDate, returnDate, null);
             return toResponseWithAvailability(equipment, remaining);
         });
     }

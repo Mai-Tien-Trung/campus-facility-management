@@ -1,9 +1,11 @@
 package com.capstone.campus_facility_management.service;
 
+import com.capstone.campus_facility_management.dto.response.borrow.DueSoonBorrowResponse;
 import com.capstone.campus_facility_management.dto.response.handover.NextAffectedBorrowResponse;
 import com.capstone.campus_facility_management.dto.response.handover.OverdueBorrowResponse;
 import com.capstone.campus_facility_management.dto.response.handover.WarehouseHandoverEligibilityResponse;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 
@@ -30,6 +32,16 @@ public interface BorrowOverdueService {
      * @return số đơn vừa gửi reminder
      */
     int remindApproachingDeadline();
+
+    /**
+     * Admin — đơn BORROWED sắp đến hạn trả trong cửa sổ {@code within}.
+     */
+    List<DueSoonBorrowResponse> getDueSoonBorrows(Duration within);
+
+    /**
+     * Admin — số đơn BORROWED sắp đến hạn trả trong cửa sổ {@code within}.
+     */
+    long countDueSoonBorrows(Duration within);
 
     /**
      * Admin — lấy danh sách tất cả đơn đang OVERDUE, bao gồm thông tin

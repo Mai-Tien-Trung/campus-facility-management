@@ -27,6 +27,7 @@ import com.capstone.campus_facility_management.repository.SaleTicketItemReposito
 import com.capstone.campus_facility_management.repository.SaleTicketRepository;
 import com.capstone.campus_facility_management.service.EquipmentService;
 import com.capstone.campus_facility_management.service.SaleTicketService;
+import com.capstone.campus_facility_management.service.SseNotificationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -43,6 +44,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -66,6 +68,7 @@ public class SaleTicketServiceImpl implements SaleTicketService {
     private final EquipmentSkuRepository equipmentSkuRepository;
     private final EquipmentRepository equipmentRepository;
     private final EquipmentService equipmentService;
+    private final SseNotificationService sseNotificationService;
 
     @Override
     public SaleTicketResponse createTicket(CreateSaleTicketRequest request, UUID adminId) {
@@ -106,6 +109,7 @@ public class SaleTicketServiceImpl implements SaleTicketService {
         }
 
         List<SaleTicketItem> items = saleTicketItemRepository.findByTicketIdOrderByCreatedAtAsc(saved.getId());
+        notifySaleTicketUpdated(saved.getId());
         return toResponse(saved, toItemResponses(items), items.size());
     }
 
@@ -166,6 +170,7 @@ public class SaleTicketServiceImpl implements SaleTicketService {
         saleTicketItemRepository.saveAll(toSave);
 
         List<SaleTicketItem> items = saleTicketItemRepository.findByTicketIdOrderByCreatedAtAsc(ticketId);
+        notifySaleTicketUpdated(ticketId);
         return toResponse(ticket, toItemResponses(items), items.size());
     }
 
@@ -180,6 +185,7 @@ public class SaleTicketServiceImpl implements SaleTicketService {
         saleTicketItemRepository.delete(item);
 
         List<SaleTicketItem> items = saleTicketItemRepository.findByTicketIdOrderByCreatedAtAsc(ticketId);
+        notifySaleTicketUpdated(ticketId);
         return toResponse(ticket, toItemResponses(items), items.size());
     }
 
@@ -195,6 +201,7 @@ public class SaleTicketServiceImpl implements SaleTicketService {
         item.setLineSalePrice(request.getLineSalePrice());
 
         List<SaleTicketItem> items = saleTicketItemRepository.findByTicketIdOrderByCreatedAtAsc(ticketId);
+        notifySaleTicketUpdated(ticketId);
         return toResponse(ticket, toItemResponses(items), items.size());
     }
 
@@ -210,6 +217,7 @@ public class SaleTicketServiceImpl implements SaleTicketService {
         ticket.setNotes(blankToNull(request.getNotes()));
 
         List<SaleTicketItem> items = saleTicketItemRepository.findByTicketIdOrderByCreatedAtAsc(ticketId);
+        notifySaleTicketUpdated(ticketId);
         return toResponse(ticket, toItemResponses(items), items.size());
     }
 
@@ -218,6 +226,7 @@ public class SaleTicketServiceImpl implements SaleTicketService {
         SaleTicket ticket = findTicketOrThrow(ticketId);
         assertTicketOpen(ticket);
         ticket.setDeletedAt(OffsetDateTime.now());
+        notifySaleTicketUpdated(ticketId);
     }
 
     @Override
@@ -297,6 +306,7 @@ public class SaleTicketServiceImpl implements SaleTicketService {
         ticket.setStatus(SaleTicketStatus.COMPLETED);
         ticket.setCompletedAt(now);
 
+        notifySaleTicketUpdated(ticketId);
         return toResponse(ticket, toItemResponses(items), items.size());
     }
 
@@ -583,5 +593,12 @@ public class SaleTicketServiceImpl implements SaleTicketService {
                 .forSaleQuantity(equipment.getForSaleQuantity())
                 .maxQuantity(equipment.getForSaleQuantity())
                 .build();
+    }
+
+    /** SSE-only — admin pages refetch ticket list/detail without persisting in-app notification. */
+    private void notifySaleTicketUpdated(UUID ticketId) {
+        sseNotificationService.sendToAllAdmins(
+                "SALE_TICKET_UPDATED",
+                Map.of("ticketId", ticketId.toString()));
     }
 }

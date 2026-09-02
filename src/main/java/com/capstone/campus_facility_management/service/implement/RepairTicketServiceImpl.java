@@ -28,6 +28,7 @@ import com.capstone.campus_facility_management.repository.RepairTicketItemReposi
 import com.capstone.campus_facility_management.repository.RepairTicketRepository;
 import com.capstone.campus_facility_management.service.EquipmentService;
 import com.capstone.campus_facility_management.service.RepairTicketService;
+import com.capstone.campus_facility_management.service.SseNotificationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -43,6 +44,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -65,6 +67,7 @@ public class RepairTicketServiceImpl implements RepairTicketService {
     private final EquipmentSkuRepository equipmentSkuRepository;
     private final EquipmentRepository equipmentRepository;
     private final EquipmentService equipmentService;
+    private final SseNotificationService sseNotificationService;
 
     @Override
     public RepairTicketResponse createTicket(CreateRepairTicketRequest request, UUID adminId) {
@@ -113,6 +116,7 @@ public class RepairTicketServiceImpl implements RepairTicketService {
 
         List<RepairTicketItem> items =
                 repairTicketItemRepository.findByTicketIdOrderByCreatedAtAsc(saved.getId());
+        notifyRepairTicketUpdated(saved.getId());
         return toResponse(saved, toItemResponses(items), items.size());
     }
 
@@ -179,6 +183,7 @@ public class RepairTicketServiceImpl implements RepairTicketService {
 
         List<RepairTicketItem> items =
                 repairTicketItemRepository.findByTicketIdOrderByCreatedAtAsc(ticketId);
+        notifyRepairTicketUpdated(ticketId);
         return toResponse(ticket, toItemResponses(items), items.size());
     }
 
@@ -195,6 +200,7 @@ public class RepairTicketServiceImpl implements RepairTicketService {
 
         List<RepairTicketItem> items =
                 repairTicketItemRepository.findByTicketIdOrderByCreatedAtAsc(ticketId);
+        notifyRepairTicketUpdated(ticketId);
         return toResponse(ticket, toItemResponses(items), items.size());
     }
 
@@ -228,6 +234,7 @@ public class RepairTicketServiceImpl implements RepairTicketService {
 
         List<RepairTicketItem> items =
                 repairTicketItemRepository.findByTicketIdOrderByCreatedAtAsc(ticketId);
+        notifyRepairTicketUpdated(ticketId);
         return toResponse(ticket, toItemResponses(items), items.size());
     }
 
@@ -236,6 +243,7 @@ public class RepairTicketServiceImpl implements RepairTicketService {
         RepairTicket ticket = findTicketOrThrow(ticketId);
         assertTicketOpen(ticket);
         ticket.setDeletedAt(OffsetDateTime.now());
+        notifyRepairTicketUpdated(ticketId);
     }
 
     @Override
@@ -264,6 +272,7 @@ public class RepairTicketServiceImpl implements RepairTicketService {
         }
 
         ticket.setStatus(RepairTicketStatus.IN_REPAIR);
+        notifyRepairTicketUpdated(ticketId);
         return toResponse(ticket, toItemResponses(items), items.size());
     }
 
@@ -323,6 +332,7 @@ public class RepairTicketServiceImpl implements RepairTicketService {
             ticket.setClosedAt(now);
         }
 
+        notifyRepairTicketUpdated(ticketId);
         return toResponse(ticket, toItemResponses(allItems), allItems.size());
     }
 
@@ -698,5 +708,12 @@ public class RepairTicketServiceImpl implements RepairTicketService {
                 .availableQuantity(equipment.getAvailableQuantity())
                 .maxQuantity(Math.max(0, repairablePool))
                 .build();
+    }
+
+    /** SSE-only — admin pages refetch ticket list/detail without persisting in-app notification. */
+    private void notifyRepairTicketUpdated(UUID ticketId) {
+        sseNotificationService.sendToAllAdmins(
+                "REPAIR_TICKET_UPDATED",
+                Map.of("ticketId", ticketId.toString()));
     }
 }

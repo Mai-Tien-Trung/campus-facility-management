@@ -75,7 +75,6 @@ class BorrowHistoryStatusesTest {
         List<BorrowStatus> statuses = capturedStatuses();
 
         assertTrue(statuses.contains(BorrowStatus.RETURNED));
-        assertTrue(statuses.contains(BorrowStatus.RETURNING));
         assertTrue(statuses.contains(BorrowStatus.NOT_COLLECTED));
         assertTrue(statuses.contains(BorrowStatus.REJECTED));
     }
@@ -88,7 +87,9 @@ class BorrowHistoryStatusesTest {
         assertFalse(statuses.contains(BorrowStatus.APPROVED));
         assertFalse(statuses.contains(BorrowStatus.DRAFT));
         assertFalse(statuses.contains(BorrowStatus.PENDING));
-        // Quá hạn nhưng chưa trả xong → vẫn là đơn đang xử lý.
+        // Quá hạn / đang mượn / đang trả → vẫn là đơn đang xử lý.
         assertFalse(statuses.contains(BorrowStatus.OVERDUE));
+        assertFalse(statuses.contains(BorrowStatus.BORROWED));
+        assertFalse(statuses.contains(BorrowStatus.RETURNING));
     }
 }

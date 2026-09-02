@@ -56,7 +56,6 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
             BorrowEmailType.USER_HANDOVER_ACCEPTED,
             BorrowEmailType.USER_HANDOVER_REJECTED,
             BorrowEmailType.ADMIN_HANDOVER_SHORTAGE,
-            BorrowEmailType.USER_EQUIPMENT_REPLACED,
             BorrowEmailType.USER_QUANTITY_REDUCED);
 
     /** In-app: không gửi A4 (huỷ DRAFT), U3 (bàn giao tại chỗ), U7 (chỉ Gmail). */
@@ -227,7 +226,7 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
         BorrowEmailType type = BorrowEmailType.ADMIN_BORROW_OVERDUE;
         Map<String, Object> model = baseAdminModel(request);
         model.put("expectedReturnDate", formatDate(request.getExpectedReturnDate()));
-        model.put("actionUrl", frontendUrl + "/admin/overdue");
+        model.put("actionUrl", frontendUrl + "/admin/borrow-requests/overdue/" + request.getId());
         broadcastAdminEmail(type, request, model);
         deferInApp(type, () -> inAppNotificationService.notifyAdmins(type, request));
     }
@@ -238,13 +237,13 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
         BorrowRequest toBorrow = handover.getToBorrow();
         Map<String, Object> model = buildHandoverModel(handover);
         model.put("greeting", greetingFor(toBorrow));
-        model.put("actionUrl", frontendUrl + "/user/handovers/" + handover.getId());
+        model.put("actionUrl", frontendUrl + "/user/handovers");
 
         String email = lookupRequesterEmail(toBorrow);
         if (email != null) {
             sendOneShot(type, toBorrow, email, model);
         }
-        deferInApp(type, () -> inAppNotificationService.notifyRequester(type, toBorrow));
+        deferInApp(type, () -> inAppNotificationService.notifyRequesterHandover(type, handover));
     }
 
     @Override
@@ -259,7 +258,7 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
         if (email != null) {
             sendOneShot(type, fromBorrow, email, model);
         }
-        deferInApp(type, () -> inAppNotificationService.notifyRequester(type, fromBorrow));
+        deferInApp(type, () -> inAppNotificationService.notifyRequesterHandover(type, handover));
     }
 
     @Override
@@ -275,7 +274,7 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
         if (email != null) {
             sendOneShot(type, fromBorrow, email, model);
         }
-        deferInApp(type, () -> inAppNotificationService.notifyRequester(type, fromBorrow));
+        deferInApp(type, () -> inAppNotificationService.notifyRequesterHandover(type, handover));
     }
 
     @Override
@@ -292,19 +291,6 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
         deferInApp(type, () -> inAppNotificationService.notifyAdmins(type, toBorrow));
         log.info("Handover shortage notified: borrow={}, equipment={}, unmet={}", 
                 toBorrow.getId(), equipmentName, unmetQuantity);
-    }
-
-    @Override
-    public void onEquipmentReplaced(BorrowRequest request, BorrowRequestDetail detail,
-                                    int replacedCount, String equipmentName) {
-        BorrowEmailType type = BorrowEmailType.USER_EQUIPMENT_REPLACED;
-        Map<String, Object> model = baseUserModel(request);
-        model.put("equipmentName", equipmentName);
-        model.put("replacedCount", replacedCount);
-        model.put("requestedQuantity", detail.getRequestedQuantity());
-        sendUserEmail(type, request, model);
-        log.info("Equipment replaced notification sent: borrow={}, equipment={}, replaced={}",
-                request.getId(), equipmentName, replacedCount);
     }
 
     @Override
@@ -327,6 +313,8 @@ public class BorrowNotificationServiceImpl implements BorrowNotificationService 
         model.put("managementType", handover.getManagementType().name());
         model.put("fromEventPurpose", nullSafe(handover.getFromBorrow().getEventPurpose()));
         model.put("toEventPurpose", nullSafe(handover.getToBorrow().getEventPurpose()));
+        model.put("fromBorrowerDisplay", resolveRequesterDisplay(handover.getFromBorrow()));
+        model.put("toBorrowerDisplay", resolveRequesterDisplay(handover.getToBorrow()));
         model.put("toBorrowDate", formatDate(handover.getToBorrow().getExpectedBorrowDate()));
         if (handover.getTransferQuantity() != null) {
             model.put("transferQuantity", handover.getTransferQuantity());

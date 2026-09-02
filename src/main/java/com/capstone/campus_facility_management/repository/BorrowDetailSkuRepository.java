@@ -32,7 +32,9 @@ public interface BorrowDetailSkuRepository extends JpaRepository<BorrowDetailSku
               AND r.status IN (
                   com.capstone.campus_facility_management.common.enums.BorrowStatus.PENDING,
                   com.capstone.campus_facility_management.common.enums.BorrowStatus.APPROVED,
-                  com.capstone.campus_facility_management.common.enums.BorrowStatus.BORROWED
+                  com.capstone.campus_facility_management.common.enums.BorrowStatus.BORROWED,
+                  com.capstone.campus_facility_management.common.enums.BorrowStatus.OVERDUE,
+                  com.capstone.campus_facility_management.common.enums.BorrowStatus.RETURNING
               )
             """)
     boolean existsOtherActiveConfirmedReservation(

@@ -62,7 +62,8 @@ public class BorrowExtensionServiceImpl implements BorrowExtensionService {
 
     /** Trạng thái đơn mượn có ảnh hưởng tới tồn kho trong khung gia hạn. */
     private static final List<BorrowStatus> OVERLAP_STATUSES = List.of(
-            BorrowStatus.DRAFT, BorrowStatus.PENDING, BorrowStatus.APPROVED, BorrowStatus.BORROWED);
+            BorrowStatus.DRAFT, BorrowStatus.PENDING, BorrowStatus.APPROVED, BorrowStatus.BORROWED,
+            BorrowStatus.OVERDUE, BorrowStatus.RETURNING);
 
     // ─────────────────────────────────────────────────────────────────────────
     // Submit
@@ -298,8 +299,11 @@ public class BorrowExtensionServiceImpl implements BorrowExtensionService {
             Equipment equipment = equipmentById.get(equipmentId);
             int capacity = inventoryHelper.usableCapacity(equipment);
 
+            // expectedReturn + buffer > windowStart  ≡  expectedReturn > windowStart - buffer
+            OffsetDateTime windowStartMinusBuffer = BorrowTimeWindowUtil.truncateToMinute(
+                    windowStart.minus(borrowTiming.getTurnover().getBufferTime()));
             List<BorrowRequestDetail> overlapping = detailRepository.findOverlappingLinesForExtension(
-                    equipmentId, windowStart, windowEnd, OVERLAP_STATUSES, borrow.getId());
+                    equipmentId, windowStartMinusBuffer, windowEnd, OVERLAP_STATUSES, borrow.getId());
 
             int bindingDemand = 0;
             int pendingDemand = 0;
@@ -311,7 +315,7 @@ public class BorrowExtensionServiceImpl implements BorrowExtensionService {
                 BorrowStatus st = line.getBorrowRequest().getStatus();
                 int qty = line.getRequestedQuantity();
                 switch (st) {
-                    case APPROVED, BORROWED -> bindingDemand += qty;
+                    case APPROVED, BORROWED, OVERDUE, RETURNING -> bindingDemand += qty;
                     case PENDING -> {
                         if (line.isConfirmedByAdmin()) {
                             bindingDemand += qty;

@@ -15,6 +15,8 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
+import com.capstone.campus_facility_management.repository.projection.BorrowDateCountRow;
+
 @Repository
 public interface BorrowRequestRepository extends JpaRepository<BorrowRequest, UUID>,
         JpaSpecificationExecutor<BorrowRequest> {
@@ -50,6 +52,21 @@ public interface BorrowRequestRepository extends JpaRepository<BorrowRequest, UU
     );
 
     /**
+     * Lấy danh sách đơn mượn của user theo tập trạng thái (trang đang xử lý).
+     */
+    @Query("""
+            SELECT r FROM BorrowRequest r
+            WHERE r.requesterId = :requesterId
+              AND r.status IN :statuses
+            ORDER BY r.createdAt DESC
+            """)
+    Page<BorrowRequest> findByRequesterIdAndStatusIn(
+            @Param("requesterId") UUID requesterId,
+            @Param("statuses") List<BorrowStatus> statuses,
+            Pageable pageable
+    );
+
+    /**
      * Lấy lịch sử mượn của user theo danh sách trạng thái cho trước.
      */
     @Query("""
@@ -65,15 +82,67 @@ public interface BorrowRequestRepository extends JpaRepository<BorrowRequest, UU
     );
 
     /**
-     * Admin — lấy tất cả đơn mượn, hỗ trợ filter theo status và keyword.
-     * :status = null → tất cả status (luôn loại trừ DRAFT).
+     * Admin — lấy đơn đang xử lý (Xử lý đơn), hỗ trợ filter theo status và keyword.
+     * :statuses — khi không lọc một status cụ thể, chỉ trả PENDING/APPROVED/BORROWED/RETURNING.
      * :keyword = null/blank → không lọc.
      * Keyword khớp mã đơn (UUID / 8 ký tự đầu), mục đích, hoặc email người mượn.
      */
     @Query("""
             SELECT r FROM BorrowRequest r
-            WHERE r.status != com.capstone.campus_facility_management.common.enums.BorrowStatus.DRAFT
-              AND (:status IS NULL OR r.status = :status)
+            WHERE r.status IN :statuses
+              AND (
+                    :keyword IS NULL OR :keyword = ''
+                    OR LOWER(r.eventPurpose) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                    OR LOWER(REPLACE(CAST(r.id AS string), '-', '')) LIKE LOWER(CONCAT('%', REPLACE(:keyword, '-', ''), '%'))
+                    OR EXISTS (
+                         SELECT 1 FROM User u
+                         WHERE u.id = r.requesterId
+                           AND LOWER(u.email) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                    )
+              )
+            ORDER BY r.createdAt DESC
+            """)
+    Page<BorrowRequest> findAllForAdminByStatuses(
+            @Param("statuses") List<BorrowStatus> statuses,
+            @Param("keyword") String keyword,
+            Pageable pageable
+    );
+
+    /**
+     * Admin — lấy đơn đang xử lý theo tập status, keyword và một ngày mượn dự kiến (inclusive).
+     */
+    @Query("""
+            SELECT r FROM BorrowRequest r
+            WHERE r.status IN :statuses
+              AND (
+                    :keyword IS NULL OR :keyword = ''
+                    OR LOWER(r.eventPurpose) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                    OR LOWER(REPLACE(CAST(r.id AS string), '-', '')) LIKE LOWER(CONCAT('%', REPLACE(:keyword, '-', ''), '%'))
+                    OR EXISTS (
+                         SELECT 1 FROM User u
+                         WHERE u.id = r.requesterId
+                           AND LOWER(u.email) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                    )
+              )
+              AND r.expectedBorrowDate >= :borrowDateFrom
+              AND r.expectedBorrowDate < :borrowDateToExclusive
+            ORDER BY r.createdAt DESC
+            """)
+    Page<BorrowRequest> findAllForAdminByStatusesAndBorrowDate(
+            @Param("statuses") List<BorrowStatus> statuses,
+            @Param("keyword") String keyword,
+            @Param("borrowDateFrom") OffsetDateTime borrowDateFrom,
+            @Param("borrowDateToExclusive") OffsetDateTime borrowDateToExclusive,
+            Pageable pageable
+    );
+
+    /**
+     * Admin — lấy đơn theo một trạng thái cụ thể (dùng khi admin lọc tab workflow).
+     * :keyword = null/blank → không lọc.
+     */
+    @Query("""
+            SELECT r FROM BorrowRequest r
+            WHERE r.status = :status
               AND (
                     :keyword IS NULL OR :keyword = ''
                     OR LOWER(r.eventPurpose) LIKE LOWER(CONCAT('%', :keyword, '%'))
@@ -90,6 +159,59 @@ public interface BorrowRequestRepository extends JpaRepository<BorrowRequest, UU
             @Param("status") BorrowStatus status,
             @Param("keyword") String keyword,
             Pageable pageable
+    );
+
+    /**
+     * Admin — lấy đơn theo status, keyword và một ngày mượn dự kiến (inclusive).
+     */
+    @Query("""
+            SELECT r FROM BorrowRequest r
+            WHERE r.status = :status
+              AND (
+                    :keyword IS NULL OR :keyword = ''
+                    OR LOWER(r.eventPurpose) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                    OR LOWER(REPLACE(CAST(r.id AS string), '-', '')) LIKE LOWER(CONCAT('%', REPLACE(:keyword, '-', ''), '%'))
+                    OR EXISTS (
+                         SELECT 1 FROM User u
+                         WHERE u.id = r.requesterId
+                           AND LOWER(u.email) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                    )
+              )
+              AND r.expectedBorrowDate >= :borrowDateFrom
+              AND r.expectedBorrowDate < :borrowDateToExclusive
+            ORDER BY r.createdAt DESC
+            """)
+    Page<BorrowRequest> findAllForAdminAndBorrowDate(
+            @Param("status") BorrowStatus status,
+            @Param("keyword") String keyword,
+            @Param("borrowDateFrom") OffsetDateTime borrowDateFrom,
+            @Param("borrowDateToExclusive") OffsetDateTime borrowDateToExclusive,
+            Pageable pageable
+    );
+
+    /**
+     * Admin — các ngày mượn dự kiến distinct (theo lịch VN) trong tập đơn đang xử lý.
+     */
+    @Query(value = """
+            SELECT (r.borrow_date AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS borrowDay,
+                   COUNT(*)::bigint AS cnt
+            FROM borrow_requests r
+            LEFT JOIN users u ON u.id = r.user_id
+            WHERE r.deleted_at IS NULL
+              AND r.status IN (:statuses)
+              AND (
+                    :keyword IS NULL OR CAST(:keyword AS text) = ''
+                    OR LOWER(r.event_name) LIKE LOWER(CONCAT('%', CAST(:keyword AS text), '%'))
+                    OR LOWER(REPLACE(CAST(r.id AS text), '-', ''))
+                        LIKE LOWER(CONCAT('%', REPLACE(CAST(:keyword AS text), '-', ''), '%'))
+                    OR LOWER(u.email) LIKE LOWER(CONCAT('%', CAST(:keyword AS text), '%'))
+              )
+            GROUP BY (r.borrow_date AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+            ORDER BY (r.borrow_date AT TIME ZONE 'Asia/Ho_Chi_Minh')::date DESC
+            """, nativeQuery = true)
+    List<BorrowDateCountRow> findAdminActiveBorrowDateCounts(
+            @Param("statuses") List<String> statuses,
+            @Param("keyword") String keyword
     );
 
     /**
@@ -238,8 +360,19 @@ public interface BorrowRequestRepository extends JpaRepository<BorrowRequest, UU
             WHERE r.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.BORROWED
               AND r.expectedReturnDate > :now
               AND r.expectedReturnDate <= :reminderUpper
+            ORDER BY r.expectedReturnDate ASC
             """)
     List<BorrowRequest> findBorrowedNeedingReturnReminder(
+            @Param("now") OffsetDateTime now,
+            @Param("reminderUpper") OffsetDateTime reminderUpper);
+
+    @Query("""
+            SELECT COUNT(r) FROM BorrowRequest r
+            WHERE r.status = com.capstone.campus_facility_management.common.enums.BorrowStatus.BORROWED
+              AND r.expectedReturnDate > :now
+              AND r.expectedReturnDate <= :reminderUpper
+            """)
+    long countBorrowedNeedingReturnReminder(
             @Param("now") OffsetDateTime now,
             @Param("reminderUpper") OffsetDateTime reminderUpper);
 

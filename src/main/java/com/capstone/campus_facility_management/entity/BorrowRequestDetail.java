@@ -172,6 +172,9 @@ public class BorrowRequestDetail extends BaseEntity {
      */
     public void ensureOutstandingInitialized() {
         if (!returnConfirmedByAdmin && outstandingQuantity <= 0 && requestedQuantity > 0) {
+            if (returnSubmittedAt != null) {
+                return;
+            }
             outstandingQuantity = requestedQuantity;
         }
     }
@@ -182,6 +185,9 @@ public class BorrowRequestDetail extends BaseEntity {
             return 0;
         }
         if (outstandingQuantity <= 0 && requestedQuantity > 0) {
+            if (returnSubmittedAt != null) {
+                return 0;
+            }
             return requestedQuantity;
         }
         return Math.max(0, outstandingQuantity);

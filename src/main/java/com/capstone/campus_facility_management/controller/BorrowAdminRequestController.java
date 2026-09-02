@@ -6,10 +6,12 @@ import com.capstone.campus_facility_management.config.JwtAuthFilter;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowConfirmDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.BorrowDisapproveDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.ResolveShortageDetailRequest;
+import com.capstone.campus_facility_management.dto.response.borrow.DueSoonBorrowResponse;
 import com.capstone.campus_facility_management.dto.response.borrow.ResolveShortageResponse;
 import com.capstone.campus_facility_management.dto.request.borrow.ConfirmHandoverRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.DeductBorrowDetailRequest;
 import com.capstone.campus_facility_management.dto.request.borrow.UrgentBorrowRequest;
+import com.capstone.campus_facility_management.dto.response.borrow.AdminBorrowDateOption;
 import com.capstone.campus_facility_management.dto.response.borrow.AvailableSkuResponse;
 import com.capstone.campus_facility_management.dto.request.returnEquipments.ConfirmReturnDetailRequest;
 import com.capstone.campus_facility_management.dto.response.borrow.BorrowRequestHistoryResponse;
@@ -26,11 +28,14 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Duration;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -61,24 +66,68 @@ public class BorrowAdminRequestController {
     }
 
     /**
-     * Lấy tất cả đơn mượn trong hệ thống (admin only).
+     * Lấy đơn đang xử lý trong hệ thống (admin only).
+     *
+     * <p>Mặc định (không truyền {@code status}) chỉ trả PENDING, APPROVED, BORROWED, RETURNING.
+     * Đơn OVERDUE xem tab Quá hạn; NOT_COLLECTED / RETURNED / REJECTED xem Lịch sử mượn.</p>
      *
      * Query params (tất cả optional):
-     *   - status  : BorrowStatus — lọc theo trạng thái
-     *   - keyword : String       — tìm theo mã đơn, mục đích, hoặc email người mượn
-     *   - page    : int          — trang bắt đầu từ 0 (default: 0)
-     *   - size    : int          — số item mỗi trang (default: 20)
+     *   - status  : BorrowStatus — lọc một trong PENDING | APPROVED | BORROWED | RETURNING
+     *   - keyword    : String       — tìm theo mã đơn, mục đích, hoặc email người mượn
+     *   - borrowDate : LocalDate    — lọc theo ngày mượn dự kiến (inclusive, VN)
+     *   - page       : int          — trang bắt đầu từ 0 (default: 0)
+     *   - size       : int          — số item mỗi trang (default: 20)
      */
     @GetMapping
     public ResponseEntity<ApiResponse<Page<BorrowResponse>>> getAllBorrowRequests(
             @RequestParam(required = false) BorrowStatus status,
             @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate borrowDate,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
 
         Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
-        Page<BorrowResponse> result = borrowRequestService.getAllBorrowRequests(status, keyword, pageable);
+        Page<BorrowResponse> result = borrowRequestService.getAllBorrowRequests(
+                status, keyword, borrowDate, pageable);
         return ResponseEntity.ok(ApiResponse.ok(result, "Borrow requests retrieved successfully."));
+    }
+
+    /**
+     * Các ngày mượn dự kiến có trong đơn đang xử lý — dùng cho dropdown lọc nhanh.
+     *
+     * <p>Cùng phạm vi {@code status} và {@code keyword} với danh sách chính, nhưng
+     * không áp dụng lọc {@code borrowDate}.</p>
+     */
+    @GetMapping("/borrow-dates")
+    public ResponseEntity<ApiResponse<List<AdminBorrowDateOption>>> listActiveBorrowDates(
+            @RequestParam(required = false) BorrowStatus status,
+            @RequestParam(required = false) String keyword) {
+
+        List<AdminBorrowDateOption> dates = borrowRequestService.listActiveBorrowDates(status, keyword);
+        return ResponseEntity.ok(ApiResponse.ok(dates, "Borrow dates retrieved successfully."));
+    }
+
+    /**
+     * Đơn BORROWED sắp đến hạn trả (chưa quá hạn).
+     *
+     * @param withinHours cửa sổ nhìn trước: 24, 48 hoặc 168 (7 ngày); mặc định 24
+     */
+    @GetMapping("/due-soon")
+    public ResponseEntity<ApiResponse<List<DueSoonBorrowResponse>>> getDueSoonBorrows(
+            @RequestParam(defaultValue = "24") int withinHours) {
+        List<DueSoonBorrowResponse> result = borrowOverdueService.getDueSoonBorrows(
+                Duration.ofHours(withinHours));
+        return ResponseEntity.ok(ApiResponse.ok(result, "Due-soon borrow requests retrieved successfully."));
+    }
+
+    /**
+     * Số đơn BORROWED sắp đến hạn trả trong cửa sổ (badge sub-nav).
+     */
+    @GetMapping("/due-soon/count")
+    public ResponseEntity<ApiResponse<Long>> countDueSoonBorrows(
+            @RequestParam(defaultValue = "24") int withinHours) {
+        long count = borrowOverdueService.countDueSoonBorrows(Duration.ofHours(withinHours));
+        return ResponseEntity.ok(ApiResponse.ok(count, "Due-soon count retrieved successfully."));
     }
 
     /**
@@ -162,8 +211,8 @@ public class BorrowAdminRequestController {
 
         BorrowResponse result = borrowRequestService.confirmHandover(requestId, request);
         String message = Boolean.TRUE.equals(request.getCollected())
-                ? "Handover confirmed. Status updated to BORROWED."
-                : "Marked as NOT_COLLECTED. Inventory released.";
+                ? "Đã bàn giao thiết bị. Đơn chuyển sang Đang mượn."
+                : "Đã ghi nhận người mượn không đến nhận. Thiết bị đã được trả về kho.";
         return ResponseEntity.ok(ApiResponse.ok(result, message));
     }
 

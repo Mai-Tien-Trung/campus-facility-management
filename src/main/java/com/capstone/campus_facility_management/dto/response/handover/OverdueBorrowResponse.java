@@ -25,6 +25,7 @@ public class OverdueBorrowResponse {
 
     private String borrowerName;
     private String borrowerEmail;
+    private String borrowerPhoneNumber;
     private UUID borrowerUserId;
 
     /** Danh sách thiết bị trong đơn + trạng thái bàn giao của từng thiết bị */

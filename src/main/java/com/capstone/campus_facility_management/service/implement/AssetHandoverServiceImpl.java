@@ -32,7 +32,9 @@ import com.capstone.campus_facility_management.service.UserBlacklistService;
 import com.capstone.campus_facility_management.service.BorrowerIncidentService;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import com.capstone.campus_facility_management.service.BorrowRequestHistoryService;
+import com.capstone.campus_facility_management.config.BorrowTimingProperties;
 import com.capstone.campus_facility_management.service.EquipmentSkuLogService;
+import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -63,8 +65,9 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
     private final BorrowerIncidentService borrowerIncidentService;
     private final BorrowRequestHistoryService borrowRequestHistoryService;
     private final UserBlacklistService blacklistService;
+    private final BorrowTimingProperties borrowTiming;
 
-    /** Result of transferring units from A → B before warehouse replacement. */
+    /** Result of transferring units from A → B. Shortage is auto-cut, never replaced. */
     private record HandoverTransferResult(int goodHeld, int shortage) {}
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -104,8 +107,8 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
         List<BorrowRequestDetail> nextLines = detailRepository.findNextAffectedApprovedLines(
                 fromDetail.getEquipment().getId(),
                 borrowRequestId,
-                fromBorrow.getExpectedBorrowDate(),
-                fromBorrow.getExpectedReturnDate());
+                BorrowTimeWindowUtil.plusBuffer(
+                        fromBorrow.getExpectedReturnDate(), borrowTiming.getTurnover().getBufferTime()));
         if (nextLines.isEmpty()) {
             throw new BadRequestException("Không tìm thấy đơn APPROVED nào cần thiết bị này.");
         }
@@ -338,90 +341,78 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
         log.info("[HANDOVER-ACCEPT] phase1 complete: good={}, shortage={}",
                 transferResult.goodHeld(), transferResult.shortage());
 
-        // ── Phase 2: Warehouse replacement for shortage ───────────────────────
-        log.info("[HANDOVER-PHASE2] START replace from warehouse: handover={}, shortage={}, managementType={}",
-                handover.getId(), transferResult.shortage(), handover.getManagementType());
-        int replaced = 0;
-        if (transferResult.shortage() > 0) {
-            if (handover.getManagementType() == ManagementType.BY_SERIAL) {
-                replaced = assignReplacementSkus(toBorrow, toDetail, equipment, transferResult.shortage(), decidedBy);
-            } else {
-                // Exclude A's hold (zero + flush) and subtract GOOD already transferred,
-                // so only true spare warehouse capacity is used for shortage replacement.
-                int free = inventoryHelper.freeQuantityForHandoverReplacement(
-                        equipment.getId(),
-                        toBorrow.getExpectedBorrowDate(),
-                        toBorrow.getExpectedReturnDate(),
-                        toBorrow.getId(),
-                        fromDetail,
-                        transferResult.goodHeld());
-                replaced = Math.min(transferResult.shortage(), free);
-                log.info("[HANDOVER-PHASE2] BY_QUANTITY: shortage={}, freeWarehouse={}, replaced={}",
-                        transferResult.shortage(), free, replaced);
-            }
-        } else {
-            log.info("[HANDOVER-PHASE2] SKIP — no shortage (all GOOD), nothing to replace");
-        }
-        log.info("[HANDOVER-PHASE2] END: replaced={}/{}", replaced, transferResult.shortage());
+        fromDetail.ensureOutstandingInitialized();
+        int aBefore = fromDetail.effectiveOutstandingQuantity();
 
-        if (handover.getManagementType() == ManagementType.BY_QUANTITY && replaced > 0) {
-            Equipment lockedEq = equipmentRepository.findByIdWithLock(equipment.getId())
-                    .orElse(equipment);
-            int prevAvail = lockedEq.getAvailableQuantity();
-            lockedEq.setAvailableQuantity(Math.max(0, prevAvail - replaced));
-            equipmentRepository.save(lockedEq);
-            log.info("[HANDOVER-PHASE2] BY_QUANTITY availableQty {} → {} (warehouse replaced={})",
-                    prevAvail, lockedEq.getAvailableQuantity(), replaced);
-        }
-
-        // ── Phase 3: Auto-cut if still unmet ─────────────────────────────────
-        int unmet = transferResult.shortage() - replaced;
-        // BY_SERIAL: goodHeld + replaced (matches BY_QUANTITY logic exactly — avoids
-        // overcounting pre-existing RESERVED rows that admin reserved at approve-time).
-        int held = transferResult.goodHeld() + replaced;
+        int held = transferResult.goodHeld();
+        int unusable = transferResult.shortage();
         int originalRequested = toDetail.getRequestedQuantity();
+        int afterUnusableCut = Math.max(0, originalRequested - unusable);
+        int remainingNeed = Math.max(0, afterUnusableCut - held);
 
-        log.info("[HANDOVER-PHASE3] START auto-cut check: handover={}, goodHeld={}, replaced={}, "
-                        + "shortage={}, unmet={}, originalRequestedQty={}",
-                handover.getId(), transferResult.goodHeld(), replaced,
-                transferResult.shortage(), unmet, originalRequested);
+        log.info("[HANDOVER-PHASE3] START: handover={}, goodHeld={}, unusable={}, "
+                        + "originalRequestedQty={}, remainingNeed={}",
+                handover.getId(), held, unusable, originalRequested, remainingNeed);
 
-        toDetail.setOutstandingQuantity(Math.max(0, held));
-
-        if (unmet > 0) {
-            // Auto-cut (including cut-to-zero) is a valid outcome; quantity >= 0 is allowed by DB.
-            toDetail.setOriginalRequestedQuantity(originalRequested);
-            toDetail.setRequestedQuantity(held);
-            toDetail.setQuantityReductionNote(
-                    BorrowInventoryHelper.buildReductionNote(unmet, originalRequested, held));
-            log.warn("[HANDOVER-PHASE3] AUTOCUT applied: equipment='{}', originalQty={} → held={}, unmet={}",
-                    equipment.getName(), originalRequested, held, unmet);
+        if (afterUnusableCut == 0 && held == 0) {
+            inventoryHelper.disapproveLineDueToZeroFulfillment(toDetail, originalRequested,
+                    BorrowInventoryHelper.buildDisapproveNoteForZeroFulfillment(originalRequested,
+                            "Thiết bị từ đơn quá hạn không còn đủ điều kiện sử dụng."));
+            detailRepository.save(toDetail);
+            log.warn("[HANDOVER-PHASE3] AUTO-DISAPPROVE: equipment='{}', originalQty={}",
+                    equipment.getName(), originalRequested);
         } else {
-            log.info("[HANDOVER-PHASE3] NO AUTOCUT — warehouse covered shortage (or no shortage). "
-                    + "requestedQty stays {}", originalRequested);
-        }
+            toDetail.setOutstandingQuantity(Math.max(0, held));
 
-        // Always mark handover confirmed — auto-cut ensures no pending shortage remains.
-        toDetail.setHandoverConfirmedByAdmin(true);
-        detailRepository.save(toDetail);
+            if (remainingNeed > 0) {
+                // Rule 3: thiếu GOOD từ A — cắt về số thực nhận, không bù kho.
+                int totalUnmet = originalRequested - held;
+                toDetail.setOriginalRequestedQuantity(originalRequested);
+                toDetail.setRequestedQuantity(held);
+                toDetail.setQuantityReductionNote(
+                        unusable > 0
+                                ? BorrowInventoryHelper.buildAbUnusableReductionNote(
+                                        totalUnmet, originalRequested, held)
+                                : BorrowInventoryHelper.buildAbShortageReductionNote(
+                                        totalUnmet, originalRequested, held));
+                toDetail.setHandoverConfirmedByAdmin(true);
+                detailRepository.save(toDetail);
+                borrowNotificationService.onHandoverShortage(
+                        toBorrow, toDetail, totalUnmet, equipment.getName());
+                borrowNotificationService.onQuantityAutoReduced(
+                        toBorrow, toDetail, totalUnmet, originalRequested, held, equipment.getName());
+                log.warn("[HANDOVER-PHASE3] Rule3 AB shortage: equipment='{}', {} → {}, unmet={}",
+                        equipment.getName(), originalRequested, held, totalUnmet);
+            } else if (unusable > 0) {
+                // Rule 2: hỏng/mất — cắt N, đủ GOOD từ A.
+                toDetail.setOriginalRequestedQuantity(originalRequested);
+                toDetail.setRequestedQuantity(afterUnusableCut);
+                toDetail.setOutstandingQuantity(afterUnusableCut);
+                toDetail.setQuantityReductionNote(
+                        BorrowInventoryHelper.buildAbUnusableReductionNote(
+                                unusable, originalRequested, held));
+                toDetail.setHandoverConfirmedByAdmin(true);
+                detailRepository.save(toDetail);
+                borrowNotificationService.onHandoverShortage(
+                        toBorrow, toDetail, unusable, equipment.getName());
+                borrowNotificationService.onQuantityAutoReduced(
+                        toBorrow, toDetail, unusable, originalRequested, held, equipment.getName());
+                log.warn("[HANDOVER-PHASE3] Rule2 AB unusable: equipment='{}', originalQty={} → {}, unusable={}",
+                        equipment.getName(), originalRequested, afterUnusableCut, unusable);
+            } else {
+                // Đủ GOOD, không hỏng/mất.
+                toDetail.setHandoverConfirmedByAdmin(true);
+                detailRepository.save(toDetail);
+            }
 
-        log.info("[HANDOVER-PHASE3] END: held={}, replaced={}, unmet={}, requestedQty={}, handoverConfirmed=true",
-                held, replaced, unmet, toDetail.getRequestedQuantity());
-
-        if (unmet > 0) {
-            // Notify admin for info/audit (no action required — quantity already auto-cut).
-            borrowNotificationService.onHandoverShortage(toBorrow, toDetail, unmet, equipment.getName());
-            // Notify user — số lượng bị cắt giảm tự động
-            borrowNotificationService.onQuantityAutoReduced(
-                    toBorrow, toDetail, unmet, originalRequested, held, equipment.getName());
-        } else if (replaced > 0) {
-            // Replacement fully covered the shortage — notify user about replacement (no cut)
-            borrowNotificationService.onEquipmentReplaced(toBorrow, toDetail, replaced, equipment.getName());
+            log.info("[HANDOVER-PHASE3] END: held={}, remainingNeed={}, requestedQty={}, handoverConfirmed={}",
+                    held, remainingNeed, toDetail.getRequestedQuantity(), toDetail.isHandoverConfirmedByAdmin());
         }
 
         // BY_QUANTITY: record good/damaged/lost breakdown on A's detail so the UI
         // can render "Tốt: 3 · Hỏng: 1 · Mất: 1" — exactly like a return submission.
-        // pending=false because the handover is already finalised (no admin confirmation needed).
+        // pending=true for DAMAGED so admin confirms via the existing RETURNING flow.
+        // GOOD/LOST history is already final (pending=false).
         if (handover.getManagementType() == ManagementType.BY_QUANTITY) {
             int g = handover.getAcceptedGoodQuantity()    != null ? handover.getAcceptedGoodQuantity()    : transferResult.goodHeld();
             int d = handover.getAcceptedDamagedQuantity() != null ? handover.getAcceptedDamagedQuantity() : 0;
@@ -431,24 +422,41 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
                             .borrowRequestDetail(fromDetail).condition(ItemCondition.GOOD).quantity(g).pending(false).build());
             if (d > 0) fromDetail.getQuantityBreakdown().add(
                     BorrowReturnQuantityBreakdown.builder()
-                            .borrowRequestDetail(fromDetail).condition(ItemCondition.DAMAGED).quantity(d).pending(false).build());
+                            .borrowRequestDetail(fromDetail).condition(ItemCondition.DAMAGED).quantity(d).pending(true).build());
             if (l > 0) fromDetail.getQuantityBreakdown().add(
                     BorrowReturnQuantityBreakdown.builder()
                             .borrowRequestDetail(fromDetail).condition(ItemCondition.LOST).quantity(l).pending(false).build());
             log.info("[HANDOVER-ACCEPT] BY_QUANTITY breakdown recorded on A's detail: good={}, damaged={}, lost={}", g, d, l);
         }
 
-        // A's detail: mark return confirmed + zero out outstanding (all units handed over)
-        fromDetail.setReturnConfirmedByAdmin(true);
-        fromDetail.setOutstandingQuantity(0);
+        int transferredFromA = held + unusable;
+        int aRemaining = Math.max(0, aBefore - transferredFromA);
+        boolean damagedPending = damagedPendingQuantity(handover, fromDetail) > 0;
+        fromDetail.setOutstandingQuantity(aRemaining);
+        fromDetail.setReturnConfirmedByAdmin(aRemaining == 0 && !damagedPending);
+        if (damagedPending) {
+            fromDetail.setReturnSubmittedAt(OffsetDateTime.now());
+        }
         detailRepository.save(fromDetail);
+        log.info("[HANDOVER-ACCEPT] A leftover: before={}, transferred={}, remaining={}, damagedPending={}",
+                aBefore, transferredFromA, aRemaining, damagedPending);
 
-        // Check if all details of fromBorrow are resolved
         boolean allFromResolved = fromBorrow.getDetails().stream()
                 .filter(d -> d.isConfirmedByAdmin() && !d.isDisapprovedByAdmin())
                 .allMatch(BorrowRequestDetail::isReturnConfirmedByAdmin);
 
-        if (allFromResolved) {
+        if (damagedPending) {
+            BorrowStatus fromPrevious = fromBorrow.getStatus();
+            fromBorrow.setStatus(BorrowStatus.RETURNING);
+            borrowRequestRepository.save(fromBorrow);
+            if (fromPrevious != BorrowStatus.RETURNING) {
+                borrowRequestHistoryService.record(fromBorrow, BorrowRequestHistoryAction.RETURN_SUBMITTED,
+                        fromPrevious, BorrowStatus.RETURNING, decidedBy,
+                        "B báo hỏng khi nhận bàn giao A→B — chờ admin xác nhận.");
+            }
+            borrowNotificationService.onReturnSubmitted(fromBorrow);
+            log.info("Borrow {} set RETURNING — A→B DAMAGED awaits admin confirmation", fromBorrow.getId());
+        } else if (allFromResolved) {
             BorrowStatus fromPrevious = fromBorrow.getStatus();
             fromBorrow.setStatus(BorrowStatus.RETURNED);
             fromBorrow.setActualReturnDate(OffsetDateTime.now());
@@ -457,25 +465,15 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
             borrowRequestHistoryService.record(fromBorrow, BorrowRequestHistoryAction.RETURNED,
                     fromPrevious, BorrowStatus.RETURNED, decidedBy,
                     "Hoàn tất đơn A qua chấp nhận bàn giao A→B.");
+        } else {
+            log.info("Borrow {} remains {} — leftover outstanding must be returned manually",
+                    fromBorrow.getId(), fromBorrow.getStatus());
         }
 
-        // B → BORROWED only when every confirmed line has been handed over
-        boolean allToHandedOver = toBorrow.getDetails().stream()
-                .filter(d -> d.isConfirmedByAdmin() && !d.isDisapprovedByAdmin())
-                .allMatch(BorrowRequestDetail::isHandoverConfirmedByAdmin);
-
-        if (allToHandedOver) {
-            BorrowStatus toPrevious = toBorrow.getStatus();
-            toBorrow.setStatus(BorrowStatus.BORROWED);
-            borrowRequestRepository.save(toBorrow);
-            log.info("Borrow {} set to BORROWED — all lines handed over via A→B", toBorrow.getId());
-            if (toPrevious != BorrowStatus.BORROWED) {
-                borrowRequestHistoryService.record(toBorrow, BorrowRequestHistoryAction.HANDOVER_COLLECTED,
-                        toPrevious, BorrowStatus.BORROWED, decidedBy,
-                        "Nhận bàn giao A→B — đơn chuyển BORROWED.");
-            }
-        } else {
-            // Stay APPROVED while remaining lines await warehouse (or further A→B) handover
+        // B → BORROWED when every confirmed line has been handed over (A→B + auto warehouse)
+        if (toDetail.isDisapprovedByAdmin()) {
+            inventoryHelper.resolveApprovedHandoverOutcome(toBorrow);
+        } else if (!inventoryHelper.promoteToBorrowedIfFullyHandedOver(toBorrow)) {
             if (toBorrow.getStatus() != BorrowStatus.APPROVED) {
                 toBorrow.setStatus(BorrowStatus.APPROVED);
             }
@@ -490,13 +488,13 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
      *
      * <ul>
      *   <li><b>GOOD (or null)</b>: removed from A, added to B; {@code sku.status = BORROWED}.</li>
-     *   <li><b>DAMAGED</b>: kept on A as audit trail ({@code returnCondition=DAMAGED, returnConfirmedByAdmin=true});
-     *       {@code sku.status = DAMAGED}; counts toward shortage for warehouse replacement.</li>
+     *   <li><b>DAMAGED</b>: kept on A pending admin confirmation (SKU stays BORROWED,
+     *       {@code returnCondition=DAMAGED, returnConfirmedByAdmin=false}); counts toward shortage (auto-cut).</li>
      *   <li><b>LOST</b>: kept on A as audit trail ({@code returnCondition=LOST, returnConfirmedByAdmin=true});
-     *       {@code sku.status = LOST}; counts toward shortage for warehouse replacement.</li>
+     *       {@code sku.status = LOST}; counts toward shortage (auto-cut).</li>
      * </ul>
      *
-     * @return good units transferred to B and shortage count (DAMAGED + LOST) for warehouse replacement.
+     * @return good units transferred to B and shortage count (DAMAGED + LOST).
      */
     private HandoverTransferResult transferSkus(AssetHandoverRequest handover, BorrowRequestDetail fromDetail,
                                BorrowRequestDetail toDetail, UUID decidedBy, DecideHandoverRequest req) {
@@ -556,7 +554,7 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
                 ds.setReturnConfirmedByAdmin(true);
                 // Remove from B's detail: B's borrow was approved with this serial pre-reserved
                 // (same SKU assigned to both A and B because A's window already expired).
-                // Phase 2 will add a replacement serial; keeping LOST here pollutes B's list.
+                // Keep LOST off B's list — shortage is auto-cut, not replaced.
                 toDetail.getAssignedSkus().removeIf(
                         bds -> bds.getEquipmentSku() != null && bds.getEquipmentSku().getId().equals(sku.getId()));
                 existingToDetailSkuIds.remove(sku.getId());
@@ -576,29 +574,16 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
                 shortageCount++;
 
             } else if (bCondition == ItemCondition.DAMAGED) {
-                sku.setStatus(SkuStatus.DAMAGED);
-                equipmentSkuRepository.save(sku);
-                // Keep on A as audit trail — mark condition + confirmed so it shows on A's return view
+                // Keep SKU BORROWED until admin confirms — same RETURNING pending pattern.
                 ds.setReturnCondition(ItemCondition.DAMAGED);
+                ds.setLecturerReturnCondition(ItemCondition.DAMAGED);
                 ds.setReturnSubmittedAt(OffsetDateTime.now());
-                ds.setReturnConfirmedByAdmin(true);
-                // Remove from B's detail (same reason as LOST above).
+                ds.setReturnConfirmedByAdmin(false);
                 toDetail.getAssignedSkus().removeIf(
                         bds -> bds.getEquipmentSku() != null && bds.getEquipmentSku().getId().equals(sku.getId()));
                 existingToDetailSkuIds.remove(sku.getId());
-                skuLogService.logStatusChange(
-                        sku, SkuStatus.BORROWED, SkuStatus.DAMAGED, decidedBy,
-                        SkuLogSource.ASSET_HANDOVER,
-                        "Hỏng thiết bị — B xác nhận khi chấp nhận bàn giao từ đơn "
-                                + fromDetail.getBorrowRequest().getId());
-                log.warn("SKU {} confirmed DAMAGED by B on handover {} — removed from B's detail, kept on A as audit trail",
+                log.warn("SKU {} reported DAMAGED by B on handover {} — pending admin confirmation (status stays BORROWED)",
                         sku.getId(), handover.getId());
-                // Ghi nhận sự cố DAMAGED cho A (người gây hỏng thiết bị)
-                try {
-                    borrowerIncidentService.recordDamagedFromSerial(fromDetail.getBorrowRequest(), fromDetail, ds, decidedBy);
-                } catch (Exception ex) {
-                    log.error("Failed to record DAMAGED incident for sku={}: {}", sku.getId(), ex.getMessage());
-                }
                 shortageCount++;
 
             } else {
@@ -632,112 +617,10 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
     }
 
     /**
-     * Assigns replacement SKUs from warehouse for DAMAGED/LOST shortage on A→B handover.
-     *
-     * <h3>Algorithm (Chain of Responsibility — Phase 2)</h3>
-     * <ol>
-     *   <li>Uses {@code findAndLockAvailableSkusForReplacement} (AVAILABLE/RESERVED only)
-     *       with a {@code shortage * 2} batch so that duplicates/skips never exhaust the quota.</li>
-     *   <li>Iterates candidates; stops as soon as {@code assigned == shortage}.</li>
-     *   <li>Skips SKUs already in B's detail or not in AVAILABLE/RESERVED state.</li>
-     *   <li>Updates {@code equipment.availableQuantity} for every unit taken from warehouse (AVAILABLE or RESERVED).</li>
-     * </ol>
-     *
-     * @return number of replacement SKUs actually assigned to B's detail.
-     */
-    private int assignReplacementSkus(BorrowRequest toBorrow, BorrowRequestDetail toDetail,
-                                       Equipment equipment, int shortage, UUID decidedBy) {
-        if (shortage <= 0) {
-            return 0;
-        }
-
-        // Fetch shortage*2 candidates (AVAILABLE/RESERVED only) so that
-        // duplicates/invalid rows don't exhaust the quota.
-        int fetchSize = shortage * 2;
-        List<EquipmentSku> candidates = inventoryHelper.findAndLockAvailableSkusForReplacement(
-                equipment.getId(),
-                toBorrow.getExpectedBorrowDate(),
-                toBorrow.getExpectedReturnDate(),
-                fetchSize);
-
-        log.info("[HANDOVER-PHASE2] BY_SERIAL fetch candidates: shortage={}, fetchSize={}, equipment='{}', "
-                        + "window=[{} → {}]",
-                shortage, fetchSize, equipment.getName(),
-                toBorrow.getExpectedBorrowDate(), toBorrow.getExpectedReturnDate());
-
-        if (candidates.isEmpty()) {
-            log.warn("[HANDOVER-PHASE2] BY_SERIAL: no warehouse candidates — cannot replace any of {}",
-                    shortage);
-            return 0;
-        }
-
-        log.info("[HANDOVER-PHASE2] BY_SERIAL: candidatesFetched={} — codes={}",
-                candidates.size(),
-                candidates.stream().map(EquipmentSku::getSkuCode).toList());
-
-        Set<UUID> existingIds = toDetail.getAssignedSkus().stream()
-                .filter(ds -> ds.getEquipmentSku() != null)
-                .map(ds -> ds.getEquipmentSku().getId())
-                .collect(Collectors.toSet());
-
-        int assigned = 0;
-
-        for (EquipmentSku sku : candidates) {
-            if (assigned >= shortage) break;          // quota met — stop early
-            if (sku == null) continue;
-            if (existingIds.contains(sku.getId())) {
-                log.info("[HANDOVER-PHASE2] skip sku={} — already on B's detail", sku.getSkuCode());
-                continue;
-            }
-
-            SkuStatus prevStatus = sku.getStatus();
-            if (prevStatus == SkuStatus.AVAILABLE) {
-                sku.setStatus(SkuStatus.BORROWED);
-            } else if (prevStatus == SkuStatus.RESERVED) {
-                sku.setStatus(SkuStatus.BORROWED);
-            } else {
-                // Status changed between query and lock (race condition) — skip safely
-                log.warn("[HANDOVER-PHASE2] skip sku={} — unexpected status={}", sku.getSkuCode(), prevStatus);
-                continue;
-            }
-
-            equipmentSkuRepository.save(sku);
-            toDetail.getAssignedSkus().add(BorrowDetailSku.builder()
-                    .borrowRequestDetail(toDetail)
-                    .equipmentSku(sku)
-                    .build());
-            existingIds.add(sku.getId());
-            assigned++;
-
-            log.info("[HANDOVER-PHASE2] REPLACED → assigned sku={} ({} → BORROWED) to borrow={}",
-                    sku.getSkuCode(), prevStatus, toBorrow.getId());
-
-            skuLogService.logStatusChange(
-                    sku, prevStatus, SkuStatus.BORROWED, decidedBy,
-                    SkuLogSource.ASSET_HANDOVER,
-                    "Thay thế từ kho cho đơn " + toBorrow.getId() + " sau bàn giao A→B (DAMAGED/LOST)");
-        }
-
-        if (assigned > 0) {
-            int prevAvailable = equipment.getAvailableQuantity();
-            equipment.setAvailableQuantity(
-                    Math.max(0, prevAvailable - assigned));
-            equipmentRepository.save(equipment);
-            log.info("[HANDOVER-PHASE2] availableQuantity {} → {} (warehouse units={})",
-                    prevAvailable, equipment.getAvailableQuantity(), assigned);
-        }
-
-        log.info("[HANDOVER-PHASE2] BY_SERIAL complete: assigned={}/{}, borrow={}",
-                assigned, shortage, toBorrow.getId());
-        return assigned;
-    }
-
-    /**
      * Handles BY_QUANTITY handover using B's accepted quantities as the final authority.
      *
-     * <p>Both DAMAGED and LOST units leave the usable pool via {@code availableQuantity}.
-     * Booking capacity uses {@code usableCapacity = availableQuantity + physicallyOutstanding},
-     * so reducing availableQuantity is enough to prevent future overbooking.
+     * <p>LOST units leave the usable pool immediately via {@code availableQuantity}.
+     * DAMAGED units wait for admin confirmation before the same reduction.
      */
     private HandoverTransferResult transferQuantity(AssetHandoverRequest handover, BorrowRequestDetail fromDetail,
                                    BorrowRequestDetail toDetail, DecideHandoverRequest req) {
@@ -751,18 +634,16 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
         handover.setAcceptedDamagedQuantity(acceptedDamaged);
         handover.setAcceptedLostQuantity(acceptedLost);
 
-        // DAMAGED + LOST: permanently remove from usable pool.
-        // totalQuantity is fixed (admin-set) and never auto-changed by code.
-        // Only availableQuantity decreases so booking slots reflect the true capacity.
-        int unserviceable = acceptedDamaged + acceptedLost;
+        // LOST leaves the usable pool immediately. DAMAGED waits for admin confirmation.
+        int unserviceable = acceptedLost;
         if (unserviceable > 0) {
             Equipment equipment = fromDetail.getEquipment();
             int prevAvailable = equipment.getAvailableQuantity();
             equipment.setAvailableQuantity(Math.max(0, prevAvailable - unserviceable));
             equipmentRepository.save(equipment);
-            log.warn("[HANDOVER-ACCEPT] BY_QUANTITY: {} DAMAGED + {} LOST = {} unserviceable — "
-                    + "availableQty {} → {} (totalQty={} unchanged)",
-                    acceptedDamaged, acceptedLost, unserviceable,
+            log.warn("[HANDOVER-ACCEPT] BY_QUANTITY: {} LOST unserviceable immediately "
+                    + "({} DAMAGED pending admin) — availableQty {} → {} (totalQty={} unchanged)",
+                    acceptedLost, acceptedDamaged,
                     prevAvailable, equipment.getAvailableQuantity(),
                     equipment.getTotalQuantity());
         }
@@ -809,24 +690,160 @@ public class AssetHandoverServiceImpl implements AssetHandoverService {
     }
 
     /**
-     * Ghi nhận sự cố DAMAGED / LOST cho thiết bị BY_QUANTITY từ bàn giao A→B.
-     * Sử dụng acceptedDamagedQuantity và acceptedLostQuantity đã được set trong handover entity
-     * sau khi {@link #transferQuantity} chạy xong.
+     * Ghi nhận sự cố LOST cho thiết bị BY_QUANTITY từ bàn giao A→B.
+     * DAMAGED waits for admin confirmation via {@link #finalizeReportedDamaged}.
      */
     private void recordQuantityHandoverIncidents(BorrowRequest fromBorrow, BorrowRequestDetail fromDetail,
                                                   AssetHandoverRequest handover, UUID createdBy) {
         try {
-            int damaged = handover.getAcceptedDamagedQuantity() != null ? handover.getAcceptedDamagedQuantity() : 0;
             int lost = handover.getAcceptedLostQuantity() != null ? handover.getAcceptedLostQuantity() : 0;
-            if (damaged > 0) {
-                borrowerIncidentService.recordDamagedFromQuantity(fromBorrow, fromDetail, damaged, createdBy);
-            }
             if (lost > 0) {
                 borrowerIncidentService.recordLostFromQuantity(fromBorrow, fromDetail, lost, createdBy);
             }
         } catch (Exception e) {
-            log.error("Failed to record DAMAGED/LOST quantity incident for handover {}: {}",
+            log.error("Failed to record LOST quantity incident for handover {}: {}",
                     handover.getId(), e.getMessage());
         }
+    }
+
+    private int damagedPendingQuantity(AssetHandoverRequest handover, BorrowRequestDetail fromDetail) {
+        if (handover.getManagementType() == ManagementType.BY_SERIAL) {
+            return (int) fromDetail.getAssignedSkus().stream()
+                    .filter(ds -> ds.getReturnCondition() == ItemCondition.DAMAGED
+                            && !ds.isReturnConfirmedByAdmin()
+                            && ds.getEquipmentSku() != null
+                            && ds.getEquipmentSku().getStatus() == SkuStatus.BORROWED)
+                    .count();
+        }
+        return handover.getAcceptedDamagedQuantity() != null ? handover.getAcceptedDamagedQuantity() : 0;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public int unfinalizedReportedDamagedQuantity(BorrowRequestDetail fromDetail) {
+        if (fromDetail == null || fromDetail.getId() == null) {
+            return 0;
+        }
+        List<AssetHandoverRequest> accepted = handoverRepository
+                .findByFromDetail_IdAndStatus(fromDetail.getId(), HandoverStatus.ACCEPTED);
+        int total = 0;
+        for (AssetHandoverRequest h : accepted) {
+            total += unfinalizedDamagedOnHandover(h, fromDetail);
+        }
+        return total;
+    }
+
+    @Override
+    @Transactional
+    public int finalizeReportedDamaged(BorrowRequestDetail fromDetail, UUID adminId) {
+        int pending = unfinalizedReportedDamagedQuantity(fromDetail);
+        if (pending <= 0) {
+            return 0;
+        }
+        Equipment equipment = equipmentRepository.findById(fromDetail.getEquipment().getId())
+                .orElse(fromDetail.getEquipment());
+        int finalized = 0;
+
+        if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
+            for (BorrowDetailSku ds : fromDetail.getAssignedSkus()) {
+                EquipmentSku sku = ds.getEquipmentSku();
+                if (sku == null
+                        || ds.getReturnCondition() != ItemCondition.DAMAGED
+                        || ds.isReturnConfirmedByAdmin()
+                        || sku.getStatus() != SkuStatus.BORROWED) {
+                    continue;
+                }
+                if (!isAcceptedHandoverDamagedSku(fromDetail.getId(), sku.getId())) {
+                    continue;
+                }
+                SkuStatus from = sku.getStatus();
+                sku.setStatus(SkuStatus.DAMAGED);
+                equipmentSkuRepository.save(sku);
+                ds.setReturnConfirmedByAdmin(true);
+                ds.setReturnSubmittedAt(null);
+                skuLogService.logStatusChange(
+                        sku, from, SkuStatus.DAMAGED, adminId,
+                        SkuLogSource.ASSET_HANDOVER,
+                        "Admin xác nhận hỏng từ bàn giao A→B — đơn "
+                                + fromDetail.getBorrowRequest().getId());
+                try {
+                    borrowerIncidentService.recordDamagedFromSerial(
+                            fromDetail.getBorrowRequest(), fromDetail, ds, adminId);
+                } catch (Exception ex) {
+                    log.error("Failed to record DAMAGED incident for sku={}: {}", sku.getId(), ex.getMessage());
+                }
+                finalized++;
+            }
+        } else {
+            int damagedQty = fromDetail.getQuantityBreakdown() == null ? 0
+                    : fromDetail.getQuantityBreakdown().stream()
+                    .filter(b -> b.isPending() && b.getCondition() == ItemCondition.DAMAGED)
+                    .mapToInt(BorrowReturnQuantityBreakdown::getQuantity)
+                    .sum();
+            if (damagedQty > 0) {
+                int prev = equipment.getAvailableQuantity();
+                equipment.setAvailableQuantity(Math.max(0, prev - damagedQty));
+                equipmentRepository.save(equipment);
+                log.warn("[HANDOVER-DAMAGE-CONFIRM] BY_QUANTITY damaged={} — availableQty {} → {}",
+                        damagedQty, prev, equipment.getAvailableQuantity());
+                try {
+                    borrowerIncidentService.recordDamagedFromQuantity(
+                            fromDetail.getBorrowRequest(), fromDetail, damagedQty, adminId);
+                } catch (Exception ex) {
+                    log.error("Failed to record DAMAGED quantity incident for detail={}: {}",
+                            fromDetail.getId(), ex.getMessage());
+                }
+                fromDetail.getQuantityBreakdown().stream()
+                        .filter(b -> b.isPending() && b.getCondition() == ItemCondition.DAMAGED)
+                        .forEach(b -> b.setPending(false));
+                finalized = damagedQty;
+            }
+        }
+
+        boolean stillPending = fromDetail.getAssignedSkus().stream()
+                .anyMatch(s -> s.getReturnSubmittedAt() != null && !s.isReturnConfirmedByAdmin())
+                || (fromDetail.getQuantityBreakdown() != null
+                && fromDetail.getQuantityBreakdown().stream().anyMatch(BorrowReturnQuantityBreakdown::isPending));
+        if (!stillPending) {
+            fromDetail.setReturnSubmittedAt(null);
+        }
+        // leftover 0 + pending DAMAGED used returnSubmittedAt to skip outstanding heal.
+        // Confirm leftover from the stored column before that flag is cleared.
+        if (fromDetail.getOutstandingQuantity() <= 0 && !stillPending) {
+            fromDetail.setOutstandingQuantity(0);
+            fromDetail.setReturnConfirmedByAdmin(true);
+        }
+        detailRepository.save(fromDetail);
+        log.info("[HANDOVER-DAMAGE-CONFIRM] detail={} finalized={} remainingOutstanding={}",
+                fromDetail.getId(), finalized, fromDetail.getOutstandingQuantity());
+        return finalized;
+    }
+
+    private int unfinalizedDamagedOnHandover(AssetHandoverRequest h, BorrowRequestDetail fromDetail) {
+        if (h.getManagementType() == ManagementType.BY_SERIAL) {
+            return (int) h.getSkus().stream()
+                    .filter(hs -> hs.getAcceptedCondition() == ItemCondition.DAMAGED)
+                    .filter(hs -> hs.getSku() != null && hs.getSku().getStatus() == SkuStatus.BORROWED)
+                    .count();
+        }
+        int accepted = h.getAcceptedDamagedQuantity() != null ? h.getAcceptedDamagedQuantity() : 0;
+        if (accepted <= 0) {
+            return 0;
+        }
+        int pendingDamaged = fromDetail.getQuantityBreakdown() == null ? 0
+                : fromDetail.getQuantityBreakdown().stream()
+                .filter(b -> b.isPending() && b.getCondition() == ItemCondition.DAMAGED)
+                .mapToInt(BorrowReturnQuantityBreakdown::getQuantity)
+                .sum();
+        return Math.min(accepted, pendingDamaged);
+    }
+
+    private boolean isAcceptedHandoverDamagedSku(UUID fromDetailId, UUID skuId) {
+        return handoverRepository.findByFromDetail_IdAndStatus(fromDetailId, HandoverStatus.ACCEPTED)
+                .stream()
+                .flatMap(h -> h.getSkus().stream())
+                .anyMatch(hs -> hs.getSku() != null
+                        && hs.getSku().getId().equals(skuId)
+                        && hs.getAcceptedCondition() == ItemCondition.DAMAGED);
     }
 }

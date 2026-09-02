@@ -2,9 +2,11 @@ package com.capstone.campus_facility_management.service.implement;
 
 import com.capstone.campus_facility_management.common.enums.BorrowRequestHistoryAction;
 import com.capstone.campus_facility_management.common.enums.BorrowStatus;
+import com.capstone.campus_facility_management.common.enums.ItemCondition;
 import com.capstone.campus_facility_management.common.enums.ManagementType;
 import com.capstone.campus_facility_management.common.enums.SkuStatus;
 import com.capstone.campus_facility_management.config.BorrowTimingProperties;
+import com.capstone.campus_facility_management.dto.response.borrow.DueSoonBorrowResponse;
 import com.capstone.campus_facility_management.dto.response.handover.AssetHandoverResponse;
 import com.capstone.campus_facility_management.dto.response.handover.HandoverSkuResponse;
 import com.capstone.campus_facility_management.dto.response.handover.NextAffectedBorrowResponse;
@@ -12,20 +14,24 @@ import com.capstone.campus_facility_management.dto.response.handover.OverdueBorr
 import com.capstone.campus_facility_management.dto.response.handover.OverdueBorrowResponse.OverdueEquipmentLine;
 import com.capstone.campus_facility_management.dto.response.handover.WarehouseHandoverEligibilityResponse;
 import com.capstone.campus_facility_management.entity.AssetHandoverRequest;
+import com.capstone.campus_facility_management.entity.AssetHandoverRequest.HandoverStatus;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
+import com.capstone.campus_facility_management.entity.Equipment;
 import com.capstone.campus_facility_management.entity.User;
 import com.capstone.campus_facility_management.exception.BadRequestException;
 import com.capstone.campus_facility_management.exception.ResourceNotFoundException;
 import com.capstone.campus_facility_management.repository.AssetHandoverRepository;
 import com.capstone.campus_facility_management.repository.BorrowRequestDetailRepository;
 import com.capstone.campus_facility_management.repository.BorrowRequestRepository;
+import com.capstone.campus_facility_management.repository.EquipmentSkuRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.BorrowerIncidentService;
 import com.capstone.campus_facility_management.service.BorrowNotificationService;
 import com.capstone.campus_facility_management.service.BorrowOverdueService;
 import com.capstone.campus_facility_management.service.BorrowRequestHistoryService;
 import com.capstone.campus_facility_management.service.EquipmentBorrowPenaltyService;
+import com.capstone.campus_facility_management.utils.BorrowTimeWindowUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -37,6 +43,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -47,6 +54,7 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
     private final BorrowRequestRepository borrowRequestRepository;
     private final BorrowRequestDetailRepository detailRepository;
     private final AssetHandoverRepository handoverRepository;
+    private final EquipmentSkuRepository equipmentSkuRepository;
     private final UserRepository userRepository;
     private final BorrowNotificationService borrowNotificationService;
     private final BorrowTimingProperties borrowTiming;
@@ -131,6 +139,63 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
         return approaching.size();
     }
 
+    private static final Set<Integer> ALLOWED_DUE_SOON_HOURS = Set.of(24, 48, 168);
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<DueSoonBorrowResponse> getDueSoonBorrows(Duration within) {
+        Duration window = resolveDueSoonWindow(within);
+        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime upper = now.plus(window);
+
+        return borrowRequestRepository.findBorrowedNeedingReturnReminder(now, upper).stream()
+                .map(r -> toDueSoonResponse(r, now))
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long countDueSoonBorrows(Duration within) {
+        Duration window = resolveDueSoonWindow(within);
+        OffsetDateTime now = OffsetDateTime.now();
+        return borrowRequestRepository.countBorrowedNeedingReturnReminder(now, now.plus(window));
+    }
+
+    private Duration resolveDueSoonWindow(Duration within) {
+        if (within == null) {
+            return Duration.ofHours(24);
+        }
+        long hours = within.toHours();
+        if (!ALLOWED_DUE_SOON_HOURS.contains((int) hours) || within.minusHours(hours).abs().toMinutes() > 0) {
+            throw new BadRequestException(
+                    "withinHours chỉ hỗ trợ 24, 48 hoặc 168 (7 ngày).");
+        }
+        return within;
+    }
+
+    private DueSoonBorrowResponse toDueSoonResponse(BorrowRequest request, OffsetDateTime now) {
+        User borrower = userRepository.findById(request.getRequesterId()).orElse(null);
+        long minutesUntilReturn = ChronoUnit.MINUTES.between(now, request.getExpectedReturnDate());
+        int confirmedLines = (int) request.getDetails().stream()
+                .filter(d -> d.isConfirmedByAdmin() && !d.isDisapprovedByAdmin())
+                .count();
+
+        return DueSoonBorrowResponse.builder()
+                .borrowRequestId(request.getId())
+                .eventPurpose(request.getEventPurpose())
+                .eventLocation(request.getEventLocation())
+                .expectedBorrowDate(request.getExpectedBorrowDate())
+                .expectedReturnDate(request.getExpectedReturnDate())
+                .minutesUntilReturn(Math.max(1, minutesUntilReturn))
+                .borrowerName(borrower != null ? borrower.getFullName() : null)
+                .borrowerEmail(borrower != null ? borrower.getEmail() : null)
+                .borrowerPhoneNumber(borrower != null ? borrower.getPhoneNumber() : null)
+                .borrowerUserId(request.getRequesterId())
+                .confirmedLineCount(confirmedLines)
+                .equipmentSummary(confirmedLines + " thiết bị")
+                .build();
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // Admin UI
     // ─────────────────────────────────────────────────────────────────────────
@@ -200,51 +265,38 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
         }
 
         List<WarehouseHandoverEligibilityResponse.LineEligibility> lines = new ArrayList<>();
-        // Warehouse handover now always proceeds — shortage is handled by replace + auto-cut.
-        // blockReason is repurposed as a warning shown to the admin (does NOT disable the button).
-        String shortageWarning = null;
+        String blockReason = null;
+        boolean canConfirm = true;
 
         for (BorrowRequestDetail detail : approvedBorrow.getDetails()) {
             if (!detail.isConfirmedByAdmin() || detail.isDisapprovedByAdmin()) {
                 continue;
             }
-            // Already handed over (A→B or prior warehouse confirm) — skip eligibility check
             if (detail.isHandoverConfirmedByAdmin()) {
                 lines.add(WarehouseHandoverEligibilityResponse.LineEligibility.builder()
                         .detailId(detail.getId())
                         .equipmentName(detail.getEquipment().getName())
                         .canConfirmFromWarehouse(true)
                         .unmetQuantity(0)
+                        .warehouseAvailableQuantity(physicalWarehouseAvailable(detail))
                         .build());
                 continue;
             }
             WarehouseHandoverEligibilityResponse.LineEligibility lineEligibility =
                     evaluateWarehouseLine(approvedBorrow, detail);
-            // Always allow confirm — auto-cut covers shortage at handover time
-            WarehouseHandoverEligibilityResponse.LineEligibility adjusted =
-                    WarehouseHandoverEligibilityResponse.LineEligibility.builder()
-                            .detailId(lineEligibility.getDetailId())
-                            .equipmentName(lineEligibility.getEquipmentName())
-                            .canConfirmFromWarehouse(true)           // always allowed
-                            .reason(lineEligibility.getReason())     // kept as info
-                            .blockingOverdueBorrowId(lineEligibility.getBlockingOverdueBorrowId())
-                            .blockingOverdueEventPurpose(lineEligibility.getBlockingOverdueEventPurpose())
-                            .remainingInWindow(lineEligibility.getRemainingInWindow())
-                            .unmetQuantity(lineEligibility.getUnmetQuantity())
-                            .build();
-            lines.add(adjusted);
-            if (lineEligibility.getUnmetQuantity() != null && lineEligibility.getUnmetQuantity() > 0
-                    && shortageWarning == null) {
-                shortageWarning = "Kho không đủ " + lineEligibility.getUnmetQuantity()
-                        + " " + lineEligibility.getEquipmentName()
-                        + " — số lượng sẽ được tự động cắt giảm khi xác nhận bàn giao.";
+            lines.add(lineEligibility);
+            if (!lineEligibility.isCanConfirmFromWarehouse()) {
+                canConfirm = false;
+                if (blockReason == null) {
+                    blockReason = lineEligibility.getReason();
+                }
             }
         }
 
         return WarehouseHandoverEligibilityResponse.builder()
                 .borrowRequestId(approvedBorrowId)
-                .canConfirmFromWarehouse(true)     // always true — auto-cut handles shortage
-                .blockReason(shortageWarning)      // repurposed: warning only, not a block
+                .canConfirmFromWarehouse(canConfirm)
+                .blockReason(blockReason)
                 .lines(lines)
                 .build();
     }
@@ -280,17 +332,23 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
 
     private WarehouseHandoverEligibilityResponse.LineEligibility evaluateWarehouseLine(
             BorrowRequest approvedBorrow, BorrowRequestDetail bDetail) {
-        UUID equipmentId = bDetail.getEquipment().getId();
-        List<BorrowRequestDetail> overdueDetails =
-                detailRepository.findOverdueConfirmedDetailsByEquipment(equipmentId);
+        WarehouseHandoverEligibilityResponse.LineEligibility line =
+                evaluateWarehouseLineUnchecked(approvedBorrow, bDetail);
+        return enrichWithBlockingHolder(approvedBorrow, bDetail, line);
+    }
 
-        for (BorrowRequestDetail aDetail : overdueDetails) {
-            BorrowRequest overdueA = aDetail.getBorrowRequest();
+    private WarehouseHandoverEligibilityResponse.LineEligibility evaluateWarehouseLineUnchecked(
+            BorrowRequest approvedBorrow, BorrowRequestDetail bDetail) {
+        UUID equipmentId = bDetail.getEquipment().getId();
+        List<BorrowRequestDetail> heldDetails =
+                detailRepository.findHeldOutstandingDetailsByEquipment(equipmentId);
+
+        for (BorrowRequestDetail aDetail : heldDetails) {
+            BorrowRequest holder = aDetail.getBorrowRequest();
             List<BorrowRequestDetail> nextLines = detailRepository.findNextAffectedApprovedLines(
                     equipmentId,
-                    overdueA.getId(),
-                    overdueA.getExpectedBorrowDate(),
-                    overdueA.getExpectedReturnDate());
+                    holder.getId(),
+                    bufferEnd(holder));
             if (nextLines.isEmpty()) {
                 continue;
             }
@@ -304,53 +362,209 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
             }
 
             int unmet = computeUnmetQuantity(firstNext);
+            int available = physicalWarehouseAvailable(bDetail);
+            User holderUser = userRepository.findById(holder.getRequesterId()).orElse(null);
+            String holderName = holderUser != null ? holderUser.getFullName() : "Giảng viên";
+            String holderEmail = holderUser != null ? holderUser.getEmail() : "";
+            String holderPhone = holderUser != null ? holderUser.getPhoneNumber() : null;
+
             if (unmet <= 0) {
-                return WarehouseHandoverEligibilityResponse.LineEligibility.builder()
-                        .detailId(bDetail.getId())
-                        .equipmentName(bDetail.getEquipment().getName())
-                        .canConfirmFromWarehouse(true)
-                        .unmetQuantity(unmet)
-                        .build();
+                return lineEligibilityBuilder(bDetail, true, available, unmet, holder, holderName, holderEmail, holderPhone, null);
             }
 
-            // A vẫn đang giữ thiết bị (chưa trả kho) → B không thể nhận từ kho
-            String reason = "Người mượn quá hạn \"" + overdueA.getEventPurpose()
-                    + "\" vẫn đang giữ thiết bị (chưa trả về kho). "
-                    + "Cần bàn giao trực tiếp A→B hoặc chờ A trả xong.";
+            if (holder.getStatus() == BorrowStatus.RETURNING) {
+                String reason = "Đơn \"" + holder.getEventPurpose()
+                        + "\" đang chờ confirm trả. Kho không thể bàn giao cho đơn này cho đến khi admin xác nhận trả.";
+                return lineEligibilityBuilder(bDetail, false, available, unmet, holder, holderName, holderEmail, holderPhone, reason);
+            }
+
+            if (available >= unmet) {
+                return lineEligibilityBuilder(bDetail, true, available, unmet, holder, holderName, holderEmail, holderPhone, null);
+            }
+
+            String reason = warehouseShortageWithContactA(holderName, holderEmail, holderPhone);
+            return lineEligibilityBuilder(bDetail, false, available, unmet, holder, holderName, holderEmail, holderPhone, reason);
+        }
+
+        int unmet = computeUnmetQuantity(bDetail);
+        int available = physicalWarehouseAvailable(bDetail);
+        if (unmet <= 0 || available >= unmet) {
             return WarehouseHandoverEligibilityResponse.LineEligibility.builder()
                     .detailId(bDetail.getId())
                     .equipmentName(bDetail.getEquipment().getName())
-                    .canConfirmFromWarehouse(false)
-                    .reason(reason)
-                    .blockingOverdueBorrowId(overdueA.getId())
-                    .blockingOverdueEventPurpose(overdueA.getEventPurpose())
+                    .canConfirmFromWarehouse(true)
                     .unmetQuantity(unmet)
+                    .warehouseAvailableQuantity(available)
                     .build();
+        }
+
+        Optional<BlockingHolderContext> blocking = findBlockingHolderForApprovedLine(approvedBorrow, bDetail);
+        if (blocking.isPresent()) {
+            BlockingHolderContext ctx = blocking.get();
+            BorrowRequest holder = ctx.holder();
+            User holderUser = ctx.user();
+            String holderName = holderUser != null ? holderUser.getFullName() : "Giảng viên";
+            String holderEmail = holderUser != null ? holderUser.getEmail() : "";
+            String holderPhone = holderUser != null ? holderUser.getPhoneNumber() : null;
+            String reason = warehouseShortageWithContactA(holderName, holderEmail, holderPhone);
+            return lineEligibilityBuilder(
+                    bDetail, false, available, unmet, holder, holderName, holderEmail, holderPhone, reason);
         }
 
         return WarehouseHandoverEligibilityResponse.LineEligibility.builder()
                 .detailId(bDetail.getId())
                 .equipmentName(bDetail.getEquipment().getName())
-                .canConfirmFromWarehouse(true)
+                .canConfirmFromWarehouse(false)
+                .reason(warehouseShortageUrgentOnly())
+                .unmetQuantity(unmet)
+                .warehouseAvailableQuantity(available)
                 .build();
+    }
+
+    private WarehouseHandoverEligibilityResponse.LineEligibility lineEligibilityBuilder(
+            BorrowRequestDetail bDetail,
+            boolean canConfirm,
+            int available,
+            int unmet,
+            BorrowRequest holder,
+            String holderName,
+            String holderEmail,
+            String holderPhone,
+            String reason) {
+        return WarehouseHandoverEligibilityResponse.LineEligibility.builder()
+                .detailId(bDetail.getId())
+                .equipmentName(bDetail.getEquipment().getName())
+                .canConfirmFromWarehouse(canConfirm)
+                .reason(reason)
+                .blockingOverdueBorrowId(holder.getId())
+                .blockingOverdueEventPurpose(holder.getEventPurpose())
+                .blockingOverdueStatus(holder.getStatus().name())
+                .blockingOverdueExpectedReturnDate(holder.getExpectedReturnDate())
+                .blockingOverdueBorrowerName(holderName)
+                .blockingOverdueBorrowerEmail(holderEmail)
+                .blockingOverdueBorrowerPhoneNumber(holderPhone)
+                .unmetQuantity(unmet)
+                .warehouseAvailableQuantity(available)
+                .build();
+    }
+
+    private Optional<BlockingHolderContext> findBlockingHolderForApprovedLine(
+            BorrowRequest approvedBorrow, BorrowRequestDetail bDetail) {
+        UUID equipmentId = bDetail.getEquipment().getId();
+        for (BorrowRequestDetail aDetail : detailRepository.findHeldOutstandingDetailsByEquipment(equipmentId)) {
+            BorrowRequest holder = aDetail.getBorrowRequest();
+            List<BorrowRequestDetail> nextLines = detailRepository.findNextAffectedApprovedLines(
+                    equipmentId,
+                    holder.getId(),
+                    bufferEnd(holder));
+            boolean affectsThisBorrow = nextLines.stream().anyMatch(next ->
+                    next.getBorrowRequest().getId().equals(approvedBorrow.getId())
+                            && next.getId().equals(bDetail.getId()));
+            if (affectsThisBorrow) {
+                User holderUser = userRepository.findById(holder.getRequesterId()).orElse(null);
+                return Optional.of(new BlockingHolderContext(holder, holderUser));
+            }
+        }
+        return Optional.empty();
+    }
+
+    private record BlockingHolderContext(BorrowRequest holder, User user) {}
+
+    private WarehouseHandoverEligibilityResponse.LineEligibility enrichWithBlockingHolder(
+            BorrowRequest approvedBorrow,
+            BorrowRequestDetail bDetail,
+            WarehouseHandoverEligibilityResponse.LineEligibility line) {
+        if (line.getBlockingOverdueBorrowId() != null) {
+            return line;
+        }
+        return findBlockingHolderForApprovedLine(approvedBorrow, bDetail)
+                .map(ctx -> attachBlockingHolder(line, ctx))
+                .orElse(line);
+    }
+
+    private WarehouseHandoverEligibilityResponse.LineEligibility attachBlockingHolder(
+            WarehouseHandoverEligibilityResponse.LineEligibility line,
+            BlockingHolderContext ctx) {
+        BorrowRequest holder = ctx.holder();
+        User holderUser = ctx.user();
+        String holderName = holderUser != null ? holderUser.getFullName() : "Giảng viên";
+        String holderEmail = holderUser != null ? holderUser.getEmail() : "";
+        String holderPhone = holderUser != null ? holderUser.getPhoneNumber() : null;
+        return WarehouseHandoverEligibilityResponse.LineEligibility.builder()
+                .detailId(line.getDetailId())
+                .equipmentName(line.getEquipmentName())
+                .canConfirmFromWarehouse(line.isCanConfirmFromWarehouse())
+                .reason(line.getReason())
+                .blockingOverdueBorrowId(holder.getId())
+                .blockingOverdueEventPurpose(holder.getEventPurpose())
+                .blockingOverdueStatus(holder.getStatus().name())
+                .blockingOverdueExpectedReturnDate(holder.getExpectedReturnDate())
+                .blockingOverdueBorrowerName(holderName)
+                .blockingOverdueBorrowerEmail(holderEmail)
+                .blockingOverdueBorrowerPhoneNumber(holderPhone)
+                .remainingInWindow(line.getRemainingInWindow())
+                .unmetQuantity(line.getUnmetQuantity())
+                .warehouseAvailableQuantity(line.getWarehouseAvailableQuantity())
+                .build();
+    }
+
+    private int physicalWarehouseAvailable(BorrowRequestDetail detail) {
+        Equipment equipment = detail.getEquipment();
+        if (equipment.getManagementType() == ManagementType.BY_SERIAL) {
+            return (int) equipmentSkuRepository.countByEquipmentIdAndStatus(
+                    equipment.getId(), SkuStatus.AVAILABLE);
+        }
+        return Math.max(0, equipment.getAvailableQuantity());
+    }
+
+    private static String warehouseShortageWithContactA(String fullName, String email, String phone) {
+        StringBuilder sb = new StringBuilder("Kho không đủ tại thời điểm nhận — liên hệ A: ")
+                .append(fullName).append(" (").append(email);
+        if (phone != null && !phone.isBlank()) {
+            sb.append(", ").append(phone.trim());
+        }
+        sb.append(") hoặc tạo đơn khẩn cấp.");
+        return sb.toString();
+    }
+
+    private static String warehouseShortageUrgentOnly() {
+        return "Kho không đủ tại thời điểm nhận — tạo đơn khẩn cấp.";
+    }
+
+    /**
+     * True when B already physically holds units from an accepted A→B transfer.
+     * Pre-handover {@code outstanding == requested} is only a commitment, so warehouse
+     * stays blocked until A→B delivers. After a partial transfer, leftover on A is
+     * independent of B's remaining warehouse shortage.
+     */
+    private boolean alreadyReceivedFromAssetHandover(BorrowRequestDetail bDetail) {
+        if (bDetail.getEquipment().getManagementType() == ManagementType.BY_SERIAL) {
+            return inventoryHelper.countPhysicallyHeldSkus(bDetail) > 0;
+        }
+        int outstanding = bDetail.getOutstandingQuantity();
+        int requested = bDetail.getRequestedQuantity();
+        return !bDetail.isHandoverConfirmedByAdmin() && outstanding > 0 && outstanding < requested;
     }
 
     private int computeUnmetQuantity(BorrowRequestDetail nextDetail) {
         if (nextDetail.isHandoverConfirmedByAdmin()) {
             return 0;
         }
+        int required = nextDetail.getRequestedQuantity();
         int fulfilledQty = 0;
         if (nextDetail.getEquipment().getManagementType() == ManagementType.BY_SERIAL) {
-            // Only count RESERVED SKUs (physically in warehouse, confirmed for B's window).
-            // BORROWED SKUs in B's assignedSkus are time-slot reservations still held by A —
-            // they are NOT yet physically with B and must not be counted as fulfilled.
-            // After A→B handover is accepted, handoverConfirmedByAdmin=true so the early return above fires.
-            long reservedCount = nextDetail.getAssignedSkus().stream()
-                    .filter(ds -> ds.getEquipmentSku().getStatus() == SkuStatus.RESERVED)
+            long reservedCount = nextDetail.getAssignedSkus() == null ? 0
+                    : nextDetail.getAssignedSkus().stream()
+                    .filter(ds -> ds.getEquipmentSku() != null
+                            && ds.getEquipmentSku().getStatus() == SkuStatus.RESERVED)
                     .count();
-            fulfilledQty = (int) reservedCount;
+            fulfilledQty = (int) reservedCount + inventoryHelper.countPhysicallyHeldSkus(nextDetail);
+        } else {
+            int outstanding = nextDetail.getOutstandingQuantity();
+            if (outstanding > 0 && outstanding < required) {
+                fulfilledQty = outstanding;
+            }
         }
-        int required = nextDetail.getRequestedQuantity();
         return Math.max(0, required - fulfilledQty);
     }
 
@@ -375,6 +589,7 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
                 .overdueMinutes(overdueMinutes)
                 .borrowerName(borrower != null ? borrower.getFullName() : null)
                 .borrowerEmail(borrower != null ? borrower.getEmail() : null)
+                .borrowerPhoneNumber(borrower != null ? borrower.getPhoneNumber() : null)
                 .borrowerUserId(request.getRequesterId())
                 .equipmentLines(lines)
                 .build();
@@ -429,7 +644,7 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
         }
         // C2: có đơn APPROVED tiếp theo bị ảnh hưởng
         if (nextAffected == null) {
-            return TransferAvailability.blocked("Không có đơn APPROVED nào bị ảnh hưởng bởi đơn này.");
+            return TransferAvailability.blocked("Không có đơn mượn nào bị ảnh hưởng bởi đơn này.");
         }
         // C7: B chưa được phân bổ thiết bị khác cho đơn này
         if (nextAffected.getUnmetQuantity() != null && nextAffected.getUnmetQuantity() <= 0) {
@@ -457,8 +672,7 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
         List<BorrowRequestDetail> candidates = detailRepository.findNextAffectedApprovedLines(
                 detail.getEquipment().getId(),
                 overdueRequest.getId(),
-                overdueRequest.getExpectedBorrowDate(),
-                overdueRequest.getExpectedReturnDate()
+                bufferEnd(overdueRequest)
         );
 
         if (candidates.isEmpty()) return null;
@@ -481,6 +695,7 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
                 .expectedReturnDate(nextBorrow.getExpectedReturnDate())
                 .borrowerName(nextBorrower != null ? nextBorrower.getFullName() : null)
                 .borrowerEmail(nextBorrower != null ? nextBorrower.getEmail() : null)
+                .borrowerPhoneNumber(nextBorrower != null ? nextBorrower.getPhoneNumber() : null)
                 .requiredQuantity(required)
                 .fulfilledQuantity(fulfilledQty)
                 .unmetQuantity(unmet)
@@ -534,7 +749,31 @@ public class BorrowOverdueServiceImpl implements BorrowOverdueService {
                 .decidedAt(h.getDecidedAt())
                 .createdAt(h.getCreatedAt())
                 .updatedAt(h.getUpdatedAt())
+                .damagedAwaitingAdminConfirm(damagedAwaitingAdminConfirm(h))
                 .build();
+    }
+
+    private boolean damagedAwaitingAdminConfirm(AssetHandoverRequest h) {
+        if (h.getStatus() != HandoverStatus.ACCEPTED) {
+            return false;
+        }
+        if (h.getManagementType() == ManagementType.BY_SERIAL) {
+            return h.getSkus().stream().anyMatch(s ->
+                    s.getAcceptedCondition() == ItemCondition.DAMAGED
+                            && s.getSku() != null
+                            && s.getSku().getStatus() == SkuStatus.BORROWED);
+        }
+        int accepted = h.getAcceptedDamagedQuantity() != null ? h.getAcceptedDamagedQuantity() : 0;
+        if (accepted <= 0 || h.getFromDetail() == null || h.getFromDetail().getQuantityBreakdown() == null) {
+            return false;
+        }
+        return h.getFromDetail().getQuantityBreakdown().stream()
+                .anyMatch(b -> b.isPending() && b.getCondition() == ItemCondition.DAMAGED);
+    }
+
+    private OffsetDateTime bufferEnd(BorrowRequest request) {
+        return BorrowTimeWindowUtil.plusBuffer(
+                request.getExpectedReturnDate(), borrowTiming.getTurnover().getBufferTime());
     }
 
     private record TransferAvailability(boolean isAvailable, String reason) {

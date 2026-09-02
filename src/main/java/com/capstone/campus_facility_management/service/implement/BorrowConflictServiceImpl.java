@@ -25,6 +25,7 @@ import com.capstone.campus_facility_management.repository.EquipmentRepository;
 import com.capstone.campus_facility_management.repository.UserRepository;
 import com.capstone.campus_facility_management.service.BorrowAdminService;
 import com.capstone.campus_facility_management.service.BorrowConflictService;
+import com.capstone.campus_facility_management.config.BorrowTimingProperties;
 import com.capstone.campus_facility_management.service.BorrowExtensionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -56,6 +57,7 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
     private final BorrowScheduleConflictRepository scheduleConflictRepository;
     private final BorrowExtensionService borrowExtensionService;
     private final BorrowInventoryHelper inventoryHelper;
+    private final BorrowTimingProperties borrowTiming;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Public API
@@ -333,7 +335,8 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
             int committed = detailRepository.sumCommittedQuantityOverlapping(
                     equipment.getId(),
                     BorrowTimeWindowUtil.truncateToMinute(windowStart),
-                    BorrowTimeWindowUtil.truncateToMinute(windowEnd));
+                    BorrowTimeWindowUtil.truncateToMinute(windowEnd),
+                    borrowTiming.turnoverBufferMinutes());
             // Slot supply: usable capacity (excludes DAMAGED/LOST) − committed overlapping
             int capacity = inventoryHelper.usableCapacity(equipment);
             int effectiveSupply = Math.max(0, capacity - committed);
@@ -395,7 +398,8 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
                 BorrowRequest otherReq = other.getBorrowRequest();
                 if (BorrowTimeWindowUtil.overlapsByMinute(
                         req.getExpectedBorrowDate(), req.getExpectedReturnDate(),
-                        otherReq.getExpectedBorrowDate(), otherReq.getExpectedReturnDate())) {
+                        otherReq.getExpectedBorrowDate(), otherReq.getExpectedReturnDate(),
+                        borrowTiming.getTurnover().getBufferTime())) {
                     queue.add(other);
                     inCluster.add(other.getId());
                 }
@@ -486,7 +490,8 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
 
             // overlapping includes this group's PENDING demand; subtract it to get outside demand
             int overlapping = detailRepository.sumOverlappingDemand(
-                    key.equipmentId(), key.borrowDate(), key.returnDate(), null);
+                    key.equipmentId(), key.borrowDate(), key.returnDate(), null,
+                    borrowTiming.turnoverBufferMinutes());
             int loserQty = 0;
             for (UUID disapproveId : loserIds) {
                 BorrowRequestDetail loser = findUndecidedDetail(disapproveId);
@@ -496,7 +501,8 @@ public class BorrowConflictServiceImpl implements BorrowConflictService {
                 BorrowRequest loserReq = loser.getBorrowRequest();
                 if (BorrowTimeWindowUtil.overlapsByMinute(
                         key.borrowDate(), key.returnDate(),
-                        loserReq.getExpectedBorrowDate(), loserReq.getExpectedReturnDate())) {
+                        loserReq.getExpectedBorrowDate(), loserReq.getExpectedReturnDate(),
+                        borrowTiming.getTurnover().getBufferTime())) {
                     loserQty += loser.getRequestedQuantity();
                 }
             }

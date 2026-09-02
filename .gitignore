@@ -45,8 +45,9 @@ node_modules/
 *.log
 .cursor/
 .cursorrules
-
-### OS ###
+.cursor/
+# Local dev config (chứa credentials - không commit)
+#.application.properties
 .DS_Store
 **/.DS_Store
 

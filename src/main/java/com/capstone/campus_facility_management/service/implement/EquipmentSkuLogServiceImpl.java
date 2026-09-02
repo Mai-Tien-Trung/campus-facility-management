@@ -264,6 +264,8 @@ public class EquipmentSkuLogServiceImpl implements EquipmentSkuLogService {
             returnConfirmedByName = null;
         }
 
+        boolean submittedByBorrower = source == SkuLogSource.BORROW_RETURN_SUBMITTED;
+
         return SkuLogResponse.builder()
                 .id(deriveSyntheticId(skuId, ctx.getBorrowRequestId(), source, at))
                 .skuId(skuId)
@@ -271,12 +273,14 @@ public class EquipmentSkuLogServiceImpl implements EquipmentSkuLogService {
                 .fromStatus(fromStatus)
                 .toStatus(toStatus)
                 .source(source)
-                .changedByName(source == SkuLogSource.BORROW_RETURN_SUBMITTED
-                        ? ctx.getBorrowerName()
-                        : null)
+                .changedByName(submittedByBorrower ? ctx.getBorrowerName() : null)
+                .changedByEmail(submittedByBorrower ? ctx.getBorrowerEmail() : null)
                 .borrowerName(ctx.getBorrowerName())
                 .borrowerEmail(ctx.getBorrowerEmail())
                 .borrowRequestId(ctx.getBorrowRequestId())
+                .fromBorrowRequestId(ctx.getBorrowRequestId())
+                .fromBorrowerName(ctx.getBorrowerName())
+                .fromBorrowerEmail(ctx.getBorrowerEmail())
                 .borrowRequestStatus(ctx.getBorrowRequestStatus())
                 .borrowEventPurpose(ctx.getEventPurpose())
                 .returnCondition(returnCondition)
@@ -329,14 +333,14 @@ public class EquipmentSkuLogServiceImpl implements EquipmentSkuLogService {
     }
 
     private SkuLogResponse toResponse(EquipmentSkuLog log, List<SkuBorrowContextRow> borrowContexts) {
-        String changedByName = null;
-        if (log.getChangedBy() != null) {
-            changedByName = userRepository.findById(log.getChangedBy())
-                    .map(User::getFullName)
-                    .orElse(null);
-        }
+        User actor = log.getChangedBy() != null
+                ? userRepository.findById(log.getChangedBy()).orElse(null)
+                : null;
+        String changedByName = actor != null ? actor.getFullName() : null;
+        String changedByEmail = actor != null ? actor.getEmail() : null;
 
         SkuBorrowContextRow borrowContext = resolveBorrowContext(log, borrowContexts);
+        HandoverParties parties = resolveHandoverParties(log, borrowContexts, borrowContext);
 
         ItemCondition returnCondition = null;
         if (borrowContext != null && isReturnRelated(log.getSource())) {
@@ -358,9 +362,16 @@ public class EquipmentSkuLogServiceImpl implements EquipmentSkuLogService {
                 .toStatus(log.getToStatus())
                 .source(log.getSource())
                 .changedByName(changedByName)
+                .changedByEmail(changedByEmail)
                 .borrowerName(borrowContext != null ? borrowContext.getBorrowerName() : null)
                 .borrowerEmail(borrowContext != null ? borrowContext.getBorrowerEmail() : null)
                 .borrowRequestId(borrowContext != null ? borrowContext.getBorrowRequestId() : null)
+                .fromBorrowRequestId(parties.fromRequestId())
+                .fromBorrowerName(parties.fromName())
+                .fromBorrowerEmail(parties.fromEmail())
+                .toBorrowRequestId(parties.toRequestId())
+                .toBorrowerName(parties.toName())
+                .toBorrowerEmail(parties.toEmail())
                 .borrowRequestStatus(borrowContext != null ? borrowContext.getBorrowRequestStatus() : null)
                 .borrowEventPurpose(borrowContext != null ? borrowContext.getEventPurpose() : null)
                 .returnCondition(returnCondition)
@@ -369,6 +380,59 @@ public class EquipmentSkuLogServiceImpl implements EquipmentSkuLogService {
                 .createdAt(log.getCreatedAt())
                 .derivedFromBorrowRecord(false)
                 .build();
+    }
+
+    private record HandoverParties(
+            UUID fromRequestId,
+            String fromName,
+            String fromEmail,
+            UUID toRequestId,
+            String toName,
+            String toEmail
+    ) {}
+
+    private HandoverParties resolveHandoverParties(EquipmentSkuLog log,
+                                                   List<SkuBorrowContextRow> contexts,
+                                                   SkuBorrowContextRow primary) {
+        UUID fromId = null;
+        UUID toId = null;
+        if (log.getSource() == SkuLogSource.ASSET_HANDOVER) {
+            List<UUID> ids = parseUuidsFromNotes(log.getNotes());
+            if (!ids.isEmpty()) {
+                fromId = ids.getFirst();
+            }
+            if (ids.size() >= 2) {
+                toId = ids.get(1);
+            }
+        }
+        if (fromId == null && primary != null) {
+            fromId = primary.getBorrowRequestId();
+        }
+
+        SkuBorrowContextRow from = findContextByRequestId(contexts, fromId);
+        SkuBorrowContextRow to = findContextByRequestId(contexts, toId);
+        if (from == null) {
+            from = primary;
+        }
+
+        return new HandoverParties(
+                from != null ? from.getBorrowRequestId() : fromId,
+                from != null ? from.getBorrowerName() : null,
+                from != null ? from.getBorrowerEmail() : null,
+                to != null ? to.getBorrowRequestId() : toId,
+                to != null ? to.getBorrowerName() : null,
+                to != null ? to.getBorrowerEmail() : null
+        );
+    }
+
+    private static SkuBorrowContextRow findContextByRequestId(List<SkuBorrowContextRow> contexts, UUID requestId) {
+        if (requestId == null || contexts == null || contexts.isEmpty()) {
+            return null;
+        }
+        return contexts.stream()
+                .filter(c -> requestId.equals(c.getBorrowRequestId()))
+                .findFirst()
+                .orElse(null);
     }
 
     private boolean isReturnRelated(SkuLogSource source) {
@@ -448,16 +512,25 @@ public class EquipmentSkuLogServiceImpl implements EquipmentSkuLogService {
                 .orElse(null);
     }
 
-    private UUID parseFirstUuidFromNotes(String notes) {
+    private List<UUID> parseUuidsFromNotes(String notes) {
+        List<UUID> ids = new ArrayList<>();
+        if (notes == null || notes.isBlank()) {
+            return ids;
+        }
         Matcher matcher = UUID_IN_NOTES.matcher(notes);
-        if (matcher.find()) {
+        while (matcher.find()) {
             try {
-                return UUID.fromString(matcher.group());
+                ids.add(UUID.fromString(matcher.group()));
             } catch (IllegalArgumentException ignored) {
-                return null;
+                // skip malformed
             }
         }
-        return null;
+        return ids;
+    }
+
+    private UUID parseFirstUuidFromNotes(String notes) {
+        List<UUID> ids = parseUuidsFromNotes(notes);
+        return ids.isEmpty() ? null : ids.getFirst();
     }
 
     @Override
@@ -480,18 +553,31 @@ public class EquipmentSkuLogServiceImpl implements EquipmentSkuLogService {
                 .withZone(ZoneId.of("Asia/Ho_Chi_Minh"));
 
         StringBuilder sb = new StringBuilder("\uFEFF");
-        sb.append("Mã SKU,Trạng thái trước,Trạng thái sau,Nguồn thay đổi,Người thực hiện,Người mượn,Email mượn,Mã đơn mượn,Trạng thái đơn,Tình trạng trả,Thời gian,Ghi chú\n");
+        sb.append("Mã SKU,Trạng thái trước,Trạng thái sau,Nguồn thay đổi,Người thực hiện,Email thực hiện,Người mượn,Email mượn,Mã đơn mượn,Sang đơn,Người nhận,Email nhận,Trạng thái đơn,Tình trạng trả,Thời gian,Ghi chú\n");
 
         for (SkuLogResponse row : rows) {
-            sb.append(String.format("%s,%s,%s,%s,\"%s\",\"%s\",\"%s\",%s,%s,%s,%s,\"%s\"\n",
+            UUID fromRequestId = row.getFromBorrowRequestId() != null
+                    ? row.getFromBorrowRequestId()
+                    : row.getBorrowRequestId();
+            String fromName = row.getFromBorrowerName() != null
+                    ? row.getFromBorrowerName()
+                    : row.getBorrowerName();
+            String fromEmail = row.getFromBorrowerEmail() != null
+                    ? row.getFromBorrowerEmail()
+                    : row.getBorrowerEmail();
+            sb.append(String.format("%s,%s,%s,%s,\"%s\",\"%s\",\"%s\",\"%s\",%s,%s,\"%s\",\"%s\",%s,%s,%s,\"%s\"\n",
                     row.getSkuCode(),
                     row.getFromStatus() != null ? row.getFromStatus() : "—",
                     row.getToStatus(),
                     row.getSource(),
                     csvEscape(row.getChangedByName()),
-                    csvEscape(row.getBorrowerName()),
-                    csvEscape(row.getBorrowerEmail()),
-                    row.getBorrowRequestId() != null ? row.getBorrowRequestId() : "",
+                    csvEscape(row.getChangedByEmail()),
+                    csvEscape(fromName),
+                    csvEscape(fromEmail),
+                    fromRequestId != null ? fromRequestId : "",
+                    row.getToBorrowRequestId() != null ? row.getToBorrowRequestId() : "",
+                    csvEscape(row.getToBorrowerName()),
+                    csvEscape(row.getToBorrowerEmail()),
                     row.getBorrowRequestStatus() != null ? row.getBorrowRequestStatus() : "",
                     row.getReturnCondition() != null ? row.getReturnCondition() : "",
                     dtf.format(row.getCreatedAt()),

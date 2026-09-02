@@ -1,6 +1,7 @@
 package com.capstone.campus_facility_management.service;
 
 import com.capstone.campus_facility_management.common.enums.BorrowEmailType;
+import com.capstone.campus_facility_management.entity.AssetHandoverRequest;
 import com.capstone.campus_facility_management.entity.BorrowExtensionRequest;
 import com.capstone.campus_facility_management.entity.BorrowRequest;
 
@@ -22,4 +23,7 @@ public interface BorrowInAppNotificationService {
     void notifyRequesterExtension(BorrowEmailType emailType, BorrowExtensionRequest extension, String body);
 
     void notifyAdminsExtensionConflict(BorrowExtensionRequest extension, String body);
+
+    /** In-app cho workflow bàn giao A→B (tên + email người gửi/nhận trong body). */
+    void notifyRequesterHandover(BorrowEmailType emailType, AssetHandoverRequest handover);
 }

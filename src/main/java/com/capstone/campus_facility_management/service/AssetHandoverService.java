@@ -3,6 +3,7 @@ package com.capstone.campus_facility_management.service;
 import com.capstone.campus_facility_management.dto.request.handover.CreateHandoverRequest;
 import com.capstone.campus_facility_management.dto.request.handover.DecideHandoverRequest;
 import com.capstone.campus_facility_management.dto.response.handover.AssetHandoverResponse;
+import com.capstone.campus_facility_management.entity.BorrowRequestDetail;
 
 import java.util.List;
 import java.util.UUID;
@@ -50,4 +51,16 @@ public interface AssetHandoverService {
      * Lấy tất cả yêu cầu bàn giao của một đơn OVERDUE (admin / borrower A xem lại).
      */
     List<AssetHandoverResponse> getHandoversForBorrow(UUID borrowRequestId);
+
+    /**
+     * Units B reported DAMAGED on an accepted A→B handover that admin has not finalized yet.
+     */
+    int unfinalizedReportedDamagedQuantity(BorrowRequestDetail fromDetail);
+
+    /**
+     * Official DAMAGED processing after admin confirmation. Idempotent.
+     *
+     * @return number of units finalized this call (0 if already processed)
+     */
+    int finalizeReportedDamaged(BorrowRequestDetail fromDetail, UUID adminId);
 }

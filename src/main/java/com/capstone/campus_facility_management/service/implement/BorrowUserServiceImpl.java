@@ -62,26 +62,24 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     private final BorrowRequestHistoryService borrowRequestHistoryService;
 
     /**
-     * Các trạng thái được coi là "đã vào lịch sử" của user.
+     * Các trạng thái thuộc trang <b>đang xử lý</b> của user (Theo dõi đơn mượn).
+     */
+    private static final List<BorrowStatus> ACTIVE_STATUSES = List.of(
+            BorrowStatus.DRAFT,
+            BorrowStatus.PENDING,
+            BorrowStatus.APPROVED,
+            BorrowStatus.BORROWED,
+            BorrowStatus.OVERDUE,
+            BorrowStatus.RETURNING
+    );
+
+    /**
+     * Các trạng thái được coi là <b>lịch sử</b> — đơn đã kết thúc.
      *
-     * <p><b>Sửa 19/08/2026.</b> Tập cũ vừa thiếu vừa thừa:</p>
-     * <ul>
-     *   <li><b>Thiếu {@code CANCELLED}</b> — user tự hủy đơn xong thì đơn biến mất
-     *       khỏi cả trang đang mượn lẫn trang lịch sử, không còn chỗ nào tra lại
-     *       được. Đây là trạng thái kết thúc hợp lệ nên phải nằm trong lịch sử.</li>
-     *   <li><b>Thừa {@code APPROVED}</b> — đơn mới được duyệt vẫn đang chờ tới lấy
-     *       thiết bị, chưa kết thúc gì cả. Nó thuộc trang đơn đang xử lý.</li>
-     * </ul>
-     *
-     * <p>Giữ lại {@code BORROWED} và {@code RETURNING} vì đây là hai trạng thái
-     * đang diễn ra — FE trang lịch sử tự lọc bỏ chúng, còn client khác vẫn có thể
-     * cần xem toàn bộ dòng thời gian của một đơn. Không thêm {@code DRAFT} và
-     * {@code PENDING} vì đơn còn có thể sửa/đang chờ duyệt thì chưa có gì để ghi
-     * nhận, và không thêm {@code OVERDUE} vì đơn quá hạn vẫn chưa trả xong.</p>
+     * <p>{@code RETURNING} thuộc trang đang xử lý (chờ kho xác nhận trả).
+     * Chỉ {@code RETURNED} và các trạng thái kết thúc khác nằm ở đây.</p>
      */
     private static final List<BorrowStatus> HISTORY_STATUSES = List.of(
-            BorrowStatus.BORROWED,
-            BorrowStatus.RETURNING,
             BorrowStatus.RETURNED,
             BorrowStatus.NOT_COLLECTED,
             BorrowStatus.REJECTED,
@@ -131,6 +129,14 @@ public class BorrowUserServiceImpl implements BorrowUserService {
     @Override
     @Transactional(readOnly = true)
     public Page<BorrowResponse> getMyBorrowRequests(UUID requesterId, BorrowStatus status, Pageable pageable) {
+        if (status == null) {
+            return borrowRequestRepository
+                    .findByRequesterIdAndStatusIn(requesterId, ACTIVE_STATUSES, pageable)
+                    .map(borrowRequestMapper::toResponse);
+        }
+        if (HISTORY_STATUSES.contains(status)) {
+            return Page.empty(pageable);
+        }
         return borrowRequestRepository
                 .findByRequesterIdAndStatus(requesterId, status, pageable)
                 .map(borrowRequestMapper::toResponse);
@@ -415,7 +421,8 @@ public class BorrowUserServiceImpl implements BorrowUserService {
 
             if (remaining < item.getQuantity()) {
                 sameMinuteRace = borrowRequestDetailRepository.existsOverlappingInSameCreationMinute(
-                        equipment.getId(), borrowDate, returnDate, creationMinute, borrowRequest.getId());
+                        equipment.getId(), borrowDate, returnDate, creationMinute, borrowRequest.getId(),
+                        borrowTiming.turnoverBufferMinutes());
                 if (!sameMinuteRace) {
                     throw new ConflictException(
                             "Trong khung thời gian này chỉ còn " + Math.max(0, remaining) + " "

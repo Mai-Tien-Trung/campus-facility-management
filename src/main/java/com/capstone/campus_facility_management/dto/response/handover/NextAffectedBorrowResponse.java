@@ -22,6 +22,7 @@ public class NextAffectedBorrowResponse {
     private OffsetDateTime expectedReturnDate;
     private String borrowerName;
     private String borrowerEmail;
+    private String borrowerPhoneNumber;
 
     /** Số lượng thiết bị B đang cần (BY_QUANTITY) */
     private Integer requiredQuantity;

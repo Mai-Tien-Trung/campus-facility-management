@@ -52,4 +52,9 @@ public class AssetHandoverResponse {
     private OffsetDateTime decidedAt;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
+
+    /**
+     * True when B reported DAMAGED and admin has not yet finalized inventory.
+     */
+    private Boolean damagedAwaitingAdminConfirm;
 }

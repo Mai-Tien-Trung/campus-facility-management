@@ -254,14 +254,15 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
                   AND bi.deleted_at IS NULL
                   AND brl.deleted_at IS NULL
                   AND br.deleted_at IS NULL
-                  AND br.status IN ('PENDING', 'APPROVED', 'BORROWED', 'RETURNING')
+                  AND br.status IN ('PENDING', 'APPROVED', 'BORROWED', 'RETURNING', 'OVERDUE')
                   AND brl.confirmed_by_admin = true
                   AND brl.disapproved_by_admin = false
                   AND bi.return_confirmed_by_admin = false
                   AND date_trunc('minute', br.borrow_date)
                       < date_trunc('minute', CAST(:returnDate AS timestamptz))
-                  AND date_trunc('minute', br.expected_return_date)
-                      > date_trunc('minute', CAST(:borrowDate AS timestamptz))
+                  AND date_trunc('minute',
+                        br.expected_return_date + (CAST(:bufferMinutes AS integer) * INTERVAL '1 minute')
+                      ) > date_trunc('minute', CAST(:borrowDate AS timestamptz))
               )
             ORDER BY s.created_at ASC
             """, nativeQuery = true)
@@ -269,6 +270,7 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
             @Param("equipmentId") UUID equipmentId,
             @Param("borrowDate") java.time.OffsetDateTime borrowDate,
             @Param("returnDate") java.time.OffsetDateTime returnDate,
+            @Param("bufferMinutes") int bufferMinutes,
             Pageable pageable
     );
 
@@ -290,62 +292,23 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
                   AND bi.deleted_at IS NULL
                   AND brl.deleted_at IS NULL
                   AND br.deleted_at IS NULL
-                  AND br.status IN ('PENDING', 'APPROVED', 'BORROWED', 'RETURNING')
+                  AND br.status IN ('PENDING', 'APPROVED', 'BORROWED', 'RETURNING', 'OVERDUE')
                   AND brl.confirmed_by_admin = true
                   AND brl.disapproved_by_admin = false
                   AND bi.return_confirmed_by_admin = false
                   AND date_trunc('minute', br.borrow_date)
                       < date_trunc('minute', CAST(:returnDate AS timestamptz))
-                  AND date_trunc('minute', br.expected_return_date)
-                      > date_trunc('minute', CAST(:borrowDate AS timestamptz))
+                  AND date_trunc('minute',
+                        br.expected_return_date + (CAST(:bufferMinutes AS integer) * INTERVAL '1 minute')
+                      ) > date_trunc('minute', CAST(:borrowDate AS timestamptz))
               )
             ORDER BY s.created_at ASC
             """, nativeQuery = true)
     List<UUID> findSkuIdsWithNoOverlappingReservation(
             @Param("equipmentId") UUID equipmentId,
             @Param("borrowDate") java.time.OffsetDateTime borrowDate,
-            @Param("returnDate") java.time.OffsetDateTime returnDate
-    );
-
-    /**
-     * Replacement-specific variant: only considers SKUs whose status is
-     * {@code AVAILABLE} or {@code RESERVED} (never {@code BORROWED}).
-     * Used exclusively for A→B handover shortage replacement so that
-     * already-borrowed serials no longer waste the shortage quota.
-     *
-     * <p>{@code AVAILABLE} rows are sorted first so we exhaust free stock before
-     * pulling from already-reserved (future-window) slots.
-     */
-    @Query(value = """
-            SELECT s.id FROM equipment_skus s
-            JOIN equipment e ON e.id = s.equipment_id
-            WHERE s.equipment_id = :equipmentId
-              AND e.deleted_at IS NULL
-              AND s.status IN ('AVAILABLE', 'RESERVED')
-              AND NOT EXISTS (
-                SELECT 1 FROM borrow_items bi
-                JOIN borrow_request_lines brl ON brl.id = bi.borrow_request_detail_id
-                JOIN borrow_requests br ON br.id = brl.request_id
-                WHERE bi.sku_id = s.id
-                  AND bi.deleted_at IS NULL
-                  AND brl.deleted_at IS NULL
-                  AND br.deleted_at IS NULL
-                  AND br.status IN ('PENDING', 'APPROVED', 'BORROWED', 'RETURNING')
-                  AND brl.confirmed_by_admin = true
-                  AND brl.disapproved_by_admin = false
-                  AND bi.return_confirmed_by_admin = false
-                  AND date_trunc('minute', br.borrow_date)
-                        < date_trunc('minute', CAST(:returnDate AS timestamptz))
-                  AND date_trunc('minute', br.expected_return_date)
-                        > date_trunc('minute', CAST(:borrowDate AS timestamptz))
-              )
-            ORDER BY s.status ASC, s.created_at ASC
-            """, nativeQuery = true)
-    List<UUID> findTopNAvailableSkuIdsForReplacement(
-            @Param("equipmentId") UUID equipmentId,
-            @Param("borrowDate") java.time.OffsetDateTime borrowDate,
             @Param("returnDate") java.time.OffsetDateTime returnDate,
-            Pageable pageable
+            @Param("bufferMinutes") int bufferMinutes
     );
 
     /**
@@ -361,20 +324,22 @@ public interface EquipmentSkuRepository extends JpaRepository<EquipmentSku, UUID
                   AND bi.deleted_at IS NULL
                   AND brl.deleted_at IS NULL
                   AND br.deleted_at IS NULL
-                  AND br.status IN ('PENDING', 'APPROVED', 'BORROWED', 'RETURNING')
+                  AND br.status IN ('PENDING', 'APPROVED', 'BORROWED', 'RETURNING', 'OVERDUE')
                   AND brl.confirmed_by_admin = true
                   AND brl.disapproved_by_admin = false
                   AND bi.return_confirmed_by_admin = false
                   AND date_trunc('minute', br.borrow_date)
                       < date_trunc('minute', CAST(:returnDate AS timestamptz))
-                  AND date_trunc('minute', br.expected_return_date)
-                      > date_trunc('minute', CAST(:borrowDate AS timestamptz))
+                  AND date_trunc('minute',
+                        br.expected_return_date + (CAST(:bufferMinutes AS integer) * INTERVAL '1 minute')
+                      ) > date_trunc('minute', CAST(:borrowDate AS timestamptz))
             )
             """, nativeQuery = true)
     boolean existsOverlappingReservationForSku(
             @Param("skuId") UUID skuId,
             @Param("borrowDate") java.time.OffsetDateTime borrowDate,
-            @Param("returnDate") java.time.OffsetDateTime returnDate
+            @Param("returnDate") java.time.OffsetDateTime returnDate,
+            @Param("bufferMinutes") int bufferMinutes
     );
 
     /**
