@@ -293,18 +293,9 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         }
         size = Math.min(size, 100);
 
-        Instant now = clock.instant();
-        Instant checkInOpenCutoff = now.plus(checkInAdvanceMinutes, ChronoUnit.MINUTES);
-        Instant noShowCutoff = now.minus(lateCheckInThresholdMinutes, ChronoUnit.MINUTES);
         Pageable pageable = PageRequest.of(page, size);
-
-        return venueBookingRepository.findAdminSessionsByOperationalPriority(
-                status,
-                now,
-                checkInOpenCutoff,
-                noShowCutoff,
-                pageable
-        ).map(this::toResponse);
+        return venueBookingRepository.findAdminSessionsByStartTime(status, pageable)
+                .map(this::toResponse);
     }
 
     // ─── Mới bổ sung (2026-06-08) ─────────────────────────────────────────────
@@ -390,7 +381,12 @@ public class VenueBookingServiceImpl implements VenueBookingService {
             throw new BadRequestException("Only confirmed bookings can be cancelled. Current status: " + booking.getStatus());
         }
 
-        // 3. Phải trong cancel window
+        // 3. Đã check-in thì không hủy — phòng đang được sử dụng
+        if (booking.getCheckInStatus() == VenueCheckInStatus.CHECKED_IN) {
+            throw new BadRequestException("Cannot cancel a booking after check-in. Please check out instead.");
+        }
+
+        // 4. Phải trong cancel window
         if (booking.getCreatedAt() == null) {
             throw new BadRequestException("Booking has no createdAt timestamp — cannot validate cancel window");
         }
@@ -680,6 +676,11 @@ public class VenueBookingServiceImpl implements VenueBookingService {
         // Only CONFIRMED bookings can be updated
         if (booking.getStatus() != VenueBookingStatus.CONFIRMED) {
             throw new BadRequestException("Only confirmed bookings can be updated");
+        }
+
+        // Đã check-in thì không sửa — kể cả còn trong cửa sổ 1 tiếng / trước startTime
+        if (booking.getCheckInStatus() == VenueCheckInStatus.CHECKED_IN) {
+            throw new BadRequestException("Cannot update a booking after check-in. Request an extension if you need more time.");
         }
 
         // Validate edit window - cannot edit if booking has already started

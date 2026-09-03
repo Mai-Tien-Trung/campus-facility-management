@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
@@ -66,6 +67,23 @@ public interface BookingExtensionRequestRepository extends JpaRepository<Booking
             @Param("bookingId") Integer bookingId,
             @Param("status") BookingExtensionRequest.ExtensionStatus status
     );
+
+    /**
+     * Auto-approve scheduler: tìm các extension PENDING đã gửi đủ N phút mà chưa ai duyệt.
+     * {@code cutoff} = now − autoApproveMinutes (OffsetDateTime — cùng kiểu {@code createdAt}).
+     */
+    @Query("""
+            SELECT DISTINCT e FROM BookingExtensionRequest e
+            JOIN FETCH e.booking b
+            LEFT JOIN FETCH b.venue
+            LEFT JOIN FETCH e.user
+            WHERE e.status = :status
+              AND e.createdAt <= :cutoff
+            ORDER BY e.createdAt ASC
+            """)
+    List<BookingExtensionRequest> findPendingOlderThan(
+            @Param("status") BookingExtensionRequest.ExtensionStatus status,
+            @Param("cutoff") OffsetDateTime cutoff);
 
     /**
      * Map extension UUID → booking Integer, dùng enrich {@code NotificationResponse.bookingId}

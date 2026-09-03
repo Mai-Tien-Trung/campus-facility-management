@@ -455,6 +455,18 @@ class VenueBookingServiceImplTest {
             assertThrows(BadRequestException.class,
                     () -> service.cancelBooking("user@test.com", 100));
         }
+
+        @Test
+        @DisplayName("should throw when already checked in")
+        void cancel_alreadyCheckedIn() {
+            testBooking.setCheckInStatus(VenueCheckInStatus.CHECKED_IN);
+            testBooking.setCreatedAt(Instant.parse("2026-07-28T09:00:00Z"));
+            when(venueBookingRepository.findById(100)).thenReturn(Optional.of(testBooking));
+
+            assertThrows(BadRequestException.class,
+                    () -> service.cancelBooking("user@test.com", 100));
+            verify(venueBookingRepository, never()).save(any());
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -498,22 +510,20 @@ class VenueBookingServiceImplTest {
         @DisplayName("should return paginated bookings with status filter")
         void getAllBookingSessions_withStatus() {
             Page<VenueBooking> page = new PageImpl<>(List.of(testBooking));
-            when(venueBookingRepository.findAdminSessionsByOperationalPriority(
-                    any(), any(), any(), any(), any())).thenReturn(page);
+            when(venueBookingRepository.findAdminSessionsByStartTime(any(), any())).thenReturn(page);
 
             Page<VenueBookingResponse> result = service.getAllBookingSessions(VenueBookingStatus.CONFIRMED, 0, 10);
 
             assertEquals(1, result.getTotalElements());
-            verify(venueBookingRepository).findAdminSessionsByOperationalPriority(
-                    eq(VenueBookingStatus.CONFIRMED), any(), any(), any(), any());
+            verify(venueBookingRepository).findAdminSessionsByStartTime(
+                    eq(VenueBookingStatus.CONFIRMED), any());
         }
 
         @Test
         @DisplayName("should return paginated bookings without status filter")
         void getAllBookingSessions_noStatus() {
             Page<VenueBooking> page = new PageImpl<>(List.of(testBooking));
-            when(venueBookingRepository.findAdminSessionsByOperationalPriority(
-                    isNull(), any(), any(), any(), any())).thenReturn(page);
+            when(venueBookingRepository.findAdminSessionsByStartTime(isNull(), any())).thenReturn(page);
 
             Page<VenueBookingResponse> result = service.getAllBookingSessions(null, 0, 10);
 
@@ -524,14 +534,12 @@ class VenueBookingServiceImplTest {
         @DisplayName("should cap size at 100")
         void getAllBookingSessions_capsSize() {
             Page<VenueBooking> page = new PageImpl<>(List.of());
-            when(venueBookingRepository.findAdminSessionsByOperationalPriority(
-                    isNull(), any(), any(), any(), any())).thenReturn(page);
+            when(venueBookingRepository.findAdminSessionsByStartTime(isNull(), any())).thenReturn(page);
 
             service.getAllBookingSessions(null, 0, 500);
 
             ArgumentCaptor<Pageable> captor = ArgumentCaptor.forClass(Pageable.class);
-            verify(venueBookingRepository).findAdminSessionsByOperationalPriority(
-                    isNull(), any(), any(), any(), captor.capture());
+            verify(venueBookingRepository).findAdminSessionsByStartTime(isNull(), captor.capture());
             assertEquals(100, captor.getValue().getPageSize());
         }
 
@@ -857,6 +865,17 @@ class VenueBookingServiceImplTest {
 
             assertTrue(ex.getMessage().toLowerCase().contains("edit window"),
                     "Expected 'edit window' but got: " + ex.getMessage());
+        }
+
+        @Test
+        @DisplayName("should throw when already checked in even if still in edit window")
+        void updateBooking_alreadyCheckedIn() {
+            testBooking.setCheckInStatus(VenueCheckInStatus.CHECKED_IN);
+            when(venueBookingRepository.findById(100)).thenReturn(Optional.of(testBooking));
+
+            assertThrows(BadRequestException.class,
+                    () -> service.updateBooking("user@test.com", 100, updateRequest));
+            verify(venueBookingRepository, never()).save(any());
         }
     }
 }
